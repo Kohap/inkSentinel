@@ -428,11 +428,18 @@ export function InkFooter({
       </div>
       <button
         type="button"
-        className="is-motion"
+        className="is-motion anim-toggle"
         aria-pressed={paused}
+        aria-label={paused ? "Play footer waves" : "Pause footer waves"}
+        title={paused ? "Play footer waves" : "Pause footer waves"}
+        data-tooltip={paused ? "Play footer waves" : "Pause footer waves"}
         onClick={toggleWaves}
       >
-        {paused ? "Play waves" : "Pause waves"}
+        <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          {paused
+            ? <path d="M8 5.5v13l11-6.5z" fill="currentColor" />
+            : <><rect x="6" y="5" width="4" height="14" rx="1" fill="currentColor" /><rect x="14" y="5" width="4" height="14" rx="1" fill="currentColor" /></>}
+        </svg>
       </button>
     </footer>
   );
