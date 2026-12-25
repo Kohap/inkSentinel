@@ -1,1 +1,432 @@
-aW1wb3J0IHsgdXNlSGVhbHRoU3VtbWFyeSB9IGZyb20gIi4vdXNlSGVhbHRoU3VtbWFyeSI7Ci8vIElua1NlbnRpbmVsIHNoZWxsOiBoZWFkZXIgKyBmb290ZXIgbWF0Y2hpbmcgdGhlIGFwcHJvdmVkIHJlc3BvbnNpdmUKLy8gcHJldmlldywgYWRhcHRlZCB0byB0aGUgYXBwJ3Mgcm91dGVzICh0b2tlbiwgcHJpdmFjeSwgdGVybXMgYW5kIHRoZQovLyBvd25lciB3YXRjaGxpc3Qgc3RheSByZWFjaGFibGUpLgppbXBvcnQgeyB1c2VFZmZlY3QsIHVzZUlkLCB1c2VSZWYsIHVzZVN0YXRlLCB0eXBlIFJlYWN0Tm9kZSB9IGZyb20gInJlYWN0IjsKCmltcG9ydCAiLi9JbmtTaGVsbC5jc3MiOwppbXBvcnQgeyBGb290ZXJBcnQgfSBmcm9tICIuL2FydHdvcmsiOwoKCmV4cG9ydCB0eXBlIFJvdXRlID0gIm92ZXJ2aWV3IiB8ICJzY2FubmVyIiB8ICJtb25pdG9yIiB8ICJhbGVydHMiIHwgIm1ldGhvZG9sb2d5IiB8ICJ0b2tlbiIgfCAicHJpdmFjeSIgfCAidGVybXMiIHwgInN0YXR1cyI7CmV4cG9ydCB0eXBlIE5hdmlnYXRlID0gKHJvdXRlOiBSb3V0ZSwgZmlsdGVyPzogImFsbCIgfCAibmV3IiB8ICJ3YXRjaGxpc3QiKSA9PiB2b2lkOwoKY29uc3QgbmF2ID0gWwogIFsib3ZlcnZpZXciLCAiT3ZlcnZpZXciXSwKICBbInNjYW5uZXIiLCAiU2Nhbm5lciJdLAogIFsibW9uaXRvciIsICJNb25pdG9yIl0sCiAgWyJhbGVydHMiLCAiQWxlcnRzIl0sCiAgWyJtZXRob2RvbG9neSIsICJNZXRob2RvbG9neSJdLApdIGFzIGNvbnN0OwoKZXhwb3J0IHR5cGUgVGhlbWUgPSAibGlnaHQiIHwgImRhcmsiOwoKZXhwb3J0IGZ1bmN0aW9uIGN1cnJlbnRUaGVtZSgpOiBUaGVtZSB7CiAgcmV0dXJuIGRvY3VtZW50LmRvY3VtZW50RWxlbWVudC5kYXRhc2V0LnRoZW1lID09PSAiZGFyayIgPyAiZGFyayIgOiAibGlnaHQiOwp9CgovKiogTGlnaHQvZGFyayB0b2dnbGUuIENob2ljZSBwZXJzaXN0czsgZmlyc3QgdmlzaXQgZm9sbG93cyB0aGUgc3lzdGVtCiAqICAoc2V0IHByZS1wYWludCBpbiBpbmRleC5odG1sKS4gKi8KZXhwb3J0IGZ1bmN0aW9uIFRoZW1lVG9nZ2xlKCkgewogIGNvbnN0IFt0aGVtZSwgc2V0VGhlbWVdID0gdXNlU3RhdGU8VGhlbWU+KCgpID0+IGN1cnJlbnRUaGVtZSgpKTsKICBjb25zdCBmbGlwID0gKCkgPT4gewogICAgY29uc3QgbmV4dDogVGhlbWUgPSB0aGVtZSA9PT0gImRhcmsiID8gImxpZ2h0IiA6ICJkYXJrIjsKICAgIGRvY3VtZW50LmRvY3VtZW50RWxlbWVudC5kYXRhc2V0LnRoZW1lID0gbmV4dDsKICAgIHRyeSB7IGxvY2FsU3RvcmFnZS5zZXRJdGVtKCJpbmtzZW50aW5lbC10aGVtZSIsIG5leHQpOyB9IGNhdGNoIHsgLyogcHJpdmF0ZSBtb2RlICovIH0KICAgIHNldFRoZW1lKG5leHQpOwogIH07CiAgcmV0dXJuICgKICAgIDxidXR0b24KICAgICAgdHlwZT0iYnV0dG9uIgogICAgICBjbGFzc05hbWU9ImlzLXRoZW1lIgogICAgICBhcmlhLWxhYmVsPXt0aGVtZSA9PT0gImRhcmsiID8gIlN3aXRjaCB0byBsaWdodCBtb2RlIiA6ICJTd2l0Y2ggdG8gZGFyayBtb2RlIn0KICAgICAgYXJpYS1wcmVzc2VkPXt0aGVtZSA9PT0gImRhcmsifQogICAgICB0aXRsZT17dGhlbWUgPT09ICJkYXJrIiA/ICJMaWdodCBtb2RlIiA6ICJEYXJrIG1vZGUifQogICAgICBvbkNsaWNrPXtmbGlwfQogICAgPgogICAgICB7dGhlbWUgPT09ICJkYXJrIiA/ICgKICAgICAgICA8c3ZnIGFyaWEtaGlkZGVuPSJ0cnVlIiB2aWV3Qm94PSIwIDAgMjQgMjQiIHdpZHRoPSIxOSIgaGVpZ2h0PSIxOSIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJjdXJyZW50Q29sb3IiIHN0cm9rZVdpZHRoPSIxLjgiIHN0cm9rZUxpbmVjYXA9InJvdW5kIj4KICAgICAgICAgIDxjaXJjbGUgY3g9IjEyIiBjeT0iMTIiIHI9IjQiIC8+CiAgICAgICAgICA8cGF0aCBkPSJNMTIgMnYybTAgMTZ2Mk00LjkgNC45bDEuNCAxLjRtMTEuNCAxMS40IDEuNCAxLjRNMiAxMmgybTE2IDBoMk00LjkgMTkuMWwxLjQtMS40TTE3LjcgNi4zbDEuNC0xLjQiIC8+CiAgICAgICAgPC9zdmc+CiAgICAgICkgOiAoCiAgICAgICAgPHN2ZyBhcmlhLWhpZGRlbj0idHJ1ZSIgdmlld0JveD0iMCAwIDI0IDI0IiB3aWR0aD0iMTkiIGhlaWdodD0iMTkiIGZpbGw9Im5vbmUiIHN0cm9rZT0iY3VycmVudENvbG9yIiBzdHJva2VXaWR0aD0iMS44IiBzdHJva2VMaW5lY2FwPSJyb3VuZCIgc3Ryb2tlTGluZWpvaW49InJvdW5kIj4KICAgICAgICAgIDxwYXRoIGQ9Ik0yMSAxMi44QTkgOSAwIDEgMSAxMS4yIDNhNyA3IDAgMCAwIDkuOCA5LjhaIiAvPgogICAgICAgIDwvc3ZnPgogICAgICApfQogICAgPC9idXR0b24+CiAgKTsKfQoKLyoqIFN1cHBsaWVkIG1hcmsgZ2VvbWV0cnk6IHZpb2xldCBpbmsgZHJvcCwgbmVnYXRpdmUtc3BhY2UgZXllLgogKiAgVGhlIGV5ZSBibGlua3M6IHRoZSBhbG1vbmQgY3V0b3V0IGlzIGEgbWFzayBzaGFwZSBhbmQgdGhlIHB1cGlsIGEKICogIHNhbWUtY29sb3VyIGRpc2MsIGJvdGggc3F1ZWV6ZWQgdmVydGljYWxseSBieSBDU1MgKElua1NoZWxsLmNzcykKICogIG9uIGEgc2xvdywgaXJyZWd1bGFyIGN5Y2xlLiBNYXNraW5nIGtlZXBzIHRoZSBleWUgdHJ1ZSBuZWdhdGl2ZQogKiAgc3BhY2Ugb24gYW55IGJhY2tncm91bmQgKGhlYWRlciwgZGFyayBmb290ZXIsIDQwNCksIGFuZCB3aXRoCiAqICByZWR1Y2VkIG1vdGlvbiB0aGUgZXllIHNpbXBseSBzdGF5cyBvcGVuLiAqLwpleHBvcnQgZnVuY3Rpb24gRHJvcCh7IHNpemUgPSAyOCB9OiB7IHNpemU/OiBudW1iZXIgfSkgewogIGNvbnN0IG1hc2tJZCA9IHVzZUlkKCkucmVwbGFjZSgvW15hLXpBLVowLTldL2csICIiKTsKICByZXR1cm4gKAogICAgPHN2ZyBhcmlhLWhpZGRlbj0idHJ1ZSIgY2xhc3NOYW1lPSJpcy1kcm9wIiB3aWR0aD17c2l6ZX0gaGVpZ2h0PXtzaXplfSB2aWV3Qm94PSIwIDAgNjQgNjQiIGZpbGw9ImN1cnJlbnRDb2xvciI+CiAgICAgIDxkZWZzPgogICAgICAgIDxtYXNrIGlkPXttYXNrSWR9IG1hc2tVbml0cz0idXNlclNwYWNlT25Vc2UiIHg9IjAiIHk9IjAiIHdpZHRoPSI2NCIgaGVpZ2h0PSI2NCI+CiAgICAgICAgICA8cGF0aCBmaWxsPSIjZmZmIiBkPSJNMzIgMUMyNCAxNSAxMCAyOSAxMCA0MUEyMiAyMiAwIDAgMCA1NCA0MUM1NCAyOSA0MCAxNSAzMiAxWiIgLz4KICAgICAgICAgIDxwYXRoIGNsYXNzTmFtZT0iaXMtZXllLWxpZCIgZmlsbD0iIzAwMCIgZD0iTTE1LjUgNDNRMzIgMjcgNDguNSA0M1EzMiA1OSAxNS41IDQzWiIgLz4KICAgICAgICA8L21hc2s+CiAgICAgIDwvZGVmcz4KICAgICAgPHBhdGggbWFzaz17YHVybCgjJHttYXNrSWR9KWB9IGQ9Ik0zMiAxQzI0IDE1IDEwIDI5IDEwIDQxQTIyIDIyIDAgMCAwIDU0IDQxQzU0IDI5IDQwIDE1IDMyIDFaIiAvPgogICAgICA8Y2lyY2xlIGNsYXNzTmFtZT0iaXMtZXllLXB1cGlsIiBjeD0iMzIiIGN5PSI0MyIgcj0iNSIgLz4KICAgIDwvc3ZnPgogICk7Cn0KCmZ1bmN0aW9uIEV4dGVybmFsKCkgewogIHJldHVybiAoCiAgICA8c3ZnIHdpZHRoPSIxMiIgaGVpZ2h0PSIxMiIgYXJpYS1oaWRkZW49InRydWUiIHZpZXdCb3g9IjAgMCAxNiAxNiIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJjdXJyZW50Q29sb3IiIHN0cm9rZVdpZHRoPSIxLjYiPgogICAgICA8cGF0aCBkPSJNMiAxNCAxNCAyTTMgMkgxNFYxMyIgLz4KICAgIDwvc3ZnPgogICk7Cn0KCmZ1bmN0aW9uIEJyYW5kKCkgewogIHJldHVybiAoCiAgICA8c3BhbiBjbGFzc05hbWU9ImlzLWJyYW5kIj4KICAgICAgPERyb3AgLz4KICAgICAgPHNwYW4+SW5rU2VudGluZWw8L3NwYW4+CiAgICA8L3NwYW4+CiAgKTsKfQoKZnVuY3Rpb24gTGluayh7CiAgdG8sIGxhYmVsLCBnbywgY3VycmVudCwgZmlsdGVyLCBjbGFzc05hbWUsCn06IHsKICB0bzogUm91dGU7CiAgbGFiZWw6IHN0cmluZzsKICBnbzogTmF2aWdhdGU7CiAgY3VycmVudD86IFJvdXRlOwogIGZpbHRlcj86ICJhbGwiIHwgIm5ldyIgfCAid2F0Y2hsaXN0IjsKICBjbGFzc05hbWU/OiBzdHJpbmc7Cn0pIHsKICBjb25zdCBocmVmID0gIiMiICsgdG8gKyAoZmlsdGVyID09PSAibmV3IiA/ICI/dmlldz1uZXciIDogZmlsdGVyID09PSAid2F0Y2hsaXN0IiA/ICI/dmlldz13YXRjaGxpc3QiIDogIiIpOwogIHJldHVybiAoCiAgICA8YQogICAgICBocmVmPXtocmVmfQogICAgICBjbGFzc05hbWU9e2NsYXNzTmFtZX0KICAgICAgYXJpYS1jdXJyZW50PXtjdXJyZW50ID09PSB0byAmJiAhZmlsdGVyID8gInBhZ2UiIDogdW5kZWZpbmVkfQogICAgICBvbkNsaWNrPXsoZSkgPT4gewogICAgICAgIGlmIChlLmJ1dHRvbiA9PT0gMCAmJiAhZS5tZXRhS2V5ICYmICFlLmN0cmxLZXkgJiYgIWUuYWx0S2V5ICYmICFlLnNoaWZ0S2V5KSB7CiAgICAgICAgICBlLnByZXZlbnREZWZhdWx0KCk7CiAgICAgICAgICBnbyh0bywgZmlsdGVyID8/ICJhbGwiKTsKICAgICAgICB9CiAgICAgIH19CiAgICA+CiAgICAgIHtsYWJlbH0KICAgIDwvYT4KICApOwp9CgpleHBvcnQgZnVuY3Rpb24gSW5rSGVhZGVyKHsgY3VycmVudCwgZ28sIGFjY291bnQgfTogeyBjdXJyZW50OiBSb3V0ZTsgZ286IE5hdmlnYXRlOyBhY2NvdW50PzogUmVhY3ROb2RlIH0pIHsKICBjb25zdCBbb3Blbiwgc2V0T3Blbl0gPSB1c2VTdGF0ZShmYWxzZSk7CiAgY29uc3QgYnRuID0gdXNlUmVmPEhUTUxCdXR0b25FbGVtZW50PihudWxsKTsKICBjb25zdCBoZWFkZXIgPSB1c2VSZWY8SFRNTEVsZW1lbnQ+KG51bGwpOwogIHVzZUVmZmVjdCgoKSA9PiB7IHNldE9wZW4oZmFsc2UpOyB9LCBbY3VycmVudF0pOwogIHVzZUVmZmVjdCgoKSA9PiB7CiAgICBpZiAoIW9wZW4pIHJldHVybjsKICAgIGNvbnN0IG91dHNpZGUgPSAoZTogRXZlbnQpID0+IHsKICAgICAgaWYgKCFoZWFkZXIuY3VycmVudD8uY29udGFpbnMoZS50YXJnZXQgYXMgTm9kZSkpIHNldE9wZW4oZmFsc2UpOwogICAgfTsKICAgIGNvbnN0IGVzYyA9IChlOiBLZXlib2FyZEV2ZW50KSA9PiB7CiAgICAgIGlmIChlLmtleSA9PT0gIkVzY2FwZSIpIHsgc2V0T3BlbihmYWxzZSk7IGJ0bi5jdXJyZW50Py5mb2N1cygpOyB9CiAgICB9OwogICAgY29uc3QgZGVza3RvcCA9IG1hdGNoTWVkaWEoIihtaW4td2lkdGg6IDc5MXB4KSIpOwogICAgY29uc3QgcmVzaXplID0gKCkgPT4geyBpZiAoZGVza3RvcC5tYXRjaGVzKSBzZXRPcGVuKGZhbHNlKTsgfTsKICAgIGRvY3VtZW50LmFkZEV2ZW50TGlzdGVuZXIoInBvaW50ZXJkb3duIiwgb3V0c2lkZSk7CiAgICBkb2N1bWVudC5hZGRFdmVudExpc3RlbmVyKCJmb2N1c2luIiwgb3V0c2lkZSk7CiAgICBkb2N1bWVudC5hZGRFdmVudExpc3RlbmVyKCJrZXlkb3duIiwgZXNjKTsKICAgIGRlc2t0b3AuYWRkRXZlbnRMaXN0ZW5lcigiY2hhbmdlIiwgcmVzaXplKTsKICAgIHJldHVybiAoKSA9PiB7CiAgICAgIGRvY3VtZW50LnJlbW92ZUV2ZW50TGlzdGVuZXIoInBvaW50ZXJkb3duIiwgb3V0c2lkZSk7CiAgICAgIGRvY3VtZW50LnJlbW92ZUV2ZW50TGlzdGVuZXIoImZvY3VzaW4iLCBvdXRzaWRlKTsKICAgICAgZG9jdW1lbnQucmVtb3ZlRXZlbnRMaXN0ZW5lcigia2V5ZG93biIsIGVzYyk7CiAgICAgIGRlc2t0b3AucmVtb3ZlRXZlbnRMaXN0ZW5lcigiY2hhbmdlIiwgcmVzaXplKTsKICAgIH07CiAgfSwgW29wZW4gXSk7CiAgY29uc3QgdmlzaXQ6IE5hdmlnYXRlID0gKHRvLCBmKSA9PiB7IHNldE9wZW4oZmFsc2UpOyBnbyh0bywgZik7IH07CiAgY29uc3Qgb25TY2FubmVyID0gY3VycmVudCA9PT0gInNjYW5uZXIiOwogIHJldHVybiAoCiAgICA8aGVhZGVyIHJlZj17aGVhZGVyfSBjbGFzc05hbWU9ImlzLWhlYWRlciI+CiAgICAgIDxhCiAgICAgICAgaHJlZj0iI292ZXJ2aWV3IgogICAgICAgIGFyaWEtbGFiZWw9Iklua1NlbnRpbmVsIGhvbWUiCiAgICAgICAgb25DbGljaz17KGUpID0+IHsKICAgICAgICAgIGlmICghZS5jdHJsS2V5ICYmICFlLm1ldGFLZXkgJiYgIWUuYWx0S2V5ICYmICFlLnNoaWZ0S2V5KSB7CiAgICAgICAgICAgIGUucHJldmVudERlZmF1bHQoKTsKICAgICAgICAgICAgdmlzaXQoIm92ZXJ2aWV3Iik7CiAgICAgICAgICB9CiAgICAgICAgfX0KICAgICAgPgogICAgICAgIDxCcmFuZCAvPgogICAgICA8L2E+CiAgICAgIDxuYXYgaWQ9ImlzLWxpbmtzIiBhcmlhLWxhYmVsPSJNYWluIiBkYXRhLW9wZW49e29wZW59PgogICAgICAgIHtuYXYubWFwKChbdG8sIGxhYmVsXSkgPT4gKAogICAgICAgICAgPExpbmsga2V5PXt0b30gdG89e3RvfSBsYWJlbD17bGFiZWx9IGdvPXt2aXNpdH0gY3VycmVudD17Y3VycmVudH0gLz4KICAgICAgICApKX0KICAgICAgPC9uYXY+CiAgICAgIDxkaXYgY2xhc3NOYW1lPSJpcy1hY3Rpb25zIj4KICAgICAge2FjY291bnR9CiAgICAgIDxUaGVtZVRvZ2dsZSAvPgogICAgICB7b25TY2FubmVyID8gKAogICAgICAgIDxzcGFuIGNsYXNzTmFtZT0iaXMtbmV0d29yayI+SW5rIDxzbWFsbD41NzA3Mzwvc21hbGw+PC9zcGFuPgogICAgICApIDogKAogICAgICAgIDxhCiAgICAgICAgICBocmVmPSIjc2Nhbm5lciIKICAgICAgICAgIGNsYXNzTmFtZT0iaXMtc29saWQiCiAgICAgICAgICBvbkNsaWNrPXsoZSkgPT4gewogICAgICAgICAgICBpZiAoIWUuY3RybEtleSAmJiAhZS5tZXRhS2V5ICYmICFlLmFsdEtleSAmJiAhZS5zaGlmdEtleSkgewogICAgICAgICAgICAgIGUucHJldmVudERlZmF1bHQoKTsKICAgICAgICAgICAgICB2aXNpdCgic2Nhbm5lciIpOwogICAgICAgICAgICB9CiAgICAgICAgICB9fQogICAgICAgID4KICAgICAgICAgIE9wZW4gc2Nhbm5lcgogICAgICAgICAgPHN2ZyBjbGFzc05hbWU9ImlzLWFycm93IiBhcmlhLWhpZGRlbj0idHJ1ZSIgdmlld0JveD0iMCAwIDI0IDI0Ij4KICAgICAgICAgICAgPHBhdGggZD0iTTMgMTJoMTdtLTctNyA3IDctNyA3IiBzdHJva2U9ImN1cnJlbnRDb2xvciIgc3Ryb2tlV2lkdGg9IjEuOCIgZmlsbD0ibm9uZSIgLz4KICAgICAgICAgIDwvc3ZnPgogICAgICAgIDwvYT4KICAgICAgKX0KICAgICAgPGJ1dHRvbgogICAgICAgIHJlZj17YnRufQogICAgICAgIHR5cGU9ImJ1dHRvbiIKICAgICAgICBjbGFzc05hbWU9ImlzLW1lbnUiCiAgICAgICAgYXJpYS1sYWJlbD17b3BlbiA/ICJDbG9zZSBtZW51IiA6ICJPcGVuIG1lbnUifQogICAgICAgIGFyaWEtZXhwYW5kZWQ9e29wZW59CiAgICAgICAgYXJpYS1jb250cm9scz0iaXMtbGlua3MiCiAgICAgICAgb25DbGljaz17KCkgPT4gc2V0T3Blbighb3Blbil9CiAgICAgID4KICAgICAgICA8c3ZnIGFyaWEtaGlkZGVuPSJ0cnVlIiB2aWV3Qm94PSIwIDAgMjQgMjQiIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgc3Ryb2tlPSJjdXJyZW50Q29sb3IiIHN0cm9rZVdpZHRoPSIxLjgiIGZpbGw9Im5vbmUiPgogICAgICAgICAgPHBhdGggZD17b3BlbiA/ICJNNSA1TDE5IDE5TTUgMTlMMTkgNSIgOiAiTTMgN0gyMU0zIDEySDIxTTMgMTdIMjEifSAvPgogICAgICAgIDwvc3ZnPgogICAgICA8L2J1dHRvbj4KICAgICAgPC9kaXY+CiAgICA8L2hlYWRlcj4KICApOwp9Cgpjb25zdCBIRUFMVEhfTEFCRUwgPSB7CiAgb3BlcmF0aW9uYWw6ICJTbmFwc2hvdCBpbnB1dHMgY3VycmVudCIsCiAgZGVsYXllZDogIlJlZnJlc2ggZGVsYXllZCIsCiAgc3RhbGU6ICJEYXRhIHN0YWxlIiwKICB1bmF2YWlsYWJsZTogIlNlcnZpY2UgdW5hdmFpbGFibGUiLAogIHVua25vd246ICJTdGF0dXMgdW5rbm93biIsCn0gYXMgY29uc3Q7CgovKiogRm9vdGVyIGhlYWx0aCBzdHJpcDogdGhlIHNhbWUgc2VydmVyLWRlcml2ZWQgc3VtbWFyeSBhcyB0aGUgU3lzdGVtCiAqICBTdGF0dXMgcGFnZSAob25lIHF1ZXJ5LCBzaGFyZWQgY2FjaGUpLCBsaW5raW5nIHRvICNzdGF0dXMuIFB1YmxpYwogKiAgYWdncmVnYXRlIGV2aWRlbmNlIG9ubHkg4oCUIG5vIHByaXZhdGUgcmVjb3Jkcy4gKi8KZnVuY3Rpb24gSGVhbHRoU3RyaXAoeyBnbyB9OiB7IGdvOiBOYXZpZ2F0ZSB9KSB7CiAgY29uc3QgaGVhbHRoID0gdXNlSGVhbHRoU3VtbWFyeSgpOwogIGNvbnN0IGggPSBoZWFsdGguZGF0YTsKICBjb25zdCBzdGFtcCA9ICFoCiAgICA/IChoZWFsdGguaXNQZW5kaW5nID8gIkNoZWNraW5nIHJlY29yZGVkIGhlYWx0aCBldmlkZW5jZeKApiIgOiAiQ3VycmVudCBoZWFsdGggY291bGQgbm90IGJlIHZlcmlmaWVkLiIpCiAgICA6IGBJbmsgJHtoLmNoYWluSWR9IMK3IGhvdXJseSBzbmFwc2hvdHMgwrcgJHsKICAgICAgICBoLmxhc3RDYXB0dXJlZEF0CiAgICAgICAgICA/IGBsYXN0IHN1Y2Nlc3MgJHtuZXcgRGF0ZShoLmxhc3RDYXB0dXJlZEF0ICogMTAwMCkudG9JU09TdHJpbmcoKS5zbGljZSgwLCAxNikucmVwbGFjZSgiVCIsICIgIil9IFVUQ2AKICAgICAgICAgIDogIm5vIHN1Y2Nlc3NmdWwgc25hcHNob3QgeWV0IgogICAgICB9IMK3IHNjb3JpbmcgdiR7aC5zY29yaW5nVmVyc2lvbn1gOwogIHJldHVybiAoCiAgICA8YQogICAgICBocmVmPSIjc3RhdHVzIgogICAgICBjbGFzc05hbWU9ImlzLXN0cmlwIgogICAgICBhcmlhLWxhYmVsPSJPcGVuIFN5c3RlbSBTdGF0dXMiCiAgICAgIG9uQ2xpY2s9eyhlKSA9PiB7CiAgICAgICAgaWYgKGUuYnV0dG9uID09PSAwICYmICFlLm1ldGFLZXkgJiYgIWUuY3RybEtleSAmJiAhZS5hbHRLZXkgJiYgIWUuc2hpZnRLZXkpIHsKICAgICAgICAgIGUucHJldmVudERlZmF1bHQoKTsKICAgICAgICAgIGdvKCJzdGF0dXMiKTsKICAgICAgICB9CiAgICAgIH19CiAgICA+CiAgICAgIDxzcGFuIGNsYXNzTmFtZT0iaXMtc3RyaXAtc3RhdGUiPgogICAgICAgIDxzcGFuIGFyaWEtaGlkZGVuIGNsYXNzTmFtZT0iaXMtaGVhbHRoLWRvdCIgZGF0YS1zdGF0ZT17aD8ub3ZlcmFsbCA/PyAidW5rbm93biJ9IC8+CiAgICAgICAge2ggPyBIRUFMVEhfTEFCRUxbaC5vdmVyYWxsXSA6IGhlYWx0aC5pc1BlbmRpbmcgPyAiQ2hlY2tpbmcgc3RhdHVz4oCmIiA6ICJTdGF0dXMgdW5rbm93biJ9CiAgICAgIDwvc3Bhbj4KICAgICAgPHNwYW4gY2xhc3NOYW1lPSJpcy1zdHJpcC1zdGFtcCI+e3N0YW1wfTwvc3Bhbj4KICAgICAgPHNwYW4gY2xhc3NOYW1lPSJpcy1zdHJpcC1saW5rIj5TeXN0ZW0gc3RhdHVzIOKGkjwvc3Bhbj4KICAgIDwvYT4KICApOwp9Cgp0eXBlIEZvb3RlckxpbmsgPQogIHwgeyBsYWJlbDogc3RyaW5nOyB0bzogUm91dGU7IGZpbHRlcj86ICJhbGwiIHwgIm5ldyIgfCAid2F0Y2hsaXN0IiB9CiAgfCB7IGxhYmVsOiBzdHJpbmc7IGhyZWY6IHN0cmluZyB9OwoKZnVuY3Rpb24gRm9vdGVyR3JvdXAoewogIHRpdGxlLCBsaW5rcywgZ28sIG1vYmlsZSwKfTogewogIHRpdGxlOiBzdHJpbmc7CiAgbGlua3M6IEZvb3RlckxpbmtbXTsKICBnbzogTmF2aWdhdGU7CiAgbW9iaWxlOiBib29sZWFuOwp9KSB7CiAgY29uc3QgaXRlbXMgPSBsaW5rcy5tYXAoKGxpbmspID0+ICJocmVmIiBpbiBsaW5rID8gKAogICAgPGEga2V5PXtsaW5rLmxhYmVsfSBocmVmPXtsaW5rLmhyZWZ9IHRhcmdldD0iX2JsYW5rIiByZWw9Im5vcmVmZXJyZXIiPgogICAgICB7bGluay5sYWJlbH0gPEV4dGVybmFsIC8+CiAgICA8L2E+CiAgKSA6ICgKICAgIDxMaW5rIGtleT17bGluay5sYWJlbH0gdG89e2xpbmsudG99IGxhYmVsPXtsaW5rLmxhYmVsfSBnbz17Z299IGZpbHRlcj17bGluay5maWx0ZXJ9IC8+CiAgKSk7CiAgaWYgKG1vYmlsZSkgewogICAgcmV0dXJuICgKICAgICAgPGRldGFpbHMgY2xhc3NOYW1lPSJpcy1ncm91cCI+CiAgICAgICAgPHN1bW1hcnk+e3RpdGxlfTwvc3VtbWFyeT4KICAgICAgICA8ZGl2IGNsYXNzTmFtZT0iaXMtZ3JvdXAtbGlua3MiPntpdGVtc308L2Rpdj4KICAgICAgPC9kZXRhaWxzPgogICAgKTsKICB9CiAgcmV0dXJuICgKICAgIDxzZWN0aW9uIGNsYXNzTmFtZT0iaXMtZ3JvdXAiIGFyaWEtbGFiZWw9e3RpdGxlfT4KICAgICAgPGgzPnt0aXRsZX08L2gzPgogICAgICA8ZGl2IGNsYXNzTmFtZT0iaXMtZ3JvdXAtbGlua3MiPntpdGVtc308L2Rpdj4KICAgIDwvc2VjdGlvbj4KICApOwp9CgpleHBvcnQgZnVuY3Rpb24gSW5rRm9vdGVyKHsKICBnbywgc2hvd1dhdGNobGlzdCA9IGZhbHNlLAp9OiB7CiAgZ286IE5hdmlnYXRlOwogIHNjYW5uZXI/OiBib29sZWFuOwogIHNob3dXYXRjaGxpc3Q/OiBib29sZWFuOwp9KSB7CiAgY29uc3QgW21vYmlsZSwgc2V0TW9iaWxlXSA9IHVzZVN0YXRlKAogICAgKCkgPT4gdHlwZW9mIG1hdGNoTWVkaWEgIT09ICJ1bmRlZmluZWQiICYmIG1hdGNoTWVkaWEoIihtYXgtd2lkdGg6IDY4MHB4KSIpLm1hdGNoZXMsCiAgKTsKICBjb25zdCBbcGF1c2VkLCBzZXRQYXVzZWRdID0gdXNlU3RhdGUoKCkgPT4gewogICAgdHJ5IHsgcmV0dXJuIGxvY2FsU3RvcmFnZS5nZXRJdGVtKCJpbmtzZW50aW5lbC13YXZlcy1wYXVzZWQiKSA9PT0gIjEiOyB9CiAgICBjYXRjaCB7IHJldHVybiBmYWxzZTsgfQogIH0pOwogIGNvbnN0IFtzdXNwZW5kZWQsIHNldFN1c3BlbmRlZF0gPSB1c2VTdGF0ZShmYWxzZSk7CiAgY29uc3QgYXJ0UmVmID0gdXNlUmVmPEhUTUxEaXZFbGVtZW50PihudWxsKTsKCiAgdXNlRWZmZWN0KCgpID0+IHsKICAgIGNvbnN0IG1xID0gbWF0Y2hNZWRpYSgiKG1heC13aWR0aDogNjgwcHgpIik7CiAgICBjb25zdCBvbkNoYW5nZSA9ICgpID0+IHNldE1vYmlsZShtcS5tYXRjaGVzKTsKICAgIG9uQ2hhbmdlKCk7CiAgICBtcS5hZGRFdmVudExpc3RlbmVyKCJjaGFuZ2UiLCBvbkNoYW5nZSk7CiAgICByZXR1cm4gKCkgPT4gbXEucmVtb3ZlRXZlbnRMaXN0ZW5lcigiY2hhbmdlIiwgb25DaGFuZ2UpOwogIH0sIFtdKTsKCiAgLy8gU3VzcGVuZCB0aGUgd2F2ZSBkcmlmdCBvZmZzY3JlZW4gb3IgaW4gYSBoaWRkZW4gdGFiOyBhbiBleHBsaWNpdAogIC8vIHBhdXNlIHN1cnZpdmVzIHNjcm9sbGluZyBhbmQgcm91dGUgY2hhbmdlcyAoZm9vdGVyIHN0YXlzIG1vdW50ZWQsCiAgLy8gYW5kIHRoZSBjaG9pY2UgcGVyc2lzdHMgaW4gbG9jYWwgc3RvcmFnZSkuCiAgdXNlRWZmZWN0KCgpID0+IHsKICAgIGNvbnN0IGVsID0gYXJ0UmVmLmN1cnJlbnQ7CiAgICBpZiAoIWVsKSByZXR1cm47CiAgICBsZXQgdmlzaWJsZSA9IHRydWU7CiAgICBjb25zdCBzeW5jID0gKCkgPT4gc2V0U3VzcGVuZGVkKCF2aXNpYmxlIHx8IGRvY3VtZW50LmhpZGRlbik7CiAgICBjb25zdCBvYnNlcnZlciA9IG5ldyBJbnRlcnNlY3Rpb25PYnNlcnZlcigoW2VudHJ5XSkgPT4gewogICAgICB2aXNpYmxlID0gZW50cnk/LmlzSW50ZXJzZWN0aW5nID8/IHRydWU7CiAgICAgIHN5bmMoKTsKICAgIH0pOwogICAgb2JzZXJ2ZXIub2JzZXJ2ZShlbCk7CiAgICBkb2N1bWVudC5hZGRFdmVudExpc3RlbmVyKCJ2aXNpYmlsaXR5Y2hhbmdlIiwgc3luYyk7CiAgICByZXR1cm4gKCkgPT4gewogICAgICBvYnNlcnZlci5kaXNjb25uZWN0KCk7CiAgICAgIGRvY3VtZW50LnJlbW92ZUV2ZW50TGlzdGVuZXIoInZpc2liaWxpdHljaGFuZ2UiLCBzeW5jKTsKICAgIH07CiAgfSwgW10pOwoKICBjb25zdCB0b2dnbGVXYXZlcyA9ICgpID0+IHsKICAgIHNldFBhdXNlZCgocHJldikgPT4gewogICAgICB0cnkgeyBsb2NhbFN0b3JhZ2Uuc2V0SXRlbSgiaW5rc2VudGluZWwtd2F2ZXMtcGF1c2VkIiwgcHJldiA/ICIwIiA6ICIxIik7IH0KICAgICAgY2F0Y2ggeyAvKiBwcml2YXRlIG1vZGUgKi8gfQogICAgICByZXR1cm4gIXByZXY7CiAgICB9KTsKICB9OwoKICBjb25zdCBncm91cHM6IHsgdGl0bGU6IHN0cmluZzsgbGlua3M6IEZvb3RlckxpbmtbXSB9W10gPSBbCiAgICB7CiAgICAgIHRpdGxlOiAiUHJvZHVjdCIsCiAgICAgIGxpbmtzOiBbCiAgICAgICAgeyBsYWJlbDogIkxhdW5jaCBzY2FubmVyIiwgdG86ICJzY2FubmVyIiB9LAogICAgICAgIHsgbGFiZWw6ICJOZXcgaW4gMjRoIiwgdG86ICJzY2FubmVyIiwgZmlsdGVyOiAibmV3IiB9LAogICAgICAgIC4uLihzaG93V2F0Y2hsaXN0CiAgICAgICAgICA/IFt7IGxhYmVsOiAiV2F0Y2hsaXN0IiwgdG86ICJzY2FubmVyIiwgZmlsdGVyOiAid2F0Y2hsaXN0IiB9IGFzIEZvb3RlckxpbmtdCiAgICAgICAgICA6IFtdKSwKICAgICAgICB7IGxhYmVsOiAiVG9rZW4gJiBwcmljaW5nIiwgdG86ICJ0b2tlbiIgfSwKICAgICAgXSwKICAgIH0sCiAgICB7CiAgICAgIHRpdGxlOiAiSW50ZWxsaWdlbmNlIiwKICAgICAgbGlua3M6IFsKICAgICAgICB7IGxhYmVsOiAiSG9vayBNb25pdG9yIiwgdG86ICJtb25pdG9yIiB9LAogICAgICAgIHsgbGFiZWw6ICJTZW50aW5lbCBBbGVydHMiLCB0bzogImFsZXJ0cyIgfSwKICAgICAgICB7IGxhYmVsOiAiUmlzayBUaW1lbGluZSDigJQgcGljayBhIGxhdW5jaCIsIHRvOiAic2Nhbm5lciIgfSwKICAgICAgXSwKICAgIH0sCiAgICB7CiAgICAgIHRpdGxlOiAiUmVzb3VyY2VzIiwKICAgICAgbGlua3M6IFsKICAgICAgICB7IGxhYmVsOiAiTWV0aG9kb2xvZ3kgJiB3ZWlnaHRzIiwgdG86ICJtZXRob2RvbG9neSIgfSwKICAgICAgICB7IGxhYmVsOiAiU3lzdGVtIHN0YXR1cyIsIHRvOiAic3RhdHVzIiB9LAogICAgICAgIHsgbGFiZWw6ICJIb29raXQgZG9jcyIsIGhyZWY6ICJodHRwczovL3d3dy5ob29raXQuZnVuL2RvY3MiIH0sCiAgICAgICAgeyBsYWJlbDogIkluayBleHBsb3JlciIsIGhyZWY6ICJodHRwczovL2V4cGxvcmVyLmlua29uY2hhaW4uY29tLyIgfSwKICAgICAgXSwKICAgIH0sCiAgICB7CiAgICAgIHRpdGxlOiAiQ29tcGFueSIsCiAgICAgIGxpbmtzOiBbCiAgICAgICAgeyBsYWJlbDogIk92ZXJ2aWV3IiwgdG86ICJvdmVydmlldyIgfSwKICAgICAgICB7IGxhYmVsOiAiUHJpdmFjeSBwb2xpY3kiLCB0bzogInByaXZhY3kiIH0sCiAgICAgICAgeyBsYWJlbDogIlRlcm1zIG9mIHVzZSIsIHRvOiAidGVybXMiIH0sCiAgICAgIF0sCiAgICB9LAogIF07CgogIHJldHVybiAoCiAgICA8Zm9vdGVyIGNsYXNzTmFtZT0iaXMtZm9vdGVyIj4KICAgICAgPGRpdiBjbGFzc05hbWU9ImlzLWZvb3Rpbm5lciI+CiAgICAgICAgPEhlYWx0aFN0cmlwIGdvPXtnb30gLz4KICAgICAgICA8ZGl2IGNsYXNzTmFtZT0iaXMtbGlua3MiPgogICAgICAgICAgPGRpdiBjbGFzc05hbWU9ImlzLWZvb3RicmFuZCI+CiAgICAgICAgICAgIDxCcmFuZCAvPgogICAgICAgICAgICA8cD5JbmRlcGVuZGVudCByaXNrIGludGVsbGlnZW5jZSBmb3IgSG9va2l0IGxhdW5jaGVzIG9uIEluay48L3A+CiAgICAgICAgICAgIDxwIGNsYXNzTmFtZT0iaXMtZm9vdG5vdGUiPlB1Ymxpc2hlZCB3ZWlnaHRzLiBObyBwYWlkIHNjb3Jlcy48L3A+CiAgICAgICAgICA8L2Rpdj4KICAgICAgICAgIDxkaXYgY2xhc3NOYW1lPSJpcy1ncm91cHMiPgogICAgICAgICAgICB7Z3JvdXBzLm1hcCgoZ3JvdXApID0+ICgKICAgICAgICAgICAgICA8Rm9vdGVyR3JvdXAga2V5PXtncm91cC50aXRsZX0gey4uLmdyb3VwfSBnbz17Z299IG1vYmlsZT17bW9iaWxlfSAvPgogICAgICAgICAgICApKX0KICAgICAgICAgIDwvZGl2PgogICAgICAgIDwvZGl2PgogICAgICAgIDxkaXYgY2xhc3NOYW1lPSJpcy1lbmQiPgogICAgICAgICAgPHNwYW4+CiAgICAgICAgICAgIMKpIHtuZXcgRGF0ZSgpLmdldEZ1bGxZZWFyKCl9IElua1NlbnRpbmVsIMK3IERhdGEgZnJvbXsiICJ9CiAgICAgICAgICAgIDxhIGhyZWY9Imh0dHBzOi8vd3d3Lmhvb2tpdC5mdW4vZG9jcyIgdGFyZ2V0PSJfYmxhbmsiIHJlbD0ibm9yZWZlcnJlciI+SG9va2l0PC9hPgogICAgICAgICAgICB7IiAifcK3IFNjb3JlcyBhcmUgYSBkZXNjcmlwdGl2ZSBpbmRleCwgbm90IGZpbmFuY2lhbCBhZHZpY2UKICAgICAgICAgIDwvc3Bhbj4KICAgICAgICAgIDxidXR0b24KICAgICAgICAgICAgdHlwZT0iYnV0dG9uIgogICAgICAgICAgICBjbGFzc05hbWU9ImlzLXRvcCIKICAgICAgICAgICAgb25DbGljaz17KCkgPT4gd2luZG93LnNjcm9sbFRvKHsKICAgICAgICAgICAgICB0b3A6IDAsCiAgICAgICAgICAgICAgYmVoYXZpb3I6IG1hdGNoTWVkaWEoIihwcmVmZXJzLXJlZHVjZWQtbW90aW9uOiByZWR1Y2UpIikubWF0Y2hlcyA/ICJhdXRvIiA6ICJzbW9vdGgiLAogICAgICAgICAgICB9KX0KICAgICAgICAgID4KICAgICAgICAgICAgQmFjayB0byB0b3Ag4oaRCiAgICAgICAgICA8L2J1dHRvbj4KICAgICAgICA8L2Rpdj4KICAgICAgPC9kaXY+CiAgICAgIHsvKiBBcnR3b3JrIGxheWVyIHNpdHMgb3V0c2lkZSB0aGUgcGFkZGVkIHRleHQgZ3JpZCBhbmQgaXMgY2xpcHBlZAogICAgICAgICAgb25seSBieSB0aGUgZm9vdGVyIHBhbmVsLCBzbyBjb250b3VycyBmaWxsIHRoZSBmdWxsIHdpZHRoIHdpdGgKICAgICAgICAgIG5vIGhhcmQgY3V0b2ZmIGF0IGFueSBwb2ludCBpbiB0aGUgbG9vcCAoU3RhdHVzIGtpdCkuICovfQogICAgICA8ZGl2CiAgICAgICAgcmVmPXthcnRSZWZ9CiAgICAgICAgY2xhc3NOYW1lPSJpcy1hcnQiCiAgICAgICAgZGF0YS1wYXVzZWQ9e3N1c3BlbmRlZCB8fCB1bmRlZmluZWR9CiAgICAgICAgYXJpYS1oaWRkZW49InRydWUiCiAgICAgID4KICAgICAgICA8Rm9vdGVyQXJ0IC8+CiAgICAgIDwvZGl2PgogICAgPC9mb290ZXI+CiAgKTsKfQo=
+import { useHealthSummary } from "./useHealthSummary";
+// InkSentinel shell: header + footer matching the approved responsive
+// preview, adapted to the app's routes (token, privacy, terms and the
+// owner watchlist stay reachable).
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+
+import "./InkShell.css";
+import { FooterArt } from "./artwork";
+
+
+export type Route = "overview" | "scanner" | "monitor" | "alerts" | "methodology" | "token" | "privacy" | "terms" | "status";
+export type Navigate = (route: Route, filter?: "all" | "new" | "watchlist") => void;
+
+const nav = [
+  ["overview", "Overview"],
+  ["scanner", "Scanner"],
+  ["monitor", "Monitor"],
+  ["alerts", "Alerts"],
+  ["methodology", "Methodology"],
+] as const;
+
+export type Theme = "light" | "dark";
+
+export function currentTheme(): Theme {
+  return document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+}
+
+/** Light/dark toggle. Choice persists; first visit follows the system
+ *  (set pre-paint in index.html). */
+export function ThemeToggle() {
+  const [theme, setTheme] = useState<Theme>(() => currentTheme());
+  const flip = () => {
+    const next: Theme = theme === "dark" ? "light" : "dark";
+    document.documentElement.dataset.theme = next;
+    try { localStorage.setItem("inksentinel-theme", next); } catch { /* private mode */ }
+    setTheme(next);
+  };
+  return (
+    <button
+      type="button"
+      className="is-theme"
+      aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+      aria-pressed={theme === "dark"}
+      title={theme === "dark" ? "Light mode" : "Dark mode"}
+      onClick={flip}
+    >
+      {theme === "dark" ? (
+        <svg aria-hidden="true" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+          <circle cx="12" cy="12" r="4" />
+          <path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+        </svg>
+      ) : (
+        <svg aria-hidden="true" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z" />
+        </svg>
+      )}
+    </button>
+  );
+}
+
+/** Supplied mark geometry: violet ink drop, negative-space eye.
+ *  The eye blinks: the almond cutout is a mask shape and the pupil a
+ *  same-colour disc, both squeezed vertically by CSS (InkShell.css)
+ *  on a slow, irregular cycle. Masking keeps the eye true negative
+ *  space on any background (header, dark footer, 404), and with
+ *  reduced motion the eye simply stays open. */
+export function Drop({ size = 28 }: { size?: number }) {
+  const maskId = useId().replace(/[^a-zA-Z0-9]/g, "");
+  return (
+    <svg aria-hidden="true" className="is-drop" width={size} height={size} viewBox="0 0 64 64" fill="currentColor">
+      <defs>
+        <mask id={maskId} maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+          <path fill="#fff" d="M32 1C24 15 10 29 10 41A22 22 0 0 0 54 41C54 29 40 15 32 1Z" />
+          <path className="is-eye-lid" fill="#000" d="M15.5 43Q32 27 48.5 43Q32 59 15.5 43Z" />
+        </mask>
+      </defs>
+      <path mask={`url(#${maskId})`} d="M32 1C24 15 10 29 10 41A22 22 0 0 0 54 41C54 29 40 15 32 1Z" />
+      <circle className="is-eye-pupil" cx="32" cy="43" r="5" />
+    </svg>
+  );
+}
+
+function External() {
+  return (
+    <svg width="12" height="12" aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6">
+      <path d="M2 14 14 2M3 2H14V13" />
+    </svg>
+  );
+}
+
+function Brand() {
+  return (
+    <span className="is-brand">
+      <Drop />
+      <span>InkSentinel</span>
+    </span>
+  );
+}
+
+function Link({
+  to, label, go, current, filter, className,
+}: {
+  to: Route;
+  label: string;
+  go: Navigate;
+  current?: Route;
+  filter?: "all" | "new" | "watchlist";
+  className?: string;
+}) {
+  const href = "#" + to + (filter === "new" ? "?view=new" : filter === "watchlist" ? "?view=watchlist" : "");
+  return (
+    <a
+      href={href}
+      className={className}
+      aria-current={current === to && !filter ? "page" : undefined}
+      onClick={(e) => {
+        if (e.button === 0 && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+          e.preventDefault();
+          go(to, filter ?? "all");
+        }
+      }}
+    >
+      {label}
+    </a>
+  );
+}
+
+export function InkHeader({ current, go, account }: { current: Route; go: Navigate; account?: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const btn = useRef<HTMLButtonElement>(null);
+  const header = useRef<HTMLElement>(null);
+  useEffect(() => { setOpen(false); }, [current]);
+  useEffect(() => {
+    if (!open) return;
+    const outside = (e: Event) => {
+      if (!header.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { setOpen(false); btn.current?.focus(); }
+    };
+    const desktop = matchMedia("(min-width: 791px)");
+    const resize = () => { if (desktop.matches) setOpen(false); };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("focusin", outside);
+    document.addEventListener("keydown", esc);
+    desktop.addEventListener("change", resize);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("focusin", outside);
+      document.removeEventListener("keydown", esc);
+      desktop.removeEventListener("change", resize);
+    };
+  }, [open ]);
+  const visit: Navigate = (to, f) => { setOpen(false); go(to, f); };
+  const onScanner = current === "scanner";
+  return (
+    <header ref={header} className="is-header">
+      <a
+        href="#overview"
+        aria-label="InkSentinel home"
+        onClick={(e) => {
+          if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+            e.preventDefault();
+            visit("overview");
+          }
+        }}
+      >
+        <Brand />
+      </a>
+      <nav id="is-links" aria-label="Main" data-open={open}>
+        {nav.map(([to, label]) => (
+          <Link key={to} to={to} label={label} go={visit} current={current} />
+        ))}
+      </nav>
+      <div className="is-actions">
+      {account}
+      <ThemeToggle />
+      {onScanner ? (
+        <span className="is-network">Ink <small>57073</small></span>
+      ) : (
+        <a
+          href="#scanner"
+          className="is-solid"
+          onClick={(e) => {
+            if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+              e.preventDefault();
+              visit("scanner");
+            }
+          }}
+        >
+          Open scanner
+          <svg className="is-arrow" aria-hidden="true" viewBox="0 0 24 24">
+            <path d="M3 12h17m-7-7 7 7-7 7" stroke="currentColor" strokeWidth="1.8" fill="none" />
+          </svg>
+        </a>
+      )}
+      <button
+        ref={btn}
+        type="button"
+        className="is-menu"
+        aria-label={open ? "Close menu" : "Open menu"}
+        aria-expanded={open}
+        aria-controls="is-links"
+        onClick={() => setOpen(!open)}
+      >
+        <svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" stroke="currentColor" strokeWidth="1.8" fill="none">
+          <path d={open ? "M5 5L19 19M5 19L19 5" : "M3 7H21M3 12H21M3 17H21"} />
+        </svg>
+      </button>
+      </div>
+    </header>
+  );
+}
+
+const HEALTH_LABEL = {
+  operational: "Snapshot inputs current",
+  delayed: "Refresh delayed",
+  stale: "Data stale",
+  unavailable: "Service unavailable",
+  unknown: "Status unknown",
+} as const;
+
+/** Footer health strip: the same server-derived summary as the System
+ *  Status page (one query, shared cache), linking to #status. Public
+ *  aggregate evidence only — no private records. */
+function HealthStrip({ go }: { go: Navigate }) {
+  const health = useHealthSummary();
+  const h = health.data;
+  const stamp = !h
+    ? (health.isPending ? "Checking recorded health evidence…" : "Current health could not be verified.")
+    : `Ink ${h.chainId} · hourly snapshots · ${
+        h.lastCapturedAt
+          ? `last success ${new Date(h.lastCapturedAt * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC`
+          : "no successful snapshot yet"
+      } · scoring v${h.scoringVersion}`;
+  return (
+    <a
+      href="#status"
+      className="is-strip"
+      aria-label="Open System Status"
+      onClick={(e) => {
+        if (e.button === 0 && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+          e.preventDefault();
+          go("status");
+        }
+      }}
+    >
+      <span className="is-strip-state">
+        <span aria-hidden className="is-health-dot" data-state={h?.overall ?? "unknown"} />
+        {h ? HEALTH_LABEL[h.overall] : health.isPending ? "Checking status…" : "Status unknown"}
+      </span>
+      <span className="is-strip-stamp">{stamp}</span>
+      <span className="is-strip-link">System status →</span>
+    </a>
+  );
+}
+
+type FooterLink =
+  | { label: string; to: Route; filter?: "all" | "new" | "watchlist" }
+  | { label: string; href: string };
+
+function FooterGroup({
+  title, links, go, mobile,
+}: {
+  title: string;
+  links: FooterLink[];
+  go: Navigate;
+  mobile: boolean;
+}) {
+  const items = links.map((link) => "href" in link ? (
+    <a key={link.label} href={link.href} target="_blank" rel="noreferrer">
+      {link.label} <External />
+    </a>
+  ) : (
+    <Link key={link.label} to={link.to} label={link.label} go={go} filter={link.filter} />
+  ));
+  if (mobile) {
+    return (
+      <details className="is-group">
+        <summary>{title}</summary>
+        <div className="is-group-links">{items}</div>
+      </details>
+    );
+  }
+  return (
+    <section className="is-group" aria-label={title}>
+      <h3>{title}</h3>
+      <div className="is-group-links">{items}</div>
+    </section>
+  );
+}
+
+export function InkFooter({
+  go, showWatchlist = false,
+}: {
+  go: Navigate;
+  scanner?: boolean;
+  showWatchlist?: boolean;
+}) {
+  const [mobile, setMobile] = useState(
+    () => typeof matchMedia !== "undefined" && matchMedia("(max-width: 680px)").matches,
+  );
+  const [paused, setPaused] = useState(() => {
+    try { return localStorage.getItem("inksentinel-waves-paused") === "1"; }
+    catch { return false; }
+  });
+  const [suspended, setSuspended] = useState(false);
+  const artRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const mq = matchMedia("(max-width: 680px)");
+    const onChange = () => setMobile(mq.matches);
+    onChange();
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  // Suspend the wave drift offscreen or in a hidden tab; an explicit
+  // pause survives scrolling and route changes (footer stays mounted,
+  // and the choice persists in local storage).
+  useEffect(() => {
+    const el = artRef.current;
+    if (!el) return;
+    let visible = true;
+    const sync = () => setSuspended(!visible || document.hidden);
+    const observer = new IntersectionObserver(([entry]) => {
+      visible = entry?.isIntersecting ?? true;
+      sync();
+    });
+    observer.observe(el);
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      observer.disconnect();
+      document.removeEventListener("visibilitychange", sync);
+    };
+  }, []);
+
+  const toggleWaves = () => {
+    setPaused((prev) => {
+      try { localStorage.setItem("inksentinel-waves-paused", prev ? "0" : "1"); }
+      catch { /* private mode */ }
+      return !prev;
+    });
+  };
+
+  const groups: { title: string; links: FooterLink[] }[] = [
+    {
+      title: "Product",
+      links: [
+        { label: "Launch scanner", to: "scanner" },
+        { label: "New in 24h", to: "scanner", filter: "new" },
+        ...(showWatchlist
+          ? [{ label: "Watchlist", to: "scanner", filter: "watchlist" } as FooterLink]
+          : []),
+        { label: "Token & pricing", to: "token" },
+      ],
+    },
+    {
+      title: "Intelligence",
+      links: [
+        { label: "Hook Monitor", to: "monitor" },
+        { label: "Sentinel Alerts", to: "alerts" },
+        { label: "Risk Timeline — pick a launch", to: "scanner" },
+      ],
+    },
+    {
+      title: "Resources",
+      links: [
+        { label: "Methodology & weights", to: "methodology" },
+        { label: "System status", to: "status" },
+        { label: "Hookit docs", href: "https://www.hookit.fun/docs" },
+        { label: "Ink explorer", href: "https://explorer.inkonchain.com/" },
+      ],
+    },
+    {
+      title: "Company",
+      links: [
+        { label: "Overview", to: "overview" },
+        { label: "Privacy policy", to: "privacy" },
+        { label: "Terms of use", to: "terms" },
+      ],
+    },
+  ];
+
+  return (
+    <footer className="is-footer">
+      <div className="is-footinner">
+        <HealthStrip go={go} />
+        <div className="is-links">
+          <div className="is-footbrand">
+            <Brand />
+            <p>Independent risk intelligence for Hookit launches on Ink.</p>
+            <p className="is-footnote">Published weights. No paid scores.</p>
+          </div>
+          <div className="is-groups">
+            {groups.map((group) => (
+              <FooterGroup key={group.title} {...group} go={go} mobile={mobile} />
+            ))}
+          </div>
+        </div>
+        <div className="is-end">
+          <span>
+            © {new Date().getFullYear()} InkSentinel · Data from{" "}
+            <a href="https://www.hookit.fun/docs" target="_blank" rel="noreferrer">Hookit</a>
+            {" "}· Scores are a descriptive index, not financial advice
+          </span>
+          <button
+            type="button"
+            className="is-top"
+            onClick={() => window.scrollTo({
+              top: 0,
+              behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+            })}
+          >
+            Back to top ↑
+          </button>
+        </div>
+      </div>
+      {/* Artwork layer sits outside the padded text grid and is clipped
+          only by the footer panel, so contours fill the full width with
+          no hard cutoff at any point in the loop (Status kit). */}
+      <div
+        ref={artRef}
+        className="is-art"
+        data-paused={suspended || undefined}
+        aria-hidden="true"
+      >
+        <FooterArt />
+      </div>
+    </footer>
+  );
+}
