@@ -1782,7 +1782,7 @@ export function RadarPage({ onOpen }: { onOpen: (address: string) => void }) {
         <div className="mt-2"><SnapshotLine snapshot={radar.data?.snapshot} /></div>
         <p className="font-mono text-xs text-[var(--faint)]">
           Indexer: {radar.data?.indexerStatus ?? "…"}
-          {radar.data?.checkpoint ? ` · checkpoint block ${radar.data.checkpoint.blockNumber.toLocaleString()}` : " · no checkpoint yet"}
+          {radar.data?.checkpoint ? " · confirmed on Ink" : " · initializing"}
           {` · official token: ${radar.data?.officialToken?.state ?? "not_launched"}`}
         </p>
       </header>

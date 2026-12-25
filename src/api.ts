@@ -2,14 +2,14 @@
 // Same contract as the Muse Space: POST { action, args } to
 // ./actions, where a Pages Function implements every action against
 // Supabase. The browser never holds a Supabase key: sign-in returns
-// a Supabase Auth access token, kept in localStorage and attached
+// a Supabase Auth access token, kept in sessionStorage and attached
 // here to private actions; the Function verifies it server-side.
 
 const SESSION_KEY = "inksentinel-session";
 
 export function getSessionToken(): string | null {
   try {
-    const token = window.localStorage.getItem(SESSION_KEY);
+    const token = window.sessionStorage.getItem(SESSION_KEY);
     // Supabase access tokens are JWTs (three base64url segments).
     return token && /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token)
       ? token
@@ -21,8 +21,8 @@ export function getSessionToken(): string | null {
 
 export function setSessionToken(token: string | null): void {
   try {
-    if (token) window.localStorage.setItem(SESSION_KEY, token);
-    else window.localStorage.removeItem(SESSION_KEY);
+    if (token) window.sessionStorage.setItem(SESSION_KEY, token);
+    else window.sessionStorage.removeItem(SESSION_KEY);
   } catch {
     /* private mode: the session simply will not persist */
   }
@@ -72,8 +72,8 @@ type ActionName =
   | "setAlertPrefs" | "saveAlertRule" | "setAlertRulePaused"
   | "deleteAlertRule" | "testAlertRule" | "markAlertsRead"
   | "getDataHealth" | "getCreator" | "reportMarkdown" | "saveReport"
-  | "listReports" | "getReport" | "deleteReport" | "signUp" | "signIn"
-  | "signOut" | "recoverPassword" | "privyLogin" | "changePassword" | "getAccount" | "setAccountsEnabled"
+  | "listReports" | "getReport" | "deleteReport"
+  | "signOut" | "privyLogin" | "changePassword" | "getAccount" | "setAccountsEnabled"
   | "exportMyData" | "deleteMyData" | "getTokenLogos";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type ActionClient = Record<ActionName, (args?: Record<string, unknown>) => Promise<any>>;
