@@ -536,9 +536,16 @@ export function SignInDialog({ open, onClose, onToast }: {
           </p>
         ) : (
           <p className="text-[13px] leading-relaxed text-[var(--dim)]">
-            Forgot your password? Use the password-reset email from
-            Supabase Auth if it is enabled for this deployment. Repeated
-            failed attempts are rate-limited.
+            Forgot your password?{" "}
+            <button type="button" className="font-medium underline underline-offset-2"
+              onClick={async () => {
+                if (!email.trim()) { setError("Enter your email first."); return; }
+                await api.recoverPassword({ email: email.trim() }).catch(() => undefined);
+                onToast("If that email has an account, a reset link is on its way.");
+              }}>
+              Email me a reset link
+            </button>
+            . Repeated failed attempts are rate-limited.
           </p>
         )}
         {error && (
