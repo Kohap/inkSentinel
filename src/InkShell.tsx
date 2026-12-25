@@ -1,4 +1,3 @@
-import { useHealthSummary } from "./useHealthSummary";
 // InkSentinel shell: header + footer matching the approved responsive
 // preview, adapted to the app's routes (token, privacy, terms and the
 // owner watchlist stay reachable).
@@ -8,7 +7,7 @@ import "./InkShell.css";
 import { FooterArt } from "./artwork";
 
 
-export type Route = "overview" | "scanner" | "monitor" | "alerts" | "methodology" | "token" | "privacy" | "terms" | "status";
+export type Route = "overview" | "scanner" | "monitor" | "alerts" | "methodology" | "token" | "privacy" | "terms";
 export type Navigate = (route: Route, filter?: "all" | "new" | "watchlist") => void;
 
 const nav = [
@@ -212,49 +211,6 @@ export function InkHeader({ current, go, account }: { current: Route; go: Naviga
   );
 }
 
-const HEALTH_LABEL = {
-  operational: "Snapshot inputs current",
-  delayed: "Refresh delayed",
-  stale: "Data stale",
-  unavailable: "Service unavailable",
-  unknown: "Status unknown",
-} as const;
-
-/** Footer health strip: the same server-derived summary as the System
- *  Status page (one query, shared cache), linking to #status. Public
- *  aggregate evidence only — no private records. */
-function HealthStrip({ go }: { go: Navigate }) {
-  const health = useHealthSummary();
-  const h = health.data;
-  const stamp = !h
-    ? (health.isPending ? "Checking recorded health evidence…" : "Current health could not be verified.")
-    : `Ink ${h.chainId} · hourly snapshots · ${
-        h.lastCapturedAt
-          ? `last success ${new Date(h.lastCapturedAt * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC`
-          : "no successful snapshot yet"
-      } · scoring v${h.scoringVersion}`;
-  return (
-    <a
-      href="#status"
-      className="is-strip"
-      aria-label="Open System Status"
-      onClick={(e) => {
-        if (e.button === 0 && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
-          e.preventDefault();
-          go("status");
-        }
-      }}
-    >
-      <span className="is-strip-state">
-        <span aria-hidden className="is-health-dot" data-state={h?.overall ?? "unknown"} />
-        {h ? HEALTH_LABEL[h.overall] : health.isPending ? "Checking status…" : "Status unknown"}
-      </span>
-      <span className="is-strip-stamp">{stamp}</span>
-      <span className="is-strip-link">System status →</span>
-    </a>
-  );
-}
-
 type FooterLink =
   | { label: string; to: Route; filter?: "all" | "new" | "watchlist" }
   | { label: string; href: string };
@@ -367,7 +323,6 @@ export function InkFooter({
       title: "Resources",
       links: [
         { label: "Methodology & weights", to: "methodology" },
-        { label: "System status", to: "status" },
         { label: "Hookit docs", href: "https://www.hookit.fun/docs" },
         { label: "Ink explorer", href: "https://explorer.inkonchain.com/" },
       ],
@@ -385,7 +340,6 @@ export function InkFooter({
   return (
     <footer className="is-footer">
       <div className="is-footinner">
-        <HealthStrip go={go} />
         <div className="is-links">
           <div className="is-footbrand">
             <Brand />

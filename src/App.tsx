@@ -22,7 +22,6 @@ import {
   AlertsPage, RadarPage, CreatorPassport, HookMonitorPanel, ReportButtons, TimelineSection,
 } from "./monitor";
 import { TokenLogo } from "./logo";
-import { StatusPage } from "./status";
 import { AccountMenu, SignInDialog } from "./account";
 // Shared with the scorer so rows, drawer and breakdown floor age the
 // same way against the same snapshot clock (predeploy review).
@@ -795,7 +794,7 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
           )}
           {d && !launch && (
             <p className="px-5 py-12 text-center text-sm text-[var(--dim)] sm:px-8">
-              This launch is not in the latest snapshot. It may be on another chain,
+              This launch is not currently tracked. It may be on another chain,
               delisted, or not yet indexed. Refresh and try again.
             </p>
           )}
@@ -830,7 +829,6 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
                 <CoveragePill coverage={launch.coverage} />
                 <span className="text-xs text-[var(--faint)]">
                   Scoring v{launch.scoringVersion} · descriptive only, not a probability of loss
-                  {" · "}snapshot {snapshotLabel(d?.snapshotAt ?? snapshotAt)}
                 </span>
               </div>
               {launch.liquidityUnstable && (
@@ -1332,21 +1330,6 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
               </>
             )}
           </div>
-          {stats && stats.fetchedAt > 0 && (
-            <p role="status" className="pv-snapline">
-              Snapshot {snapshotLabel(stats.fetchedAt)} · {snapshotAgeLabel(stats.fetchedAt)}
-              {stale && (
-                <span className="font-medium text-[var(--amber)]">
-                  {" "}· {ageWarning} — last successful snapshot
-                </span>
-              )}
-              {data?.status.error && (
-                <span className="font-medium text-[var(--amber)]">
-                  {" "}· {data.status.error}
-                </span>
-              )}
-            </p>
-          )}
         </div>
       </section>
 
@@ -1376,14 +1359,14 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
                 <span className="mt-2 block h-3.5 w-3/5 rounded bg-[var(--surface-2)]" />
               </div>
             ))}
-            <p className="py-2 text-center text-sm text-[var(--dim)]">Loading the latest snapshot…</p>
+            <p className="py-2 text-center text-sm text-[var(--dim)]">Loading launches…</p>
           </div>
         )}
         {error && !loading && (
           <div className="border-t border-[var(--line)] py-10 text-center">
             <OctagonAlert className="mx-auto h-6 w-6 text-[var(--red)]" aria-hidden />
             <p className="mt-3 text-sm font-medium">Could not load launch data.</p>
-            <p className="mt-1 text-sm text-[var(--dim)]">No snapshot is being shown. Retry the load.</p>
+            <p className="mt-1 text-sm text-[var(--dim)]">Launch data unavailable. Retry the load.</p>
             <button type="button" onClick={onRetry} className={`${btnOutline} mt-4`}>Retry</button>
           </div>
         )}
@@ -1409,7 +1392,7 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
                   <span className="min-w-0">
                     <strong className="truncate">{launch.name}</strong>
                     <small>${launch.ticker} · {shortAddr(launch.address)}
-                      {stale ? ` · ${ageWarning} snapshot` : ""}
+                      
                     </small>
                     <span className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs">
                       <span aria-hidden className="h-1.5 w-1.5 shrink-0 rounded-full"
@@ -1460,13 +1443,6 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
           })}
         </div>
         <div className="pv-details">
-          <span className="pv-note">
-            {stats
-              ? <>Hookit snapshot · {snapshotLabel(stats.fetchedAt)} · {snapshotAgeLabel(stats.fetchedAt)}
-                  {" "}· Scoring v{stats.scoringVersion}
-                  {stale ? ` · ${ageWarning}` : ""}</>
-              : "Loading snapshot…"}
-          </span>
           <button type="button" onClick={onBrowse}>View all launches →</button>
         </div>
       </section>
@@ -1487,12 +1463,6 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
 
       <div className="space-y-14 sm:space-y-16">
       <section aria-label="Chain stats">
-        <p className="mb-2 text-[13px] text-[var(--dim)]">
-          {stats && stats.fetchedAt > 0
-            ? <>As of the {snapshotLabel(stats.fetchedAt)} snapshot · {snapshotAgeLabel(stats.fetchedAt)}
-                {stale ? ` · ${ageWarning} — last successful snapshot` : ""}</>
-            : "Waiting for the first successful snapshot."}
-        </p>
         <div className="grid grid-cols-2 overflow-hidden rounded-xl border border-[var(--border)] lg:grid-cols-4">
         {statStrip.map(([label, value, def], i) => (
           <div key={label}
@@ -1807,7 +1777,6 @@ function WeightsPage({ onScan, onToken, version }: {
             <li><span className="font-semibold text-[var(--text)]">All scored fields present</span> — every scored field was reported.</li>
             <li><span className="font-semibold text-[var(--text)]">Partial assessment</span> — some non-critical fields are missing and listed.</li>
             <li><span className="font-semibold text-[var(--text)]">Insufficient data</span> — market cap, liquidity, hook settings or the effective fee could not be established. The index is floored at 60 so missing evidence never looks calm.</li>
-            <li><span className="font-semibold text-[var(--text)]">Snapshot age</span> — the board labels the last successful update with its age and warns when it is over {STALE_MINUTES} minutes old. Data older than 75 minutes is stale. A failed refresh keeps showing the previous snapshot and says so.</li>
             <li><span className="font-semibold text-[var(--text)]">Unverified liquidity moves</span> — if reported liquidity halves or doubles between snapshots while market cap and 24h activity stay broadly stable, the move is labelled unverified in the timeline and its collapse alert and index jump are held until following snapshots confirm the new level. When recent snapshots already flip-flopped between levels — or the prior level itself held for 3 or more snapshots — a new level needs 3 consecutive snapshots within tolerance, with no return to the prior level in between, before it is accepted; two inflated prints never supersede a stable run. While liquidity is unstable, board, detail, score breakdown and reports show and score the last stable verified level (or the conservative lower recent level), flag the reported figure as unverified, and exclude unverified points from the timeline chart and report ranges while keeping them listed as evidence. A level that holds for the required run with a stable market is treated as a data correction, not an exit; a level that holds while the market falls with it still alerts as a collapse.</li>
           </ul>
         </div>
@@ -1916,7 +1885,7 @@ function LegalPage({ kind, onScan }: { kind: "privacy" | "terms"; onScan: () => 
     ["No paid scores", "Nobody can pay to raise a score, remove a flag, or hide a launch. A project badge, if offered, verifies identity only and never changes the score."],
     ["Token status", "The InkSentinel token is not launched yet and has no contract address. Anyone selling an \"InkSentinel token\" today is not us. Thresholds and prices will be published before anyone pays anything."],
     ["Your responsibility", "Verify contracts on the Ink explorer, check liquidity and holders yourself, and never risk money you cannot lose. Scores can be wrong, stale between refreshes, or blind to holder concentration and insider wallets. Depth comparisons are not quotes and do not prove a sale will fill."],
-    ["Data accuracy", "Figures come from Hookit's public API as of the last successful update shown on the board. If the source is unreachable or returns malformed data, the last good snapshot is shown and labelled; a throttled refresh reports that data is already current rather than claiming a new scan."],
+    ["Data accuracy", "Figures come from Hookit's public API and Ink chain data. Verify contracts and liquidity yourself before acting."],
   ];
   return (
     <>
@@ -1967,7 +1936,7 @@ const ALIASES: Record<string, Page> = {
   scanner: "scanner", board: "scanner",
   alerts: "alerts", monitor: "monitor", radar: "monitor",
   methodology: "methodology", weights: "methodology",
-  status: "status", "system-status": "status", health: "status",
+  status: "overview", "system-status": "overview", health: "overview",
   token: "token", privacy: "privacy", terms: "terms",
 };
 const SORTS: Sort[] = ["volume", "newest", "mcap", "liquidity", "riskLow", "riskHigh", "change", "trades"];
@@ -2018,7 +1987,6 @@ const PAGE_TITLES: Record<Page, string> = {
   token: "Token & pricing · InkSentinel",
   privacy: "Privacy policy · InkSentinel",
   terms: "Terms of use · InkSentinel",
-  status: "System status · InkSentinel",
   notfound: "Not found · InkSentinel",
 };
 
@@ -2104,7 +2072,7 @@ export function App() {
   const board = useQuery({
     queryKey: ["board", boardParams],
     queryFn: () => api.getBoard(boardParams),
-    enabled: route.page !== "status",
+    enabled: true,
     refetchInterval: route.page === "scanner" || route.page === "overview" ? 5 * 60_000 : false,
     staleTime: 30_000,
   });
@@ -2183,9 +2151,9 @@ export function App() {
     onSuccess: (r) => {
       if (r.outcome === "updated") showToast(`Board updated — ${r.count.toLocaleString()} launches rescored.`);
       else if (r.outcome === "already-current") showToast("Already current — the last update was under a minute ago.");
-      else showToast("Refresh failed — showing the previous snapshot.");
+      else showToast("Refresh failed.");
     },
-    onError: () => showToast("Refresh failed — showing the previous snapshot."),
+    onError: () => showToast("Refresh failed."),
     onSettled: invalidate,
   });
   const toggleWatch = useMutation({
@@ -2299,7 +2267,7 @@ export function App() {
       if (r.contract && r.creator) { setChoice(address); return; }
       if (r.contract) { openContract(address); return; }
       creatorSearch(address);
-      if (!r.creator) showToast("No matching launch or creator in this snapshot.");
+      if (!r.creator) showToast("No matching launch or creator.");
     } catch {
       if (id === lookupId.current && hash === window.location.hash) showToast("Address lookup failed. Try again.");
     }
@@ -2356,8 +2324,7 @@ export function App() {
           {route.page === "privacy" && <LegalPage kind="privacy" onScan={() => go("scanner")} />}
           {route.page === "terms" && <LegalPage kind="terms" onScan={() => go("scanner")} />}
           {route.page === "token" && <TokenPage onScan={() => go("scanner")} />}
-          {route.page === "status" && <StatusPage onScan={() => go("scanner")} />}
-          {route.page === "methodology" && (
+              {route.page === "methodology" && (
             <WeightsPage onScan={() => go("scanner")} onToken={() => go("token")}
               version={stats?.scoringVersion ?? "2.1.0"} />
           )}
@@ -2392,16 +2359,6 @@ export function App() {
 
               <div className="pv-launches">
                 <div className="pv-stamp">
-                  <span>{stats && stats.fetchedAt ? "Hookit snapshot" : "No snapshot yet"}</span>
-                  <span aria-live="polite">
-                    {refresh.isPending ? "Refreshing from Hookit…"
-                      : stats ? `${snapshotLabel(stats.fetchedAt)} · ${snapshotAgeLabel(stats.fetchedAt)}` : "Loading launch data…"}
-                    {stale && !refresh.isPending ? ` · ${ageWarning} — last successful snapshot` : ""}
-                    {data?.status.error && !refresh.isPending
-                      ? ` · ${data.status.error}`
-                      : ""}
-                    {stats ? ` · scoring v${stats.scoringVersion} · hourly snapshots` : ""}
-                  </span>
                   <span className="pv-stamp-right">
                     <button type="button" onClick={() => refresh.mutate()} disabled={refresh.isPending}
                       aria-label="Refresh launches from Hookit">
@@ -2510,7 +2467,7 @@ export function App() {
                   <div className="px-4 py-12 text-center">
                     <OctagonAlert className="mx-auto h-6 w-6 text-[var(--red)]" aria-hidden />
                     <p className="mt-3 text-sm font-medium">Could not load the board.</p>
-                    <p className="mt-1 text-sm text-[var(--dim)]">No snapshot is being shown. Retry the load.</p>
+                    <p className="mt-1 text-sm text-[var(--dim)]">Launch data unavailable. Retry the load.</p>
                     <button type="button" onClick={() => void board.refetch()} className={`${btnOutline} mt-4`}>
                       Retry
                     </button>

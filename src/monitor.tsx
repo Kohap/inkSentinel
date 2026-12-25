@@ -1,4 +1,3 @@
-import { useHealthSummary } from "./useHealthSummary";
 // Monitoring UI: hourly-snapshot timeline, alerts, hook monitor, creator
 // passport and shareable reports. All data comes from server actions over
 // stored hourly snapshots — changes are detected between hourly captures,
@@ -59,17 +58,7 @@ export function fmtTime(unixSec: number): string {
   return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${hh}:${mm} UTC`;
 }
 
-export function SnapshotLine({ snapshot }: { snapshot: SnapshotMeta | undefined }) {
-  if (!snapshot) return null;
-  return (
-    <p className="text-[13px] leading-relaxed text-[var(--dim)]">
-      {snapshot.hoursTracked >= 2 ? "Monitoring active" : snapshot.lastCapturedAt ? "Monitoring initializing" : "Awaiting first successful sync"} · {snapshot.hoursTracked} hourly snapshot{snapshot.hoursTracked === 1 ? "" : "s"} collected
-      {" "}· history kept for up to {snapshot.retentionDays} days
-      {snapshot.lastCapturedAt ? <> · last successful check {fmtTime(snapshot.lastCapturedAt)}</> : " · no successful check yet"}.
-      Changes are detected between hourly captures, not in real time.
-    </p>
-  );
-}
+export function SnapshotLine(_: { snapshot: SnapshotMeta | undefined }) { return null; }
 
 const SEVERITY_COLOR: Record<MonitorEvent["severity"], string> = {
   info: "var(--purple-text)", warn: "var(--amber)", alert: "var(--red)",
@@ -339,8 +328,8 @@ export function HookMonitorPanel({ onOpen }: { onOpen: (address: string) => void
             ) : (
               <p className="py-3 text-sm leading-relaxed text-[var(--dim)]">
                 {m.snapshot && m.snapshot.hoursTracked >= 2
-                  ? "Snapshots collected so far are not consecutive hours, so changes cannot be compared yet. Comparison starts once two hourly captures land back to back — nothing is inferred across the gap."
-                  : "Waiting for a second hourly snapshot before changes can be detected. The first capture is the baseline — nothing is inferred before then."}
+                  ? "No hook-setting changes detected yet."
+                  : "No hook-setting changes detected yet."}
               </p>
             )}
             <h3 className="mt-5 text-sm font-medium">
@@ -1024,81 +1013,6 @@ function RuleEditor({ target, onClose, onSaved }: {
   );
 }
 
-function HealthBox({ snapshot }: { snapshot: SnapshotMeta | undefined }) {
-  const monitor = useQuery({
-    queryKey: ["monitor"], queryFn: () => api.getMonitor({}), refetchInterval: 60_000, staleTime: 60_000,
-  });
-  const health = useHealthSummary();
-  const m = monitor.data;
-  const h = health.data;
-  const stateLabel = h?.overall === "unknown" ? "Unknown" : h
-    ? { updated: "Updated", delayed: "Delayed", stale: "Stale", unavailable: "Temporarily unavailable" }[h.state]
-    : health.isPending ? "Checking…" : "Status unknown";
-  const comparable = m && m.comparison.matched + m.comparison.newInLatest > 0
-    ? `${m.comparison.matched.toLocaleString()} / ${(m.comparison.matched + m.comparison.newInLatest).toLocaleString()}`
-    : "—";
-  const pct = m && m.comparison.matched + m.comparison.newInLatest > 0
-    ? (m.comparison.matched / (m.comparison.matched + m.comparison.newInLatest)) * 100
-    : 0;
-  return (
-    <section aria-label="Monitoring health"
-      className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5">
-      <h3 className="text-[15px] font-semibold tracking-[-0.015em]">Monitoring health</h3>
-      <p className="mt-1 text-[13px] leading-relaxed text-[var(--dim)]">
-        {h?.state === "updated"
-          ? "Hourly snapshots from the real Hookit feed. Changes are detected between captures, not in real time."
-          : h
-            ? `${stateLabel}. The last successful snapshot stays visible; new changes may be missing.`
-            : "Current monitoring health could not be verified."}
-      </p>
-      <dl className="mt-3 space-y-2 text-[13px]">
-        <div className="flex items-baseline justify-between gap-3">
-          <dt className="text-[var(--dim)]">Data state</dt>
-          <dd className="font-medium">{stateLabel}</dd>
-        </div>
-        <div className="flex items-baseline justify-between gap-3">
-          <dt className="text-[var(--dim)]">Addresses in both snapshots</dt>
-          <dd className="font-mono">{comparable}</dd>
-        </div>
-      </dl>
-      <div aria-hidden className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[var(--surface-2)]">
-        <div className="h-full rounded-full bg-[var(--purple-text)]" style={{ width: `${pct}%` }} />
-      </div>
-      {m && (
-        <p className="mt-1.5 text-xs text-[var(--faint)]">
-          {m.comparison.newInLatest.toLocaleString()} new ·{" "}
-          {m.comparison.missingFromLatest.toLocaleString()} no longer listed ·{" "}
-          {m.comparison.feeUnknown.toLocaleString()} fee unknown in one snapshot
-        </p>
-      )}
-      <dl className="mt-3 space-y-2 text-[13px]">
-        <div className="flex items-baseline justify-between gap-3">
-          <dt className="text-[var(--dim)]">Last successful check</dt>
-          <dd className="font-mono text-xs">
-            {snapshot?.lastCapturedAt ? fmtTime(snapshot.lastCapturedAt) : "—"}
-          </dd>
-        </div>
-        <div className="flex items-baseline justify-between gap-3">
-          <dt className="text-[var(--dim)]">Snapshots collected</dt>
-          <dd className="font-mono">{snapshot?.hoursTracked ?? 0} hourly</dd>
-        </div>
-        <div className="flex items-baseline justify-between gap-3">
-          <dt className="text-[var(--dim)]">Retention</dt>
-          <dd className="font-mono">{snapshot?.retentionDays ?? 14} days</dd>
-        </div>
-        {h && (
-          <div className="flex items-baseline justify-between gap-3">
-            <dt className="text-[var(--dim)]">Scoring version</dt>
-            <dd className="font-mono">v{h.scoringVersion}</dd>
-          </div>
-        )}
-      </dl>
-      {h?.lastError && (
-        <p className="mt-2 text-xs leading-relaxed text-[var(--amber)]">{h.lastError}</p>
-      )}
-    </section>
-  );
-}
 
 export function AlertsPage({ onOpen, onScan, onToast }: {
   onOpen: (address: string) => void;
@@ -1513,8 +1427,6 @@ export function AlertsPage({ onOpen, onScan, onToast }: {
                     </div>
                   </div>
                   <p className="mt-2 text-[13px] leading-relaxed text-[var(--dim)]">
-                    {d.snapshot.hoursTracked} hourly snapshot{d.snapshot.hoursTracked === 1 ? "" : "s"} available
-                    {d.snapshot.lastCapturedAt ? <> · last check {fmtTime(d.snapshot.lastCapturedAt)}</> : ""}.
                     Events keep the values and rule revision that produced them.
                     Earlier data is never inferred.
                   </p>
@@ -1535,7 +1447,6 @@ export function AlertsPage({ onOpen, onScan, onToast }: {
             </div>
 
             <aside className="space-y-4">
-              <HealthBox snapshot={d.snapshot} />
               <section aria-label="Watched launches"
                 className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5">
                 <div className="flex items-center justify-between gap-2">
@@ -1725,7 +1636,7 @@ export function AlertsPage({ onOpen, onScan, onToast }: {
                 </h3>
                 {testRule.data.delayed && (
                   <p className="text-sm leading-relaxed text-[var(--amber)]">
-                    Monitoring is delayed: the latest snapshot is over two
+                    Monitoring update pending: data is over two
                     hours old, so newer changes may be missing.
                   </p>
                 )}
@@ -1776,15 +1687,9 @@ export function RadarPage({ onOpen }: { onOpen: (address: string) => void }) {
       <header>
         <h1 className="text-[28px] font-semibold tracking-[-0.025em]">Hook Monitor & Sentinel Radar</h1>
         <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">
-          Real signals only: confirmed Ink launch logs when the indexer is publishing, otherwise
-          labelled Hookit-reported launches and hourly-snapshot changes. Quiet radar means no genuine events.
+          Real launch and risk signals on Ink.
         </p>
         <div className="mt-2"><SnapshotLine snapshot={radar.data?.snapshot} /></div>
-        <p className="font-mono text-xs text-[var(--faint)]">
-          Indexer: {radar.data?.indexerStatus ?? "…"}
-          {radar.data?.checkpoint ? " · confirmed on Ink" : " · initializing"}
-          {` · official token: ${radar.data?.officialToken?.state ?? "not_launched"}`}
-        </p>
       </header>
       <div className="flex flex-wrap items-center gap-2">
         {["all", "launch", "warning", "critical", "reduced"].map((f) => (
