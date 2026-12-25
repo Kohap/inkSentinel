@@ -398,3 +398,11 @@ as $$
 $$;
 
 grant execute on function public.health_summary() to anon, authenticated, service_role;
+
+-- PostgREST table privileges (RLS still applies to anon/authenticated).
+grant select on public.launches, public.launch_snapshots, public.meta to anon, authenticated;
+grant select, insert, update, delete on public.launches, public.launch_snapshots, public.meta,
+  public.watches, public.alert_rules, public.preferences, public.alert_reads, public.saved_reports
+  to service_role;
+grant select, insert, update, delete on public.watches, public.alert_rules, public.preferences,
+  public.alert_reads, public.saved_reports to authenticated;
