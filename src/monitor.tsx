@@ -63,7 +63,7 @@ export function SnapshotLine({ snapshot }: { snapshot: SnapshotMeta | undefined 
   if (!snapshot) return null;
   return (
     <p className="text-[13px] leading-relaxed text-[var(--dim)]">
-      Monitoring active · {snapshot.hoursTracked} hourly snapshot{snapshot.hoursTracked === 1 ? "" : "s"} collected
+      {snapshot.hoursTracked >= 2 ? "Monitoring active" : snapshot.lastCapturedAt ? "Monitoring initializing" : "Awaiting first successful sync"} · {snapshot.hoursTracked} hourly snapshot{snapshot.hoursTracked === 1 ? "" : "s"} collected
       {" "}· history kept for up to {snapshot.retentionDays} days
       {snapshot.lastCapturedAt ? <> · last successful check {fmtTime(snapshot.lastCapturedAt)}</> : " · no successful check yet"}.
       Changes are detected between hourly captures, not in real time.
