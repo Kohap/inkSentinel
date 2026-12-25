@@ -1,0 +1,93 @@
+// Action client for the domain deployment (Cloudflare Pages).
+// Same contract as the Muse Space: POST { action, args } to
+// ./actions, where a Pages Function implements every action against
+// Supabase. The browser never holds a Supabase key: sign-in returns
+// a Supabase Auth access token, kept in localStorage and attached
+// here to private actions; the Function verifies it server-side.
+
+const SESSION_KEY = "inksentinel-session";
+
+export function getSessionToken(): string | null {
+  try {
+    const token = window.localStorage.getItem(SESSION_KEY);
+    // Supabase access tokens are JWTs (three base64url segments).
+    return token && /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token)
+      ? token
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setSessionToken(token: string | null): void {
+  try {
+    if (token) window.localStorage.setItem(SESSION_KEY, token);
+    else window.localStorage.removeItem(SESSION_KEY);
+  } catch {
+    /* private mode: the session simply will not persist */
+  }
+}
+
+const SESSION_ACTIONS = new Set([
+  "getBoard", "getLaunch", "toggleWatch", "setWatchNote", "getAlerts",
+  "setAlertPrefs", "saveAlertRule", "setAlertRulePaused",
+  "deleteAlertRule", "testAlertRule", "markAlertsRead", "saveReport",
+  "listReports", "getReport", "deleteReport", "getAccount",
+  "exportMyData", "deleteMyData", "signOut", "changePassword",
+]);
+
+async function callAction(
+  action: string,
+  args: Record<string, unknown> = {},
+): Promise<unknown> {
+  const token = SESSION_ACTIONS.has(action) ? getSessionToken() : null;
+  const res = await fetch("./actions", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      action,
+      args: token ? { ...args, sessionToken: token } : args,
+    }),
+  });
+  const data = (await res.json().catch(() => null)) as
+    | { result?: unknown; error?: string }
+    | null;
+  if (!res.ok || !data || typeof data !== "object" || "error" in data) {
+    throw new Error(
+      data && typeof data.error === "string" && data.error
+        ? data.error
+        : "Request failed. Try again.",
+    );
+  }
+  return data.result;
+}
+
+// The domain build keeps the Space's action names; response shapes
+// are implemented by functions/_lib/handlers.ts and covered by the
+// package tests. `any` here is deliberate: the contract type lives
+// server-side, and the client was written against it in the Space.
+type ActionName =
+  | "resolveAddress" | "getBoard" | "getLaunch" | "refreshLaunches"
+  | "toggleWatch" | "setWatchNote" | "getMonitor" | "getAlerts"
+  | "setAlertPrefs" | "saveAlertRule" | "setAlertRulePaused"
+  | "deleteAlertRule" | "testAlertRule" | "markAlertsRead"
+  | "getDataHealth" | "getCreator" | "reportMarkdown" | "saveReport"
+  | "listReports" | "getReport" | "deleteReport" | "signUp" | "signIn"
+  | "signOut" | "changePassword" | "getAccount" | "setAccountsEnabled"
+  | "exportMyData" | "deleteMyData" | "getTokenLogos";
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type ActionClient = Record<ActionName, (args?: Record<string, unknown>) => Promise<any>>;
+export const api: ActionClient = new Proxy(
+  {},
+  {
+    get: (_target, prop) =>
+      typeof prop === "string"
+        ? (args: Record<string, unknown> = {}) => callAction(prop, args)
+        : undefined,
+  },
+) as ActionClient;
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type ApiResponse<_T, _K> = any;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type ApiRequest<_T, _K> = any;
