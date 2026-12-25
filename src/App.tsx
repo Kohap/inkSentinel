@@ -2527,8 +2527,7 @@ export function App() {
                 )}
                 <p className="pv-disclaimer">
                   Scores describe risk signals. Higher scores indicate more signals.
-                  {hasAccount ? " Watchlist stars and notes are private to your account." : ""}
-                  {stats?.auditCounts ? ` Last refresh: ${stats.auditCounts.published.toLocaleString()} published, ${stats.auditCounts.duplicates} duplicates reconciled, ${stats.auditCounts.excluded} excluded${stats.auditCounts.conflicts ? `, ${stats.auditCounts.conflicts} conflicting records quarantined` : ""}.` : ""}
+                  {hasAccount ? " Watchlist stars and notes are private to your account." : ""}.` : ""}
                 </p>
 
                 <details className="group mt-10 border-t border-[var(--border)] pt-2">
