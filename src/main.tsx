@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { PrivyProvider } from "@privy-io/react-auth";
 import "@fontsource/geist/400.css";
 import "@fontsource/geist/500.css";
 import "@fontsource/geist/600.css";
@@ -20,7 +21,7 @@ createRoot(rootEl).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <div className="hatch-space-root" data-hatch-space-root>
-        <App />
+        <PrivyProvider appId="cmy2swlfr00wy0gjs0oxfizzs" config={{loginMethods:["wallet","email"],embeddedWallets:{ethereum:{createOnLogin:"off"}}}}><App /></PrivyProvider>
       </div>
     </QueryClientProvider>
   </StrictMode>,
