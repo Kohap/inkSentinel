@@ -1299,10 +1299,10 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
   const examples = (data?.launches ?? []).slice(0, 3);
   const tryLaunch = data?.launches.find((l) => l.ticker.toUpperCase() === "HKT") ?? top;
   const statStrip: [string, string, string][] = [
-    ["Launches tracked", stats ? stats.pools.toLocaleString() : "—", "Unique Hookit launches on Ink in the latest snapshot."],
-    ["24h volume", stats ? usd(stats.volume24h) : "—", "Dollars traded across tracked launches in 24h."],
-    ["New in 24h", stats ? stats.new24h.toLocaleString() : "—", "Launched in the last day — the least proven cohort."],
-    ["Extreme band", stats ? stats.bandCounts.extreme.toLocaleString() : "—", "Scoring 80+ in this snapshot. Handle with care."],
+    ["Launches tracked", stats?.fetchedAt ? stats.pools.toLocaleString() : "—", "Unique Hookit launches on Ink in the latest snapshot."],
+    ["24h volume", stats?.fetchedAt ? usd(stats.volume24h) : "—", "Dollars traded across tracked launches in 24h."],
+    ["New in 24h", stats?.fetchedAt ? stats.new24h.toLocaleString() : "—", "Launched in the last day — the least proven cohort."],
+    ["Extreme band", stats?.fetchedAt ? stats.bandCounts.extreme.toLocaleString() : "—", "Scoring 80+ in this snapshot. Review risk factors."],
   ];
   return (
     <div>
@@ -1353,7 +1353,7 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
       <section className="pv-example" aria-label="Example launches">
         <div className="pv-sectionhead">
           <div>
-            <h2 className="pv-h2">Behind the numbers.</h2>
+            <h2 className="pv-h2">Market activity and risk.</h2>
             <p>Switch views to see what each price move leaves out.</p>
           </div>
           <div role="group" aria-label="Compare launch data" className="pv-switch">
@@ -1523,7 +1523,7 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
         </div>
         <Panel>
           <PanelHeader title={top ? `Reported settings — $${top.ticker}` : "Reported settings"}
-            description={top ? `${top.name} · ${shortAddr(top.address)} · as reported in the latest snapshot.` : "Loading the top launch…"} />
+            description={top ? `${top.name} · ${shortAddr(top.address)} · as reported in the latest snapshot.` : "Launch data unavailable."} />
           <div className="flex flex-wrap gap-2 px-5 pb-5 pt-3">
             {HOOK_LABELS.map(([key, label]) => {
               const on = Boolean(top?.hooks[key]);
@@ -1569,7 +1569,7 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
         </div>
         <div>
           <h2 className="text-[28px] font-semibold leading-[1.1] tracking-[-0.025em] sm:text-[34px]">
-            Serial launchers leave a trail.
+            Creator history.
           </h2>
           <p className="mt-3 max-w-lg text-[15px] leading-relaxed text-[var(--dim)]">
             One wallet launching coin after coin — that pattern is visible
@@ -1593,7 +1593,7 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
               </button>
             ))}
             {data && data.creators.length === 0 && (
-              <p className="py-6 text-center text-sm text-[var(--dim)]">No repeat creators in the latest snapshot.</p>
+              <p className="py-6 text-center text-sm text-[var(--dim)]">Creator history unavailable.</p>
             )}
             {loading && <p className="py-6 text-center text-sm text-[var(--dim)]">Loading creator history…</p>}
           </div>
@@ -1887,11 +1887,11 @@ function CookieNotice({ onPrivacy, hidden = false }: { onPrivacy: () => void; hi
   };
   return (
     <div role="region" aria-label="Cookie notice"
-      className="toast-in fixed bottom-safe-offset-4 left-3 right-3 z-[55] mx-auto flex max-w-xl flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border border-[var(--purple-line)] bg-[var(--surface)] px-3.5 py-2.5 shadow-[0_12px_32px_rgba(76,29,149,0.14)] sm:left-auto sm:right-6 sm:mx-0 sm:gap-x-4 sm:px-4 sm:py-3">
+      className="toast-in fixed bottom-20 left-3 right-3 z-[55] mx-auto flex max-w-xl sm:bottom-6 sm:left-6 sm:right-auto sm:max-w-md flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border border-[var(--purple-line)] bg-[var(--surface)] px-3.5 py-2.5 shadow-[0_12px_32px_rgba(76,29,149,0.14)] sm:mx-0 sm:gap-x-4 sm:px-4 sm:py-3">
       <p className="min-w-0 flex-1 text-xs leading-relaxed text-[var(--dim)] sm:text-[13px]">
         <span className="font-semibold text-[var(--text)]">No trackers.</span>{" "}
         InkSentinel sets no advertising or analytics cookies. Your watchlist and
-        notes stay in this Space.{" "}
+        notes are private to your account.{" "}
         <button type="button" onClick={onPrivacy}
           className="min-h-8 font-medium text-[var(--purple-deep)] underline decoration-[var(--purple-line)] underline-offset-2 hover:decoration-[var(--purple)]">
           Privacy policy
@@ -1909,7 +1909,7 @@ function LegalPage({ kind, onScan }: { kind: "privacy" | "terms"; onScan: () => 
     ["What we store", "Your watchlist (contract addresses you star), the private notes you write on them, your alert thresholds and per-token alert rules (including their edit history, so past alerts keep their meaning), which alerts you have read, and any reports you save. Removing a star keeps the note until you clear it. Hourly snapshots of public Hookit launch data are kept for 14 days to power timelines, alerts and the hook monitor. If you create a visitor account, your email address and a salted password hash are stored — never the password itself. Nothing else about you is stored: no wallet connection, no payment details."],
     ["Where launch data comes from", "Hookit's public launches API (hookit.fun) for Ink chain 57073. Creator wallets, pool figures and hook settings shown here are public launchpad data. Token logos are creator-supplied IPFS images that InkSentinel caches on its own server and serves from there, so your browser never contacts Hookit, IPFS gateways or creator websites to display them. Search filters appear in your browser history as part of the page link; note content never does."],
     ["Cookies and analytics", "No advertising cookies, no analytics, no third-party trackers. Browser storage holds your light/dark mode choice, a flag remembering you dismissed the cookie notice, and — only while you are signed in — your session token, which signing out revokes on the server. Fonts are served with the app itself."],
-    ["Accounts and sharing", "Anyone can create a free visitor account with an email and password; the scanner itself needs no account and stays read-only for guests. InkSentinel cannot send email yet, so addresses are not verified and there is no password reset — a forgotten password cannot be recovered. The owner and people this Space is shared with in Muse can also sign in through Muse. Every account's watchlist, notes, alert settings, read state and saved reports are scoped to that account on the server; no other visitor can read them. Your private records are never sold or sent anywhere; reports leave only when you copy or download and share them yourself. Outbound links (Hookit, Ink explorer, X, project websites) take you to those sites under their own policies."],
+    ["Accounts and sharing", "Anyone can create a free visitor account with an email and password; the scanner itself needs no account and stays read-only for guests. Accounts use Supabase Auth with email confirmation and password recovery by email. Every account's watchlist, notes, alert settings, read state and saved reports are scoped to that account on the server; no other visitor can read them. Your private records are never sold or sent anywhere; reports leave only when you copy or download and share them yourself. Outbound links (Hookit, Ink explorer, X, project websites) take you to those sites under their own policies."],
     ["Your control", "Remove a launch from your watchlist or clear its note at any time in the scanner, and delete saved reports on the Alerts page; deletion is immediate. From the account menu you can export everything stored for your account as JSON, change your password, sign out, or delete your account and all its data at once."],
   ] : [
     ["What InkSentinel is", "A triage signal built from public Hookit data: a 0–100 descriptive risk index with published weights, Hookit-reported settings, illustrative depth comparisons and creator history. It is not financial advice, not a safety guarantee, not a probability of loss, and not an audit."],
@@ -1925,7 +1925,7 @@ function LegalPage({ kind, onScan }: { kind: "privacy" | "terms"; onScan: () => 
           {kind === "privacy" ? "Privacy policy" : "Terms of use"}
         </h1>
         <p className="mt-3 text-[15px] leading-relaxed text-[var(--dim)]">
-          Plain language, no dark patterns. Last updated 24 December 2026.
+          Last updated 25 December 2026.
         </p>
       </div>
       <Panel>
