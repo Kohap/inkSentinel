@@ -229,6 +229,13 @@ export class Db {
     return { id: data.id, email: String(data.email ?? "") };
   }
 
+  async recoverPassword(email: string): Promise<void> {
+    await this.authRequest("/recover", {
+      method: "POST",
+      body: JSON.stringify({ email, redirect_to: "https://inksentinel.xyz/" }),
+    });
+  }
+
   async signOut(accessToken: string): Promise<void> {
     await this.authRequest("/logout", { method: "POST" }, accessToken)
       .catch(() => undefined);
