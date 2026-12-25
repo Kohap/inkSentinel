@@ -1,0 +1,37 @@
+name: Hourly Hookit refresh
+
+# Free-tier cadence: GitHub Actions scheduled workflows are free for
+# public repos (and within the included minutes for private repos at
+# this size: one short job per hour). Schedules can be delayed by
+# GitHub under load; the site labels snapshot age honestly and the
+# publish guards keep the last good snapshot on any failure.
+on:
+  schedule:
+    - cron: "7 * * * *"
+  workflow_dispatch: {}
+
+concurrency:
+  group: inksentinel-refresh
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Install dependencies
+        run: bun install --frozen-lockfile || bun install
+      - name: Fetch, score and publish to Supabase
+        env:
+          # Variable (not secret): https://YOUR-PROJECT-REF.supabase.co
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          # Secret: Supabase service-role key. Server-side only.
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: bun scripts/refresh.ts

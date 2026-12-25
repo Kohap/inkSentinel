@@ -1,0 +1,26 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Install dependencies
+        run: bun install --frozen-lockfile || bun install
+      - name: Tests (scoring, oscillation guard, refresh, package checks)
+        run: bun test shared tests
+      - name: Typecheck
+        run: bun run typecheck
+      - name: Build (Cloudflare Pages output)
+        run: bun run build
