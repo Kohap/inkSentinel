@@ -1,0 +1,108 @@
+/* System Status page (Status kit), scoped .st-*. Colours come from the
+   shared theme tokens so light/dark both hold; state colour is always
+   paired with a text label. */
+.st-page{--st-green:#138365;--st-amber:#b96a05;--st-red:#cd3655;--st-grey:#9893a4;
+  --st-green-text:#11664e;--st-amber-text:#875008;--st-red-text:#952426}
+:root[data-theme="dark"] .st-page{--st-green:#34d399;--st-amber:#fbbf24;
+  --st-red:#fb7185;--st-grey:#877e94;--st-green-text:#34d399;
+  --st-amber-text:#fbbf24;--st-red-text:#fb7185}
+.st-hero{position:relative;isolation:isolate;overflow:hidden;
+  background:var(--hero-bg);border-radius:24px;padding:38px 4.3%}
+.st-signal{position:absolute;inset:0 0 0 auto;width:56%;z-index:-1;
+  background:var(--hero-glow);
+  mask-image:linear-gradient(90deg,transparent,#000 35%);
+  -webkit-mask-image:linear-gradient(90deg,transparent,#000 35%)}
+.st-kicker{font:500 12px/1.5 var(--font-mono);letter-spacing:.025em;
+  color:var(--ink-3);margin:0}
+.st-hero h1{font-size:clamp(44px,6vw,72px);font-weight:600;line-height:1.05;
+  letter-spacing:-.04em;margin:7px 0 14px;color:var(--ink)}
+.st-headline{font-size:17px;font-weight:600;color:var(--ink);margin:0}
+.st-headsub{font-size:14px;color:var(--ink-2);margin:6px 0 0;max-width:640px}
+.st-dot{display:inline-block;width:9px;height:9px;border-radius:50%;
+  margin-right:8px;background:var(--st-green);flex-shrink:0}
+.st-dot.st-delayed,.st-bar.st-delayed{background:var(--st-amber)}
+.st-dot.st-stale{background:#e0651f}
+.st-dot.st-unavailable,.st-dot.st-outage,.st-bar.st-outage{background:var(--st-red)}
+.st-dot.st-unknown,.st-dot.st-none,.st-bar.st-none{background:var(--st-grey)}
+.st-bar.st-operational{background:var(--st-green)}
+.st-text-operational{color:var(--st-green-text)}
+.st-text-delayed{color:var(--st-amber-text)}
+.st-text-stale{color:#ad4515}
+:root[data-theme="dark"] .st-text-stale{color:#fb923c}
+.st-text-unavailable{color:var(--st-red-text)}
+.st-text-unknown{color:var(--ink-3)}
+.st-retry{margin-top:18px;min-height:44px;padding:0 20px;border-radius:38px;
+  border:0;background:var(--solid-bg);color:var(--solid-fg);font:inherit;
+  font-size:14px;font-weight:500;cursor:pointer}
+.st-retry:hover{background:var(--solid-hover)}
+.st-retry:focus-visible,.st-period button:focus-visible,
+.st-service summary:focus-visible,.st-incident summary:focus-visible,
+.st-policy summary:focus-visible{outline:3px solid #8751fa;outline-offset:3px}
+.st-metrics{display:grid;grid-template-columns:repeat(4,1fr);padding:30px 0 36px;margin:0}
+.st-metric{padding-left:12%;border-left:1px solid var(--line)}
+.st-metric:first-child{border:0;padding-left:4%}
+.st-metric dt{font-size:13px;color:var(--ink-3)}
+.st-metric dd{margin:2px 0 0;font-size:clamp(19px,2.4vw,29px);font-weight:550;
+  letter-spacing:-.04em;color:var(--ink);overflow-wrap:anywhere}
+.st-layout{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:4%;
+  border-top:1px solid var(--line);padding-top:30px;align-items:start}
+.st-layout h2{font-size:28px;font-weight:600;letter-spacing:-.03em;margin:0;color:var(--ink)}
+.st-spread{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.st-period{display:flex;gap:0;background:var(--switch-bg);padding:3px;border-radius:30px}
+.st-period button{min-height:36px;border:0;background:none;border-radius:22px;
+  padding:0 14px;font:500 13px var(--font-sans);color:var(--ink);cursor:pointer}
+.st-period button[aria-pressed="true"]{background:var(--solid-bg);color:var(--solid-fg)}
+.st-desc{font-size:14px;color:var(--ink-3);margin:8px 0 14px}
+.st-service,.st-policy details{border-bottom:1px solid var(--line)}
+.st-service summary{list-style:none;cursor:pointer;padding:17px 0 13px;min-height:44px}
+.st-service summary::-webkit-details-marker,
+.st-incident summary::-webkit-details-marker,
+.st-policy summary::-webkit-details-marker{display:none}
+.st-rowhead{display:flex;align-items:center;gap:8px;font-size:16px;
+  font-weight:550;color:var(--ink)}
+.st-rowhead:after{content:"+";color:var(--ink-3);font-weight:400}
+.st-service[open] .st-rowhead:after{content:"−"}
+.st-state{margin-left:auto;font-size:13px;font-weight:550;white-space:nowrap}
+.st-bars{display:flex;height:27px;gap:4px;margin:11px 0 3px}
+.st-bar{flex:1;border-radius:3px;min-width:3px}
+.st-service p,.st-policy p{font-size:14px;color:var(--ink-2);margin:0 0 12px;max-width:680px}
+.st-legend{display:flex;flex-wrap:wrap;gap:9px 18px;font-size:12px;
+  color:var(--ink-3);margin:20px 0 0}
+.st-panel{border:1px solid var(--line);border-radius:18px;padding:22px;
+  margin-bottom:18px;background:var(--surface)}
+.st-panel h3{font-size:20px;font-weight:600;letter-spacing:-.03em;margin:0;color:var(--ink)}
+.st-panel p{font-size:14px;color:var(--ink-2);margin:9px 0}
+.st-panel .st-big{font-size:34px;font-weight:550;letter-spacing:-.05em;color:var(--ink)}
+.st-track{height:7px;background:var(--line-2);border-radius:20px;overflow:hidden;margin:8px 0}
+.st-track div{background:var(--purple);height:100%}
+.st-panel .st-spread{margin:8px 0;font-size:14px;color:var(--ink-2)}
+.st-panel .st-spread b{color:var(--ink);font-weight:550;text-align:right}
+.st-small{font-size:12.5px!important;color:var(--ink-3)!important;line-height:1.55}
+.st-incident{border-bottom:1px solid var(--line)}
+.st-incident:last-of-type{border:0}
+.st-incident summary{list-style:none;cursor:pointer;font-size:14px;
+  font-weight:550;color:var(--ink);padding:12px 0;min-height:44px}
+.st-incident summary small{display:block;font-weight:400;color:var(--ink-3);margin-top:3px}
+.st-policy{margin:30px 0 8px}
+.st-policy summary{list-style:none;cursor:pointer;font-weight:550;
+  color:var(--ink);padding:17px 0;min-height:44px}
+.st-policy summary:after{content:"+";float:right;font-weight:400;color:var(--ink-3)}
+.st-policy details[open] summary:after{content:"−"}
+.st-policy a{color:var(--purple-text)}
+@media(max-width:920px){
+  .st-layout{grid-template-columns:1fr;gap:24px}
+  .st-signal{width:49%}
+}
+@media(max-width:680px){
+  .st-hero{padding:23px 6% 30px;border-radius:18px}
+  .st-hero h1{font-size:clamp(36px,11vw,54px)}
+  .st-kicker{font-size:11px}
+  .st-metrics{grid-template-columns:1fr 1fr;gap:16px 0;padding:21px 0}
+  .st-metric:nth-child(odd){padding-left:6%;border:none}
+  .st-layout h2{font-size:22px}
+  .st-period button{padding:0 10px;font-size:12px}
+  .st-rowhead{font-size:14px}
+  .st-state{font-size:12px}
+  .st-bars{gap:2px;height:23px}
+  .st-panel{padding:18px}
+}
