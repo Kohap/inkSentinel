@@ -989,6 +989,12 @@ async function signIn(ctx: Ctx, args: Args) {
   return { sessionToken: result.accessToken, email: result.email };
 }
 
+async function recoverPassword(ctx: Ctx, args: Args) {
+  const email = normalizeEmail(args.email);
+  if (email) await ctx.db.recoverPassword(email).catch(() => undefined);
+  return { ok: true };
+}
+
 async function signOut(ctx: Ctx) {
   if (ctx.sessionToken) await ctx.db.signOut(ctx.sessionToken);
   return { ok: true };
@@ -1753,6 +1759,7 @@ const HANDLERS: Record<string, (ctx: Ctx, args: Args) => Promise<unknown>> = {
   deleteReport,
   signUp,
   signIn,
+  recoverPassword,
   signOut: (ctx) => signOut(ctx),
   changePassword,
   getAccount: (ctx) => getAccount(ctx),
