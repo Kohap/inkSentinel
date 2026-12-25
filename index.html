@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#100d16" />
+    <script>
+      // Theme before first paint: saved choice wins, else system preference.
+      try {
+        var saved = localStorage.getItem("inksentinel-theme");
+        var theme = saved === "dark" || saved === "light"
+          ? saved
+          : (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+        document.documentElement.dataset.theme = theme;
+      } catch (e) { document.documentElement.dataset.theme = "light"; }
+    </script>
+    <!-- InkSentinel brand mark: purple ink drop + eye on lavender (owner logo
+         system, 2026-12-24). Inline so the browser never fetches /favicon.ico,
+         which lives outside the space's routes and fails auth. -->
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath fill='%236D28D9' fill-rule='evenodd' d='M32 1C24 15 10 29 10 41A22 22 0 0 0 54 41C54 29 40 15 32 1ZM15.5 43Q32 27 48.5 43Q32 59 15.5 43ZM37 43A5 5 0 1 1 27 43A5 5 0 1 1 37 43Z'/%3E%3C/svg%3E" />
+    <title>InkSentinel — Hookit launch risk scanner on Ink</title>
+    <meta name="description" content="Check a Hookit launch on Ink: liquidity, effective fees, reported hook settings, creator history and assessment coverage. Published weights, no paid scores." />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="InkSentinel" />
+    <meta property="og:title" content="InkSentinel — Check a Hookit launch on Ink" />
+    <meta property="og:description" content="Inspect liquidity, fees and creator history. See what affects the score and what is still unknown." />
+    <!-- Social preview: primary lockup (purple drop + black wordmark on
+         lavender). Inline SVG until the host can serve an absolute og:image
+         URL; the owned source is client/src/assets/InkSentinel-logo.svg. -->
+    <meta property="og:image" content="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 640 200'%3E%3Crect width='640' height='200' fill='%23F3EFFF'/%3E%3Cg transform='translate(72 34) scale(2.55)'%3E%3Cpath d='M20 1.5C15.5 10 4.5 21.5 4.5 33.5a15.5 15.5 0 1 0 31 0C35.5 21.5 24.5 10 20 1.5Z' fill='%236D28D9'/%3E%3Cpath d='M8.5 37.5Q20 28.5 31.5 37.5Q20 46.5 8.5 37.5Z' fill='%23F3EFFF'/%3E%3Ccircle cx='20' cy='37.5' r='4.4' fill='%236D28D9'/%3E%3C/g%3E%3Ctext x='172' y='128' font-family='Helvetica, Arial, sans-serif' font-size='72' font-weight='700' letter-spacing='-2.5' fill='%230d0d10'%3EnkSentinel%3C/text%3E%3C/svg%3E" />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="InkSentinel — Hookit launch risk scanner" />
+    <meta name="twitter:description" content="Tracked Hookit launches on Ink, scored 0–100 with published weights. No paid scores, ever." />
+    <meta name="twitter:image" content="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 640 200'%3E%3Crect width='640' height='200' fill='%23F3EFFF'/%3E%3Cg transform='translate(72 34) scale(2.55)'%3E%3Cpath d='M20 1.5C15.5 10 4.5 21.5 4.5 33.5a15.5 15.5 0 1 0 31 0C35.5 21.5 24.5 10 20 1.5Z' fill='%236D28D9'/%3E%3Cpath d='M8.5 37.5Q20 28.5 31.5 37.5Q20 46.5 8.5 37.5Z' fill='%23F3EFFF'/%3E%3Ccircle cx='20' cy='37.5' r='4.4' fill='%236D28D9'/%3E%3C/g%3E%3Ctext x='172' y='128' font-family='Helvetica, Arial, sans-serif' font-size='72' font-weight='700' letter-spacing='-2.5' fill='%230d0d10'%3EnkSentinel%3C/text%3E%3C/svg%3E" />
+    <meta name="robots" content="index,follow" />
+    <link rel="canonical" href="https://inksentinel.xyz/" />
+    <meta property="og:url" content="https://inksentinel.xyz/" />
+    <script src="/src/main.tsx" type="module"></script>
+  </head>
+  <body>
+    <div
+      data-generated-space-root=""
+    ></div>
+  </body>
+</html>
