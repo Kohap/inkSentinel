@@ -354,9 +354,7 @@ export function InkFooter({
         </div>
         <div className="is-end">
           <span>
-            © {new Date().getFullYear()} InkSentinel · Data from{" "}
-            <a href="https://www.hookit.fun/docs" target="_blank" rel="noreferrer">Hookit</a>
-            {" "}· Scores are a descriptive index, not financial advice
+            © {new Date().getFullYear()} InkSentinel
           </span>
           <button
             type="button"
