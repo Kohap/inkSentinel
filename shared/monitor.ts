@@ -1,0 +1,1110 @@
+// Pure monitoring logic: hourly-snapshot diffs -> timeline/alert events,
+// and the shareable Markdown report. No I/O; unit-tested in monitor.test.ts.
+
+export type Band = "lower" | "caution" | "high" | "extreme";
+
+export interface SnapshotPoint {
+  address: string;
+  hourBucket: number;
+  capturedAt: number;
+  name: string;
+  ticker: string;
+  creator: string;
+  score: number;
+  band: Band;
+  marketCap: number;
+  liquidity: number;
+  volume24h: number;
+  // Optional: snapshots captured before migration 0006 have no trade
+  // count; the discontinuity guard then judges stability without it.
+  trades24h?: number;
+  effectiveFeeBps: number | null;
+  coverage: "complete" | "partial" | "insufficient";
+  hooks: Record<string, boolean>;
+  evolve: boolean;
+  gatedBuy: boolean;
+  velocityFee: boolean;
+}
+
+export interface AlertPrefs {
+  scoreMove: number; // points between hourly snapshots; 0 disables (rules)
+  liquidityDropPct: number; // percent drop between snapshots; 0 disables
+  bandChange: boolean;
+  feeChange: boolean;
+  hookChange: boolean;
+  newCreatorLaunch: boolean;
+  // Directional refinements used by per-token rules (Alerts kit presets
+  // watch for worsening, not any movement). Absent = the original global
+  // behaviour: any band/fee/index movement counts, coverage always on.
+  bandWorsensOnly?: boolean;
+  feeRiseOnly?: boolean;
+  scoreRiseOnly?: boolean;
+  coverageChange?: boolean;
+}
+
+/** A per-token rule: every switch explicit, thresholds may be 0 (off). */
+export interface RuleConfig {
+  scoreMove: number;
+  liquidityDropPct: number;
+  bandChange: boolean;
+  feeChange: boolean;
+  hookChange: boolean;
+  coverageChange: boolean;
+  newCreatorLaunch: boolean;
+  bandWorsensOnly: boolean;
+  feeRiseOnly: boolean;
+  scoreRiseOnly: boolean;
+}
+
+export type RulePreset = "essential" | "strict" | "hook-watch" | "creator-watch" | "custom";
+
+/* Presets from the owner Alerts kit. Its "Pending decision" flag is not
+   here: the Hookit feed does not report pending Evolve/DAO decisions, so
+   that option is shown disabled with the reason instead of faked. */
+export const RULE_PRESETS: Record<Exclude<RulePreset, "custom">, { label: string; config: RuleConfig }> = {
+  essential: {
+    label: "Essential",
+    config: {
+      scoreMove: 10, liquidityDropPct: 30, bandChange: true, feeChange: true,
+      hookChange: false, coverageChange: true, newCreatorLaunch: false,
+      bandWorsensOnly: true, feeRiseOnly: true, scoreRiseOnly: true,
+    },
+  },
+  strict: {
+    label: "Strict",
+    config: {
+      scoreMove: 5, liquidityDropPct: 15, bandChange: true, feeChange: true,
+      hookChange: true, coverageChange: true, newCreatorLaunch: true,
+      bandWorsensOnly: true, feeRiseOnly: true, scoreRiseOnly: true,
+    },
+  },
+  "hook-watch": {
+    label: "Hook Watch",
+    config: {
+      scoreMove: 0, liquidityDropPct: 0, bandChange: false, feeChange: true,
+      hookChange: true, coverageChange: false, newCreatorLaunch: false,
+      bandWorsensOnly: true, feeRiseOnly: true, scoreRiseOnly: true,
+    },
+  },
+  "creator-watch": {
+    label: "Creator Watch",
+    config: {
+      scoreMove: 0, liquidityDropPct: 0, bandChange: false, feeChange: false,
+      hookChange: false, coverageChange: false, newCreatorLaunch: true,
+      bandWorsensOnly: true, feeRiseOnly: true, scoreRiseOnly: true,
+    },
+  },
+};
+
+export function ruleConfigFromPrefs(prefs: AlertPrefs): RuleConfig {
+  return {
+    scoreMove: prefs.scoreMove, liquidityDropPct: prefs.liquidityDropPct,
+    bandChange: prefs.bandChange, feeChange: prefs.feeChange,
+    hookChange: prefs.hookChange, coverageChange: prefs.coverageChange !== false,
+    newCreatorLaunch: prefs.newCreatorLaunch,
+    bandWorsensOnly: prefs.bandWorsensOnly === true,
+    feeRiseOnly: prefs.feeRiseOnly === true,
+    scoreRiseOnly: prefs.scoreRiseOnly === true,
+  };
+}
+
+/** Human summary of what a rule watches, for lists and the editor. */
+export function summarizeRule(c: RuleConfig): string[] {
+  const out: string[] = [];
+  if (c.scoreMove > 0) out.push(`Index ${c.scoreRiseOnly ? "rises" : "moves"} ≥${c.scoreMove} pts`);
+  if (c.liquidityDropPct > 0) out.push(`Liquidity falls ≥${c.liquidityDropPct}%`);
+  if (c.bandChange) out.push(c.bandWorsensOnly ? "Risk band worsens" : "Risk band changes");
+  if (c.feeChange) out.push(c.feeRiseOnly ? "Effective fee rises" : "Effective fee changes");
+  if (c.hookChange) out.push("Hook setting changes");
+  if (c.coverageChange) out.push("Coverage drops");
+  if (c.newCreatorLaunch) out.push("New launch from creator");
+  return out;
+}
+
+export interface RuleRevision { from: number; config: RuleConfig }
+export interface PauseInterval {
+  from: number;
+  to: number | null;
+  /** "global" marks a deleted-then-recreated gap, when the global
+   *  thresholds governed instead of the rule. Absent = paused. */
+  mode?: "paused" | "global";
+}
+
+/** Config in force at `at` (unix seconds), or null before the first
+ *  revision — a new rule never produces retroactive alerts. */
+export function configAt(revisions: RuleRevision[], at: number): RuleConfig | null {
+  let current: RuleConfig | null = null;
+  for (const r of revisions) {
+    if (r.from <= at) current = r.config;
+    else break;
+  }
+  return current;
+}
+
+export function inPause(pauses: PauseInterval[], at: number): boolean {
+  return pauses.some((p) => p.mode !== "global" && at >= p.from && (p.to == null || at < p.to));
+}
+
+export function inGlobalInterval(pauses: PauseInterval[], at: number): boolean {
+  return pauses.some((p) => p.mode === "global" && at >= p.from && (p.to == null || at < p.to));
+}
+
+export const DEFAULT_PREFS: AlertPrefs = {
+  scoreMove: 10,
+  liquidityDropPct: 30,
+  bandChange: true,
+  feeChange: true,
+  hookChange: true,
+  newCreatorLaunch: true,
+};
+
+export type EventKind = "band" | "score" | "liquidity" | "fee" | "hooks" | "creator" | "coverage" | "unverified";
+
+export interface EvidenceRow { label: string; before: string; after: string }
+
+export interface MonitorEvent {
+  address: string;
+  name: string;
+  ticker: string;
+  at: number; // unix seconds of the later snapshot
+  kind: EventKind;
+  severity: "info" | "warn" | "alert";
+  title: string;
+  detail: string;
+  /** UTC hour bucket of the later snapshot; groups simultaneous reasons
+   *  into one event and keys read state. Creator events use `at`. */
+  bucket?: number;
+  /** Before/after values for the evidence panel. */
+  evidence?: EvidenceRow[];
+}
+
+/* Alert urgency, in words. Deliberately separate from the published risk
+   index: priority says how much the change matters, not how risky the
+   launch is. Critical = band worsened or liquidity fell ≥60%; High =
+   index/liquidity/fee/hook/coverage warnings; Notice = information. */
+export type Priority = "critical" | "high" | "notice";
+export function priorityOf(severity: MonitorEvent["severity"]): Priority {
+  return severity === "alert" ? "critical" : severity === "warn" ? "high" : "notice";
+}
+
+export function eventKey(e: MonitorEvent): string {
+  return e.kind === "creator"
+    ? `${e.address}|creator|${e.at}`
+    : `${e.address}|${e.bucket ?? hourBucket(e.at)}`;
+}
+
+export interface GroupedEvent {
+  key: string;
+  address: string;
+  name: string;
+  ticker: string;
+  at: number;
+  severity: MonitorEvent["severity"];
+  priority: Priority;
+  /** Every condition that matched in the same accepted observation. */
+  reasons: MonitorEvent[];
+}
+
+const SEVERITY_RANK = { info: 0, warn: 1, alert: 2 } as const;
+
+/** Group simultaneous changes into one event per launch and observation,
+ *  so a band + index + liquidity move is one alert with three reasons,
+ *  never three notifications. Newest first. */
+export function groupEvents(events: MonitorEvent[]): GroupedEvent[] {
+  const byKey = new Map<string, MonitorEvent[]>();
+  for (const e of events) {
+    const key = eventKey(e);
+    const list = byKey.get(key) ?? [];
+    list.push(e);
+    byKey.set(key, list);
+  }
+  const grouped: GroupedEvent[] = [];
+  for (const [key, reasons] of byKey) {
+    reasons.sort((a, b) => SEVERITY_RANK[b.severity] - SEVERITY_RANK[a.severity]);
+    const first = reasons[0]!;
+    grouped.push({
+      key, address: first.address, name: first.name, ticker: first.ticker,
+      at: Math.max(...reasons.map((r) => r.at)),
+      severity: first.severity, priority: priorityOf(first.severity),
+      reasons,
+    });
+  }
+  return grouped.sort((a, b) => b.at - a.at);
+}
+
+export const HOOK_LABELS: Record<string, string> = {
+  antiSnipe: "Anti-snipe", antiMev: "Anti-MEV", maxTx: "Max tx",
+  backedFloor: "Backed floor", deepenLps: "Deepen LPs", autoBurn: "Auto-burn",
+  holderAirdrop: "Holder airdrop", buybackVesting: "Buyback vesting",
+  dynamicFees: "Dynamic fees", hookToCreator: "Fees to creator",
+  creatorShareToHook: "Creator share to hook", customHook: "Custom hook",
+};
+
+export function hourBucket(unixSec: number): number {
+  return Math.floor(unixSec / 3600);
+}
+
+/**
+ * True when a fresh feed's aggregate 24h activity has collapsed versus the
+ * previous snapshot in a way a rolling 24h window cannot do organically
+ * (observed 2026-12-24: Hookit transiently reported volume/trades/change
+ * as 0 for every launch while liquidity stayed intact, and the zeroed
+ * snapshot published). The caller only applies this while the previous
+ * snapshot is recent, so a genuinely dead market after a long outage can
+ * still publish.
+ */
+export function activityCollapse(
+  prev: { volume24h: number; trades24h: number },
+  next: { volume24h: number; trades24h: number },
+): boolean {
+  const volCollapse = prev.volume24h >= 10_000 && next.volume24h < prev.volume24h * 0.05;
+  const tradeCollapse = prev.trades24h >= 100 && next.trades24h < prev.trades24h * 0.05;
+  return volCollapse || tradeCollapse;
+}
+
+/**
+ * Liquidity-discontinuity guard (same data-integrity class as
+ * activityCollapse). Observed 2026-12-24: HOOKIT/HKT liquidity read
+ * $1,705,920 in one snapshot, then $296,115 in the next and stable
+ * ~$283-296k after, while price/volume/trades stayed broadly stable —
+ * inflated aggregation in the first snapshot, not an exit. It still
+ * fired a false "Liquidity down 83%" alert and a 4 → 16 index jump.
+ *
+ * A halving (or doubling) of reported liquidity between snapshots
+ * while market cap (the price proxy), 24h volume and 24h trades stay
+ * broadly stable is not evidence of a collapse: a real pull that
+ * size moves price or activity with it, or shows up in following
+ * snapshots. Such a move is marked unverified, its collapse alert and
+ * index jump are held, and seriesEvents resolves it as an episode
+ * (correction / glitch / oscillation / confirmed collapse). Scoring
+ * weights are untouched — this only governs which liquidity level is
+ * trusted, events and alerts.
+ *
+ * Oscillation tightening (2026-12-25, HOOKIT/HKT live): liquidity
+ * flip-flopped $300.9k → $732.8k (reversed glitch) → $290.5k →
+ * $296.9k → $303.0k → $1.25M → $958.7k. Two inflated snapshots were
+ * accepted as a correction and the three stable points were marked
+ * superseded, improving the index 13 → 7. Now a new level needs
+ * 3 consecutive snapshots within tolerance — with no return to the
+ * prior level in between — whenever the recent window already shows
+ * a discontinuity/oscillation or the prior level itself held for
+ * 3+ snapshots; a run of 3+ stable points is never retroactively
+ * marked unverified on a shorter conflicting run. Until a level is
+ * accepted, the candidate points stay unverified evidence and
+ * scoring/display use the last stable verified level (or the
+ * conservative lower recent level). A sustained level that meets
+ * the threshold is accepted as a correction, and a level that holds
+ * while the market moves with it is a confirmed collapse/surge.
+ */
+export interface LiquidityDiscontinuity {
+  direction: "drop" | "rise";
+  ratio: number; // curr / prev liquidity
+  movePct: number; // signed percent change
+}
+
+const DISC_MIN_PREV_LIQUIDITY = 10_000; // aggregation inflation matters at scale
+const DISC_MIN_MOVE_USD = 5_000;
+const DISC_MIN_CURR_LIQUIDITY = 1_000; // a drain to ~zero is a collapse, not a correction
+
+function ratioStable(prev: number, curr: number, lo: number, hi: number): boolean {
+  return prev > 0 && curr / prev >= lo && curr / prev <= hi;
+}
+
+export function liquidityDiscontinuity(
+  prev: SnapshotPoint, curr: SnapshotPoint,
+): LiquidityDiscontinuity | null {
+  if (prev.coverage === "insufficient" || curr.coverage === "insufficient") return null;
+  if (prev.liquidity < DISC_MIN_PREV_LIQUIDITY) return null;
+  if (Math.abs(curr.liquidity - prev.liquidity) < DISC_MIN_MOVE_USD) return null;
+  const ratio = curr.liquidity / prev.liquidity;
+  const direction = ratio <= 0.5 ? "drop" : ratio >= 2 ? "rise" : null;
+  if (!direction) return null;
+  if (direction === "drop" && curr.liquidity < DISC_MIN_CURR_LIQUIDITY) return null;
+  // Market broadly stable: price (market cap) within ~±40%, rolling
+  // 24h volume/trades within a wide band (they decay slowly by
+  // construction, so a real exit that also kills activity breaks it).
+  if (!ratioStable(prev.marketCap, curr.marketCap, 0.7, 1.43)) return null;
+  if (prev.volume24h >= 1_000 && !ratioStable(prev.volume24h, curr.volume24h, 0.4, 2.5)) return null;
+  if ((prev.trades24h ?? 0) >= 20 && !ratioStable(prev.trades24h ?? 0, curr.trades24h ?? 0, 0.4, 2.5)) return null;
+  return { direction, ratio, movePct: (ratio - 1) * 100 };
+}
+
+export function usd(n: number): string {
+  if (n >= 1_000_000_000) return `$${(n / 1_000_000_000).toFixed(2)}B`;
+  if (n >= 1_000_000) return `$${(n / 1_000_000).toFixed(2)}M`;
+  if (n >= 10_000) return `$${(n / 1_000).toFixed(1)}k`;
+  if (n >= 1_000) return `$${(n / 1_000).toFixed(2)}k`;
+  return `$${n.toFixed(0)}`;
+}
+
+function feeText(bps: number | null): string {
+  return bps == null ? "unknown" : `${(bps / 100).toFixed(bps % 100 === 0 ? 0 : 2)}%`;
+}
+
+const BAND_LABEL: Record<Band, string> = {
+  lower: "Lower risk", caution: "Caution", high: "High risk", extreme: "Extreme",
+};
+
+function settingText(v: boolean | undefined): string {
+  return v === true ? "On" : v === false ? "Off" : "Unknown";
+}
+
+/** Hook/setting changes as before/after rows. Unknown stays unknown —
+ *  an unreported setting is never shown as off. */
+export function hookChangeRows(prev: SnapshotPoint, curr: SnapshotPoint): EvidenceRow[] {
+  const rows: EvidenceRow[] = [];
+  const keys = new Set([...Object.keys(prev.hooks), ...Object.keys(curr.hooks)]);
+  for (const key of keys) {
+    if (prev.hooks[key] === curr.hooks[key]) continue;
+    rows.push({
+      label: HOOK_LABELS[key] ?? key,
+      before: settingText(prev.hooks[key]),
+      after: settingText(curr.hooks[key]),
+    });
+  }
+  if (prev.evolve !== curr.evolve) rows.push({ label: "Evolve", before: settingText(prev.evolve), after: settingText(curr.evolve) });
+  if (prev.gatedBuy !== curr.gatedBuy) rows.push({ label: "Gated buys", before: settingText(prev.gatedBuy), after: settingText(curr.gatedBuy) });
+  if (prev.velocityFee !== curr.velocityFee) rows.push({ label: "Velocity fee", before: settingText(prev.velocityFee), after: settingText(curr.velocityFee) });
+  return rows;
+}
+
+/** Hook/setting changes between two snapshots, as human phrases. */
+export function hookChanges(prev: SnapshotPoint, curr: SnapshotPoint): string[] {
+  const out: string[] = [];
+  const keys = new Set([...Object.keys(prev.hooks), ...Object.keys(curr.hooks)]);
+  for (const key of keys) {
+    const a = prev.hooks[key];
+    const b = curr.hooks[key];
+    if (a === b) continue;
+    const label = HOOK_LABELS[key] ?? key;
+    if (b === true) out.push(`${label} switched on`);
+    else if (b === false && a === true) out.push(`${label} switched off`);
+    else out.push(`${label} reporting changed`);
+  }
+  if (prev.evolve !== curr.evolve) out.push(curr.evolve ? "Evolve switched on" : "Evolve switched off");
+  if (prev.gatedBuy !== curr.gatedBuy) out.push(curr.gatedBuy ? "Gated buys switched on" : "Gated buys switched off");
+  if (prev.velocityFee !== curr.velocityFee) out.push(curr.velocityFee ? "Velocity fee switched on" : "Velocity fee switched off");
+  return out;
+}
+
+/**
+ * How a liquidity discontinuity episode resolved against the
+ * following snapshots. "unverified" = the new level has not met its
+ * confirmation threshold yet; "oscillation" = the same, in a window
+ * that already flip-flopped between levels, so 3 consecutive
+ * snapshots at the new level are required; "correction" = the new
+ * level held for the required run while the market stayed stable,
+ * so the earlier figure was the wrong one; "glitch" = liquidity
+ * bounced back to the prior level before the new level was
+ * confirmed, so the move never happened; "confirmed" = the new
+ * level held and the market moved with it, a real collapse/surge;
+ * "suppress" = an internal/rebound leg of an episode already
+ * labelled once, held so it cannot fire a false alert.
+ */
+type DiscontinuityResolution =
+  | "unverified" | "oscillation" | "correction" | "glitch" | "confirmed" | "suppress";
+
+interface EpisodeInfo {
+  candidateRun: number; // consecutive snapshots at the new level
+  required: number; // consecutive snapshots needed to accept it
+  oscillation: boolean; // recent window already flip-flopped
+}
+
+/**
+ * Events between consecutive hourly snapshots of one launch.
+ * Only changes the prefs ask for; a band change subsumes the score event.
+ * A liquidity discontinuity (see liquidityDiscontinuity) holds its
+ * collapse alert and index jump: pairwise it is labelled unverified,
+ * and seriesEvents resolves the episode once following snapshots exist.
+ */
+export function diffSnapshots(
+  prev: SnapshotPoint,
+  curr: SnapshotPoint,
+  prefs: AlertPrefs,
+): MonitorEvent[] {
+  return diffResolved(prev, curr, prefs, "unverified");
+}
+
+function diffResolved(
+  prev: SnapshotPoint,
+  curr: SnapshotPoint,
+  prefs: AlertPrefs,
+  resolution: DiscontinuityResolution,
+  episode?: EpisodeInfo,
+  forceHeld = false,
+): MonitorEvent[] {
+  const events: MonitorEvent[] = [];
+  // Every discontinuity episode gets an info event for callers that
+  // watch band/index/liquidity at all — even when the move is upward
+  // or the index move is below the alert threshold (HOOKIT
+  // 2026-12-25: the $732.8k and $1.25M shifts produced no event at
+  // all under the old would-have-fired gate). Callers that mute all
+  // three (the hook monitor, hook/creator-watch rules) stay silent.
+  const labelEpisode = prefs.bandChange
+    || (prefs.scoreMove > 0 && prefs.scoreMove <= 100)
+    || (prefs.liquidityDropPct > 0 && prefs.liquidityDropPct <= 100);
+  // Legacy rows encode missing metrics as 0. Never report an invented collapse.
+  if (prev.coverage === "insufficient" || curr.coverage === "insufficient" || prev.coverage !== curr.coverage) {
+    prefs = { ...prefs, bandChange: false, scoreMove: 0, liquidityDropPct: 0 };
+  }
+  const base = {
+    address: curr.address, name: curr.name, ticker: curr.ticker,
+    at: curr.capturedAt, bucket: curr.hourBucket,
+  };
+  const worse = curr.score > prev.score;
+  // Consecutive captures are usually one hour apart, but a missed refresh
+  // or a launch leaving and re-entering the board makes the gap longer;
+  // say so instead of calling every diff "hourly".
+  const gapHours = Math.max(1, curr.hourBucket - prev.hourBucket);
+  const between = gapHours === 1
+    ? "between hourly snapshots"
+    : `between snapshots ${gapHours} hours apart`;
+
+  const disc = liquidityDiscontinuity(prev, curr);
+  const held = forceHeld || (disc != null && resolution !== "confirmed");
+  if (disc && held && resolution !== "suppress" && labelEpisode) {
+    const move = `${usd(prev.liquidity)} → ${usd(curr.liquidity)} (${disc.movePct >= 0 ? "+" : ""}${disc.movePct.toFixed(0)}%) ${between}`;
+    const indexNote = curr.score !== prev.score
+      ? ` The index move ${prev.score} → ${curr.score} is held with it.`
+      : "";
+    const runNote = episode
+      ? ` ${episode.candidateRun} of ${episode.required} consecutive snapshots at the new level so far.`
+      : "";
+    const [title, detail] = resolution === "correction"
+      ? ["Liquidity level shift confirmed — treated as a data correction",
+        `Reported liquidity moved ${move} while market cap and 24h activity stayed broadly stable, and following snapshots held the new level${episode ? ` for ${episode.candidateRun} consecutive captures` : ""}. The earlier figure looks like inflated aggregation, not an exit, so no collapse alert fired.${indexNote}`]
+      : resolution === "glitch"
+        ? ["Liquidity move reversed — treated as a data glitch",
+          `Reported liquidity moved ${move} while market cap and 24h activity stayed broadly stable, then bounced back to the prior level before the new level was confirmed. No collapse alert fired.${indexNote}`]
+        : resolution === "oscillation"
+          ? ["Liquidity oscillating — new level unverified",
+            `Reported liquidity moved ${move} while market cap and 24h activity stayed broadly stable, and recent snapshots already flip-flopped between levels. Held as unverified until ${episode?.required ?? 3} consecutive snapshots hold the new level with no return to the prior level; scoring and display use the last stable verified level meanwhile. No collapse alert fired.${runNote}${indexNote}`]
+          : ["Liquidity move unverified",
+            `Reported liquidity moved ${move} while market cap and 24h activity stayed broadly stable. Held as unverified — no collapse alert until following snapshots confirm the new level; this may be a data correction.${runNote}${indexNote}`];
+    events.push({
+      ...base, kind: "unverified", severity: "info", title, detail,
+      evidence: [
+        { label: "Liquidity", before: usd(prev.liquidity), after: usd(curr.liquidity) },
+        { label: "Risk index", before: String(prev.score), after: String(curr.score) },
+      ],
+    });
+  }
+
+  const bandFires = prefs.bandChange && prev.band !== curr.band
+    && (!prefs.bandWorsensOnly || worse);
+  if (!held && bandFires) {
+    events.push({
+      ...base, kind: "band", severity: worse ? "alert" : "info",
+      title: `Risk band ${BAND_LABEL[prev.band]} → ${BAND_LABEL[curr.band]}`,
+      detail: `Index ${prev.score} → ${curr.score} ${between}.`,
+      evidence: [
+        { label: "Risk band", before: BAND_LABEL[prev.band], after: BAND_LABEL[curr.band] },
+        { label: "Risk index", before: String(prev.score), after: String(curr.score) },
+      ],
+    });
+  }
+  // The index check is independent of the band check: simultaneous
+  // conditions become reasons of one grouped alert (Alerts kit), so a
+  // band + index + liquidity move reads as one event, three reasons.
+  if (!held && prefs.scoreMove > 0
+    && Math.abs(curr.score - prev.score) >= prefs.scoreMove
+    && (!prefs.scoreRiseOnly || worse)) {
+    events.push({
+      ...base, kind: "score", severity: worse ? "warn" : "info",
+      title: `Risk index ${prev.score} → ${curr.score}`,
+      detail: `${worse ? "Up" : "Down"} ${Math.abs(curr.score - prev.score)} points ${between}.`,
+      evidence: [
+        { label: "Risk index", before: String(prev.score), after: String(curr.score) },
+        { label: "Risk band", before: BAND_LABEL[prev.band], after: BAND_LABEL[curr.band] },
+      ],
+    });
+  }
+
+  if (!held && prefs.liquidityDropPct > 0 && prev.liquidity > 0 && curr.liquidity < prev.liquidity) {
+    const dropPct = ((prev.liquidity - curr.liquidity) / prev.liquidity) * 100;
+    if (dropPct + 1e-9 >= prefs.liquidityDropPct) {
+      events.push({
+        ...base, kind: "liquidity", severity: dropPct >= 60 ? "alert" : "warn",
+        title: `Liquidity down ${dropPct.toFixed(0)}%`,
+        detail: `${usd(prev.liquidity)} → ${usd(curr.liquidity)} ${between}.`
+          + (disc && resolution === "confirmed"
+            ? " Held unverified first, then confirmed: liquidity stayed at the new level as market cap fell."
+            : ""),
+        evidence: [
+          { label: "Liquidity", before: usd(prev.liquidity), after: usd(curr.liquidity) },
+          { label: "Drop", before: "—", after: `${dropPct.toFixed(1)}% (threshold ${prefs.liquidityDropPct}%)` },
+        ],
+      });
+    }
+  }
+
+  const feeRose = prev.effectiveFeeBps != null && curr.effectiveFeeBps != null
+    && curr.effectiveFeeBps > prev.effectiveFeeBps;
+  if (prefs.feeChange && prev.effectiveFeeBps !== curr.effectiveFeeBps
+    && (!prefs.feeRiseOnly || feeRose)) {
+    // A fee becoming known is information, not a rise; a fee going unknown
+    // is the worrying direction.
+    const severity = curr.effectiveFeeBps == null
+      ? "warn"
+      : prev.effectiveFeeBps != null && curr.effectiveFeeBps > prev.effectiveFeeBps
+        ? "warn"
+        : "info";
+    events.push({
+      ...base, kind: "fee", severity,
+      title: `Effective fee ${feeText(prev.effectiveFeeBps)} → ${feeText(curr.effectiveFeeBps)}`,
+      detail: `Hookit-reported effective fee (hook tax, or the Evolve fee where it applies — not total trade cost) changed ${between}.`,
+      evidence: [{
+        label: "Effective fee",
+        before: feeText(prev.effectiveFeeBps), after: feeText(curr.effectiveFeeBps),
+      }],
+    });
+  }
+
+  if (prefs.hookChange) {
+    const changes = hookChanges(prev, curr);
+    if (changes.length) {
+      events.push({
+        ...base, kind: "hooks", severity: "warn",
+        title: "Hook settings changed",
+        detail: changes.join("; ") + ".",
+        evidence: hookChangeRows(prev, curr),
+      });
+    }
+  }
+
+  if (prefs.coverageChange !== false
+    && prev.coverage !== "insufficient" && curr.coverage === "insufficient") {
+    events.push({
+      ...base, kind: "coverage", severity: "warn",
+      title: "Assessment data went missing",
+      detail: "Critical fields stopped being reported; the index is floored until evidence returns.",
+      evidence: [{ label: "Coverage", before: prev.coverage, after: curr.coverage }],
+    });
+  }
+  return events;
+}
+
+export interface ComparisonCounts {
+  matched: number; // present in both buckets, so actually compared
+  newInLatest: number; // only in the latest bucket
+  missingFromLatest: number; // only in the previous bucket
+  feeUnknown: number; // matched, but fee unknown in one bucket (fee not comparable)
+}
+
+/** How much of two hourly buckets could actually be compared. A "no
+ *  changes" claim is only honest over `matched`, never over the whole
+ *  board, so the monitor reports these counts beside the result. */
+export function comparisonCounts(
+  prev: SnapshotPoint[], curr: SnapshotPoint[],
+): ComparisonCounts {
+  const prevBy = new Map(prev.map((p) => [p.address, p]));
+  const currBy = new Map(curr.map((p) => [p.address, p]));
+  let matched = 0, feeUnknown = 0;
+  for (const [address, c] of currBy) {
+    const p = prevBy.get(address);
+    if (!p) continue;
+    matched++;
+    if (p.effectiveFeeBps == null || c.effectiveFeeBps == null) feeUnknown++;
+  }
+  return {
+    matched,
+    newInLatest: currBy.size - matched,
+    missingFromLatest: prevBy.size - matched,
+    feeUnknown,
+  };
+}
+
+/* ------------------------------------------------ timeline verification */
+
+/** Why a snapshot point is excluded from timeline charting and from
+ *  report index/liquidity ranges. The raw point is never deleted: it
+ *  stays in the timeline payload and in the report as labelled
+ *  evidence, beside the info event that explains it. */
+export type UnverifiedReason =
+  | "reversed-glitch" // move bounced back to the prior level; this point never happened
+  | "superseded-by-correction" // new level confirmed; this older level was wrong
+  | "oscillation-unverified" // flip-flopping window; new level needs 3 consecutive snapshots
+  | "awaiting-confirmation"; // discontinuity not yet confirmed by following snapshots
+
+export const UNVERIFIED_REASON_LABEL: Record<UnverifiedReason, string> = {
+  "reversed-glitch": "liquidity move reversed back to the prior level — treated as a data glitch",
+  "superseded-by-correction": "superseded by a confirmed level shift — treated as a data correction",
+  "oscillation-unverified": "liquidity oscillating between levels — new level not yet confirmed by 3 consecutive snapshots",
+  "awaiting-confirmation": "liquidity move not yet confirmed by following snapshots",
+};
+
+export interface ClassifiedTimelinePoint {
+  point: SnapshotPoint;
+  verification: "verified" | "unverified";
+  unverifiedReason: UnverifiedReason | null;
+}
+
+const REASON_RANK: Record<UnverifiedReason, number> = {
+  "awaiting-confirmation": 1,
+  "superseded-by-correction": 2,
+  "oscillation-unverified": 3,
+  "reversed-glitch": 4,
+};
+
+function consecutive(a: SnapshotPoint, b: SnapshotPoint): boolean {
+  return a.address === b.address && b.hourBucket === a.hourBucket + 1
+    && b.capturedAt > a.capturedAt;
+}
+
+/* Level tolerances. A prior level is a contiguous run within
+ * 0.67–1.5x of its last point. A candidate new level must hold
+ * within 0.7–1.43x of its first point (and step-to-step), so
+ * $1.25M → $958.7k is one candidate level but a return toward
+ * ~$300k is not. */
+function withinLevel(value: number, anchor: number, lo: number, hi: number): boolean {
+  return anchor > 0 && value > 0 && value / anchor >= lo && value / anchor <= hi;
+}
+
+interface DiscontinuityEpisode extends EpisodeInfo {
+  start: number; // index of first candidate point (transition start-1 → start)
+  priorStart: number; // first index of the contiguous prior-level run
+  candidateEnd: number; // last index of the candidate-level run
+  resolution: Exclude<DiscontinuityResolution, "suppress">;
+  rebound: number | null; // index of the return-to-prior point, for glitches
+}
+
+/**
+ * Analyse every liquidity-discontinuity episode in an ordered series.
+ * Confirmation threshold: 3 consecutive candidate snapshots when the
+ * recent window (previous 8 transitions) already contains a
+ * discontinuity — flip-flopping between distinct levels — or when
+ * the prior level itself held for 3+ snapshots, so a stable run is
+ * never superseded by a shorter conflicting run. Otherwise 2, as
+ * before (a lone inflated point corrected by a level that holds).
+ * A candidate run that returns to the prior level before meeting the
+ * threshold is a glitch; a run that holds while market cap moves
+ * with it is a confirmed collapse/surge regardless of threshold.
+ */
+function analyzeEpisodes(points: SnapshotPoint[]): DiscontinuityEpisode[] {
+  const episodes: DiscontinuityEpisode[] = [];
+  let i = 1;
+  while (i < points.length) {
+    const prev = points[i - 1];
+    const curr = points[i];
+    if (!prev || !curr || !consecutive(prev, curr)
+        || !liquidityDiscontinuity(prev, curr)) {
+      i++;
+      continue;
+    }
+    const disc = liquidityDiscontinuity(prev, curr)!;
+    // Prior-level run ending at prev.
+    let priorStart = i - 1;
+    while (priorStart > 0) {
+      const older = points[priorStart - 1];
+      const newer = points[priorStart];
+      if (!older || !newer || !consecutive(older, newer)
+          || older.coverage === "insufficient"
+          || !withinLevel(older.liquidity, prev.liquidity, 0.67, 1.5)) break;
+      priorStart--;
+    }
+    const priorRun = i - priorStart;
+    // Candidate-level run starting at curr.
+    let candidateEnd = i;
+    while (candidateEnd + 1 < points.length) {
+      const last = points[candidateEnd];
+      const next = points[candidateEnd + 1];
+      if (!last || !next || !consecutive(last, next)
+          || next.coverage === "insufficient"
+          || !withinLevel(next.liquidity, curr.liquidity, 0.7, 1.43)
+          || !withinLevel(next.liquidity, last.liquidity, 0.7, 1.43)) break;
+      candidateEnd++;
+    }
+    const candidateRun = candidateEnd - i + 1;
+    // Oscillation: an earlier discontinuity in the recent window of
+    // the same consecutive chain.
+    let oscillation = false;
+    for (let k = i - 1; k >= Math.max(1, i - 8); k--) {
+      const a = points[k - 1];
+      const b = points[k];
+      if (!a || !b || !consecutive(a, b)) break;
+      if (liquidityDiscontinuity(a, b)) { oscillation = true; break; }
+    }
+    const required = oscillation || priorRun >= 3 ? 3 : 2;
+    // Return to the prior level right after the candidate run.
+    const after = points[candidateEnd + 1];
+    const lastCandidate = points[candidateEnd];
+    const rebound = after && lastCandidate && consecutive(lastCandidate, after)
+        && after.coverage !== "insufficient"
+        && withinLevel(after.liquidity, prev.liquidity, 0.7, 1.43)
+      ? candidateEnd + 1
+      : null;
+    // Market corroboration on a following candidate snapshot: the
+    // level held and market cap moved with it — a real move.
+    let marketConfirmed = false;
+    for (let k = i + 1; k <= candidateEnd; k++) {
+      const p = points[k];
+      if (!p) continue;
+      if (disc.direction === "drop" && p.marketCap <= prev.marketCap * 0.6) {
+        marketConfirmed = true;
+      }
+      if (disc.direction === "rise" && p.marketCap >= prev.marketCap * 1.67) {
+        marketConfirmed = true;
+      }
+    }
+    const resolution: DiscontinuityEpisode["resolution"] =
+      rebound != null && candidateRun < required
+        ? "glitch"
+        : marketConfirmed && candidateRun >= 2
+          ? "confirmed"
+          : candidateRun >= required
+            ? "correction"
+            : oscillation
+              ? "oscillation"
+              : "unverified";
+    episodes.push({
+      start: i, priorStart, candidateEnd, resolution, rebound,
+      candidateRun, required, oscillation,
+    });
+    // Skip the candidate run's internal transitions. A glitch's
+    // rebound leg is part of the episode; any other following
+    // transition is judged on its own (it may start a new episode).
+    i = resolution === "glitch" && rebound != null
+      ? rebound + 1
+      : candidateEnd + 1;
+  }
+  return episodes;
+}
+
+/**
+ * Classify every point of an ordered series (oldest first) as verified
+ * or as an unverified liquidity-discontinuity point, using the same
+ * episode analysis as seriesEvents so chart, report and alerts agree:
+ * - glitch: the candidate points are unverified (HOOKIT 2026-12-25:
+ *   $294.5k → $1.54M → back; the $1.54M / index-2 point is excluded,
+ *   the points either side stay verified);
+ * - oscillation/unverified: the candidate points stay unverified
+ *   until the confirmation threshold is met, and the prior stable
+ *   run stays verified — never the reverse (HOOKIT 2026-12-25:
+ *   $290–303k stable, then $1.25M/$958.7k unverified);
+ * - correction (level confirmed, market stable): the superseded
+ *   older level is unverified, the whole contiguous run at that
+ *   level (HOOKIT 2026-12-24: the $1.71M / index-4 point, not the
+ *   $296k level that held);
+ * - confirmed (level held and the market moved with it): a real
+ *   collapse/surge — every point stays verified and charted.
+ * Gaps break judgement exactly as they break event derivation.
+ */
+export function classifyTimelinePoints(
+  points: SnapshotPoint[],
+): ClassifiedTimelinePoint[] {
+  const reasons = new Map<number, UnverifiedReason>();
+  const mark = (index: number, reason: UnverifiedReason) => {
+    const existing = reasons.get(index);
+    if (!existing || REASON_RANK[reason] > REASON_RANK[existing]) {
+      reasons.set(index, reason);
+    }
+  };
+  for (const ep of analyzeEpisodes(points)) {
+    if (ep.resolution === "correction") {
+      for (let j = ep.priorStart; j < ep.start; j++) {
+        mark(j, "superseded-by-correction");
+      }
+    } else if (ep.resolution !== "confirmed") {
+      const reason: UnverifiedReason = ep.resolution === "glitch"
+        ? "reversed-glitch"
+        : ep.resolution === "oscillation"
+          ? "oscillation-unverified"
+          : "awaiting-confirmation";
+      for (let j = ep.start; j <= ep.candidateEnd; j++) mark(j, reason);
+    }
+    // "confirmed": real move, both levels verified — mark nothing.
+  }
+  return points.map((point, idx) => {
+    const reason = reasons.get(idx) ?? null;
+    return {
+      point,
+      verification: reason ? "unverified" as const : "verified" as const,
+      unverifiedReason: reason,
+    };
+  });
+}
+
+export interface LiquidityStability {
+  unstable: boolean;
+  reportedLiquidity: number; // latest reported figure
+  /** Liquidity scoring/display must use: the reported figure when
+   *  stable, otherwise the last stable verified level or the
+   *  conservative lower recent level — never an unverified higher
+   *  figure, so instability cannot improve the score. */
+  effectiveLiquidity: number;
+  lastStableLiquidity: number | null;
+  reason: UnverifiedReason | null;
+  candidateRun: number;
+  required: number;
+}
+
+/** Stability of the latest point of a series, for board/detail/
+ *  report presentation and for scoring a fresh candidate point
+ *  appended to its history. */
+export function liquidityStability(points: SnapshotPoint[]): LiquidityStability {
+  const latest = points[points.length - 1];
+  if (!latest) {
+    return {
+      unstable: false, reportedLiquidity: 0, effectiveLiquidity: 0,
+      lastStableLiquidity: null, reason: null, candidateRun: 0, required: 2,
+    };
+  }
+  const classified = classifyTimelinePoints(points);
+  const latestClass = classified[classified.length - 1];
+  if (!latestClass || latestClass.verification === "verified") {
+    return {
+      unstable: false, reportedLiquidity: latest.liquidity,
+      effectiveLiquidity: latest.liquidity,
+      lastStableLiquidity: latest.liquidity, reason: null,
+      candidateRun: 0, required: 2,
+    };
+  }
+  let lastStableLiquidity: number | null = null;
+  for (let k = classified.length - 2; k >= 0; k--) {
+    const c = classified[k];
+    if (c && c.verification === "verified") {
+      lastStableLiquidity = c.point.liquidity;
+      break;
+    }
+  }
+  const episode = analyzeEpisodes(points)
+    .find((ep) => ep.start <= points.length - 1 && points.length - 1 <= ep.candidateEnd);
+  const recent = points.slice(-8)
+    .map((p) => p.liquidity)
+    .filter((v) => v > 0);
+  const conservative = recent.length ? Math.min(...recent) : latest.liquidity;
+  return {
+    unstable: true,
+    reportedLiquidity: latest.liquidity,
+    effectiveLiquidity: lastStableLiquidity != null
+      ? Math.min(latest.liquidity, lastStableLiquidity)
+      : Math.min(latest.liquidity, conservative),
+    lastStableLiquidity,
+    reason: latestClass.unverifiedReason,
+    candidateRun: episode?.candidateRun ?? 1,
+    required: episode?.required ?? 2,
+  };
+}
+
+/** Events across an ordered snapshot series (oldest first). A
+ *  liquidity discontinuity episode is resolved against following
+ *  snapshots: its collapse alert and index jump are held until the
+ *  new level is confirmed, reversed, or corroborated by the market,
+ *  and every episode emits an info event. */
+export function seriesEvents(points: SnapshotPoint[], prefs: AlertPrefs): MonitorEvent[] {
+  return seriesEventsResolved(points, () => prefs);
+}
+
+/** Like seriesEvents, but the prefs in force are resolved per transition
+ *  (global history, per-token rule revisions, pause intervals). Returning
+ *  null suppresses that transition entirely — paused, deleted or
+ *  not-yet-created rules produce no events, and edits never rewrite what
+ *  an earlier transition meant. */
+export function seriesEventsResolved(
+  points: SnapshotPoint[],
+  resolve: (at: number) => AlertPrefs | null,
+): MonitorEvent[] {
+  const episodes = analyzeEpisodes(points);
+  const byStart = new Map(episodes.map((ep) => [ep.start, ep]));
+  // Internal candidate transitions and glitch rebound legs are held:
+  // a step inside an unverified level (or back to the prior level)
+  // must not fire a band/index/liquidity alert of its own.
+  const heldTransitions = new Set<number>();
+  for (const ep of episodes) {
+    if (ep.resolution === "glitch" || ep.resolution === "oscillation"
+        || ep.resolution === "unverified") {
+      for (let k = ep.start + 1; k <= ep.candidateEnd; k++) heldTransitions.add(k);
+    }
+    if (ep.resolution === "glitch" && ep.rebound != null) {
+      heldTransitions.add(ep.rebound);
+    }
+  }
+  const out: MonitorEvent[] = [];
+  for (let i = 1; i < points.length; i++) {
+    const prev = points[i - 1];
+    const curr = points[i];
+    if (!prev || !curr || !consecutive(prev, curr)) continue;
+    const prefs = resolve(curr.capturedAt);
+    if (!prefs) continue;
+    const ep = byStart.get(i);
+    if (ep) {
+      out.push(...diffResolved(prev, curr, prefs, ep.resolution, ep));
+    } else if (heldTransitions.has(i)) {
+      out.push(...diffResolved(prev, curr, prefs, "suppress", undefined, true));
+    } else {
+      out.push(...diffResolved(prev, curr, prefs, "unverified"));
+    }
+  }
+  return out;
+}
+
+/** Dry-run a rule against one real snapshot pair. Pure: writes nothing,
+ *  sends nothing. `held` means a liquidity discontinuity would hold the
+ *  alert as unverified instead of firing it. */
+export function evaluateRule(
+  prev: SnapshotPoint, curr: SnapshotPoint, config: RuleConfig,
+): { matched: MonitorEvent[]; held: boolean } {
+  const matched = diffSnapshots(prev, curr, config)
+    .filter((e) => e.kind !== "unverified");
+  return {
+    matched,
+    held: liquidityDiscontinuity(prev, curr) != null,
+  };
+}
+
+/* ------------------------------------------------ share report */
+
+export interface ReportInput {
+  name: string;
+  ticker: string;
+  address: string;
+  creator: string;
+  score: number;
+  band: Band;
+  coverage: string;
+  unknowns: string[];
+  flags: string[];
+  marketCap: number;
+  /** Liquidity used for the table/score: the last stable verified
+   *  level while the reported figure is unstable/unverified. */
+  liquidity: number;
+  /** Latest Hookit-reported liquidity, when it differs from the
+   *  stable level above because it is unverified. */
+  reportedLiquidity?: number;
+  liquidityUnstable?: boolean;
+  volume24h: number;
+  trades24h: number;
+  change24h: number;
+  effectiveFeeBps: number | null;
+  creatorLaunches: number;
+  scoringVersion: string;
+  snapshotAt: number; // unix seconds
+  breakdown: { label: string; points: number; detail: string }[];
+  timeline: ReportTimelinePoint[];
+  events: { at: number; title: string; detail: string }[];
+}
+
+export interface ReportTimelinePoint {
+  at: number;
+  score: number;
+  liquidity: number;
+  coverage?: string;
+  /** Absent = verified (callers that predate classification). */
+  verification?: "verified" | "unverified";
+  unverifiedReason?: UnverifiedReason | null;
+}
+
+/** Timeline points for the share report, classified so unverified
+ *  discontinuity points stay as evidence but never anchor the
+ *  index/liquidity range. */
+export function reportTimelinePoints(
+  points: SnapshotPoint[],
+): ReportTimelinePoint[] {
+  return classifyTimelinePoints(points).map(({ point, verification, unverifiedReason }) => ({
+    at: point.capturedAt, score: point.score, liquidity: point.liquidity,
+    coverage: point.coverage, verification, unverifiedReason,
+  }));
+}
+
+function esc(s: string): string {
+  // Creator-controlled text (name, ticker, flags) must not inject Markdown
+  // links, images or code spans into a shared report.
+  return s
+    .replace(/\\/g, "\\\\")
+    .replace(/([|[\]`])/g, "\\$1")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function stamp(unixSec: number): string {
+  return new Date(unixSec * 1000).toISOString().replace("T", " ").slice(0, 16) + " UTC";
+}
+
+/** Frozen, shareable Markdown report built only from stored snapshot data. */
+export function buildReport(r: ReportInput): string {
+  const lines: string[] = [];
+  lines.push(`# InkSentinel report — ${esc(r.name)} ($${esc(r.ticker)})`);
+  lines.push("");
+  lines.push(`- Contract: \`${r.address}\``);
+  if (r.creator) lines.push(`- Creator: \`${r.creator}\` (${r.creatorLaunches} Hookit launch${r.creatorLaunches === 1 ? "" : "es"})`);
+  lines.push(`- Snapshot: ${stamp(r.snapshotAt)} · scoring v${r.scoringVersion}`);
+  lines.push(`- Risk index: **${r.score}/100 — ${BAND_LABEL[r.band]}** (descriptive index, not a probability of loss)`);
+  lines.push(`- Assessment coverage: ${r.coverage}${r.unknowns.length ? ` — not reported: ${r.unknowns.join(", ")}` : ""}`);
+  lines.push("");
+  lines.push("## Market (Hookit-reported)");
+  lines.push("");
+  lines.push(`| Market cap | Liquidity | 24h volume | 24h trades | 24h change | Effective fee |`);
+  lines.push(`| --- | --- | --- | --- | --- | --- |`);
+  const metric = (key: string, text: string) => r.unknowns.includes(key) ? "Unknown" : text;
+  lines.push(`| ${metric("market cap", usd(r.marketCap))} | ${metric("liquidity", usd(r.liquidity))} | ${metric("24h volume", usd(r.volume24h))} | ${metric("24h trades", r.trades24h.toLocaleString("en-US"))} | ${metric("24h change", (r.change24h >= 0 ? "+" : "") + r.change24h.toFixed(1) + "%")} | ${feeText(r.effectiveFeeBps)} |`);
+  lines.push("");
+  if (r.liquidityUnstable) {
+    lines.push(`Liquidity is unstable/unverified: Hookit most recently reported ${usd(r.reportedLiquidity ?? r.liquidity)}, which is not presented as verified fact and does not improve the score. The table, score breakdown and timeline ranges use ${usd(r.liquidity)} (the last stable verified level, or the conservative lower recent level) until a new level is confirmed by consecutive snapshots. Unverified points are kept as evidence in the timeline below.`);
+    lines.push("");
+  }
+  lines.push("Effective fee is the Hookit-reported hook tax, or the separate Evolve fee where it applies — not total trade cost.");
+  if (r.flags.length) {
+    lines.push("");
+    lines.push("## Flags");
+    lines.push("");
+    for (const f of r.flags) lines.push(`- ${esc(f)}`);
+  }
+  lines.push("");
+  lines.push("## Score breakdown");
+  lines.push("");
+  lines.push("| Factor | Points | Why |");
+  lines.push("| --- | --- | --- |");
+  for (const f of r.breakdown) {
+    lines.push(`| ${esc(f.label)} | ${f.points > 0 ? "+" : ""}${f.points} | ${esc(f.detail)} |`);
+  }
+  if (r.timeline.length > 1) {
+    // Unverified discontinuity points never anchor the range: a glitch
+    // spike or a superseded inflated level would otherwise summarise
+    // as a real index/liquidity move. They are listed as evidence.
+    const verified = r.timeline.filter((p) => p.verification !== "unverified");
+    const unverified = r.timeline.filter((p) => p.verification === "unverified");
+    const coverageNote = (p: ReportTimelinePoint) =>
+      p.coverage ? ` (${p.coverage} coverage)` : "";
+    lines.push("");
+    lines.push("## Hourly timeline");
+    lines.push("");
+    const first = verified[0];
+    const last = verified[verified.length - 1];
+    if (first && last && verified.length > 1) {
+      lines.push(`${verified.length} verified hourly snapshots from ${stamp(first.at)} to ${stamp(last.at)}. Index ${first.score}${coverageNote(first)} → ${last.score}${coverageNote(last)}. Liquidity ${usd(first.liquidity)} → ${usd(last.liquidity)}.`);
+    } else if (first) {
+      lines.push(`1 verified hourly snapshot at ${stamp(first.at)}. Index ${first.score}${coverageNote(first)}. Liquidity ${usd(first.liquidity)}.`);
+    } else {
+      lines.push("No verified hourly snapshots in this window, so no index or liquidity range is summarised.");
+    }
+    if (unverified.length) {
+      lines.push("");
+      lines.push(`${unverified.length} unverified discontinuity snapshot${unverified.length === 1 ? "" : "s"} excluded from the index/liquidity range above, kept here as evidence:`);
+      for (const p of unverified) {
+        const reason = p.unverifiedReason
+          ? ` — ${UNVERIFIED_REASON_LABEL[p.unverifiedReason]}` : "";
+        lines.push(`- ${stamp(p.at)} — reported liquidity ${usd(p.liquidity)}, index ${p.score}${coverageNote(p)}, marked unverified${reason}.`);
+      }
+    }
+  }
+  if (r.events.length) {
+    lines.push("");
+    lines.push("## Recent changes");
+    lines.push("");
+    for (const e of r.events.slice(0, 10)) {
+      lines.push(`- ${stamp(e.at)} — **${esc(e.title)}.** ${esc(e.detail)}`);
+    }
+  }
+  lines.push("");
+  lines.push("## What remains unknown");
+  lines.push("");
+  lines.push("- Holder concentration is not included in the score until its data and methodology are validated.");
+  lines.push("- Project description and social links are self-reported; linked accounts are not identity-verified.");
+  lines.push("- Pending Evolve or DAO setting changes, and the real outcome of a sale, need separate checks.");
+  lines.push("");
+  lines.push(`Links: [Hookit](https://www.hookit.fun/token/${r.address}) · [Ink explorer](https://explorer.inkonchain.com/address/${r.address})`);
+  lines.push("");
+  lines.push("---");
+  lines.push("InkSentinel — published weights, no paid scores. Scores describe risk signals and are not financial advice.");
+  return lines.join("\n") + "\n";
+}
