@@ -1,0 +1,137 @@
+/* Header + footer from the approved responsive preview, scoped. */
+.is-header,.is-footer{font-family:var(--font-sans);font-size:15px;line-height:1.45;letter-spacing:-.018em;color:var(--ink)}
+.is-header *,.is-footer *{box-sizing:border-box}
+.is-header a,.is-footer a{text-decoration:none;color:inherit;transition:color .18s,background .18s}
+.is-header a:hover{color:var(--purple-text)}
+.is-header a:focus-visible,.is-menu:focus-visible,.is-footer a:focus-visible,.is-top:focus-visible{outline:3px solid #8751fa;outline-offset:3px;border-radius:4px}
+.is-header{position:sticky;top:0;background:var(--header-bg);background:color-mix(in srgb,var(--header-bg) 86%,transparent);backdrop-filter:blur(12px) saturate(1.4);-webkit-backdrop-filter:blur(12px) saturate(1.4);z-index:40;padding:0 calc(clamp(16px,2.2vw,40px) + 8px);height:80px;display:flex;align-items:center;justify-content:space-between}
+.is-header nav{display:flex;align-items:center;gap:34px;position:absolute;left:50%;transform:translateX(-50%)}
+.is-header nav a{color:var(--ink-3);min-height:44px;display:inline-flex;align-items:center}
+.is-header nav a[aria-current=page]{font-weight:600;color:var(--purple-text)}
+.is-brand{display:inline-flex;align-items:center;gap:5px;font:600 22px var(--font-display);letter-spacing:-.055em;color:var(--ink)}
+.is-brand svg{width:31px;height:34px;color:var(--purple-text)}
+/* Blinking eye: lid cutout + pupil squeeze shut for ~300ms twice per
+   9.6s cycle (irregular spacing, first blink delayed so the mark
+   settles open on load). transform-box:fill-box centres each shape
+   on the eye's own middle (32,43). */
+.is-eye-lid,.is-eye-pupil{transform-box:fill-box;transform-origin:center;animation:is-blink 9.6s ease-in-out 1.4s infinite}
+@keyframes is-blink{
+ 0%,41%{transform:scaleY(1)}
+ 42.6%{transform:scaleY(.07)}
+ 44.2%,90%{transform:scaleY(1)}
+ 91.6%{transform:scaleY(.07)}
+ 93.2%,100%{transform:scaleY(1)}
+}
+.is-solid{display:inline-flex;align-items:center;justify-content:center;background:var(--solid-bg);color:var(--solid-fg)!important;border-radius:38px;height:46px;padding:0 20px;gap:16px;font-weight:500;font-size:15px;white-space:nowrap}
+.is-solid:hover{background:var(--solid-hover)}
+.is-arrow{height:18px;width:18px}
+.is-network{display:flex;align-items:center;gap:9px;font-size:15px;font-weight:500;letter-spacing:-.035em}
+.is-network small{font:500 13px var(--font-mono);color:var(--ink-3)}
+.is-network:before{content:'';width:15px;height:15px;border-radius:50%;background:repeating-linear-gradient(130deg,#7c31ea 0px 3px,#ebddff 3px 4px)}
+.is-actions{display:flex;align-items:center;gap:10px}
+.is-theme{display:inline-flex;align-items:center;justify-content:center;width:42px;height:42px;border-radius:50%;border:1px solid var(--line);background:var(--field);color:var(--ink);cursor:pointer;transition:background .18s,color .18s,border-color .18s;flex-shrink:0}
+.is-theme:hover{color:var(--purple-text);border-color:var(--purple-line)}
+.is-theme:focus-visible{outline:3px solid #8751fa;outline-offset:3px}
+.is-menu{display:none}
+.is-footer{background:var(--footer-bg);border:1px solid var(--footer-line);position:relative;overflow:hidden;border-radius:26px;color:#fff;padding:0;margin:clamp(48px,6vw,80px) 0 clamp(16px,2.2vw,40px);isolation:isolate}
+.is-footinner{padding:0 4.5%}
+.is-strip{display:flex;align-items:center;gap:18px;flex-wrap:wrap;width:100%;padding:22px 0;border-bottom:1px solid #ffffff25;color:#fff;min-height:44px}
+.is-strip-state{display:inline-flex;align-items:center;gap:9px;font-weight:550}
+.is-strip-stamp{color:#cac5d6;font-size:13px}
+.is-strip-link{margin-left:auto;color:#ceafff;font-size:14px;font-weight:500}
+.is-strip:hover .is-strip-link{color:#fff;text-decoration:underline}
+.is-strip:focus-visible{outline:3px solid #8751fa;outline-offset:3px;border-radius:4px}
+.is-footer p,.is-footer h3{margin:0}
+.is-footer a:hover{color:#cfb5ff}
+.is-links{display:grid;grid-template-columns:28% 1fr;gap:4%;padding:42px 0 30px;align-items:start}
+.is-groups{display:grid;grid-template-columns:repeat(4,1fr);gap:16px}
+.is-group h3,.is-group summary{font:500 15px var(--font-sans);letter-spacing:0;color:#fff;margin:0 0 10px}
+.is-group-links{display:grid;gap:2px}
+.is-group-links a{display:inline-flex;align-items:center;gap:5px;min-height:36px;color:#c4bed1;font-size:15px}
+.is-group-links a:hover{color:#fff;text-decoration:underline}
+details.is-group{border-bottom:1px solid #ffffff23}
+details.is-group summary{list-style:none;cursor:pointer;padding:15px 0;margin:0;min-height:44px}
+details.is-group summary::-webkit-details-marker{display:none}
+details.is-group summary:after{content:'+';float:right;color:#bcb2cf}
+details.is-group[open] summary:after{content:'−'}
+details.is-group summary:focus-visible{outline:3px solid #8751fa;outline-offset:3px;border-radius:4px}
+details.is-group .is-group-links{padding-bottom:14px}
+details.is-group .is-group-links a{min-height:44px}
+.is-footer .is-brand{color:#fff}
+.is-footer .is-brand svg{color:#fff}
+.is-footbrand p{color:#bcb2cf;font-size:15px;margin-top:12px;max-width:245px}
+.is-footbrand .is-footnote{font-size:13px}
+.is-footbrand{max-width:340px}
+.is-health-dot{flex-shrink:0;width:9px;height:9px;border-radius:50%;background:#34d399;box-shadow:0 0 0 4px #34d39922}
+.is-health-dot[data-state=delayed]{background:#fbbf24;box-shadow:0 0 0 4px #fbbf2422}
+.is-health-dot[data-state=stale]{background:#fb923c;box-shadow:0 0 0 4px #fb923c22}
+.is-health-dot[data-state=unavailable]{background:#fb7185;box-shadow:0 0 0 4px #fb718522}
+.is-health-dot[data-state=unknown]{background:#9893a4;box-shadow:0 0 0 4px #9893a422}
+.is-end{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;border-top:1px solid #ffffff25;padding:14px 0;color:#c4bed1;font-size:13px}
+.is-end a{text-decoration:underline;text-underline-offset:2px}
+.is-end a{min-height:36px;display:inline-flex;align-items:center}
+.is-top{border:0;background:none;color:inherit;font:inherit;cursor:pointer;padding:0;min-height:36px}
+.is-top:hover{color:#cfb5ff}
+/* Status-kit artwork: own full-width layer outside the padded grid,
+   clipped only by the rounded footer panel. Drawing is 120% wide at
+   left:-10% (160%/-30% on phones) and drifts within ±4% on a 19s loop,
+   so no edge, gap or cropped peak can appear at any phase. */
+.is-art{position:relative;width:100%;max-width:none;height:clamp(130px,16vw,205px);overflow:hidden;pointer-events:none;contain:paint}
+.is-art:after{content:'';position:absolute;inset:0;background:radial-gradient(ellipse at center,#a966ff54,transparent 65%);animation:is-sheen 15s ease-in-out infinite}
+.is-art .pv-contours{display:block;position:absolute;width:120%;max-width:none;height:120%;left:-10%;bottom:-11%;transform-origin:center;animation:is-swell 19s ease-in-out infinite}
+@keyframes is-swell{0%{transform:translate(-4%,1%) scaleY(1)}25%{transform:translate(0,-3%) scaleY(1.06)}50%{transform:translate(4%,1%) scaleY(1)}75%{transform:translate(0,4%) scaleY(.94)}100%{transform:translate(-4%,1%) scaleY(1)}}
+@keyframes is-sheen{0%,100%{transform:translateX(-24%);opacity:.5}50%{transform:translateX(24%);opacity:1}}
+.is-art[data-paused] .pv-contours,.is-art[data-paused]:after{animation-play-state:paused}
+.is-motion{position:absolute;right:4%;bottom:14px;z-index:2;color:#fff;border:1px solid #ffffff40;border-radius:28px;background:#141020e6;padding:0 15px;min-height:44px;font:500 12px var(--font-sans);cursor:pointer}
+.is-motion:hover{border-color:#ceafff}
+.is-motion:focus-visible{outline:3px solid #8751fa;outline-offset:3px}
+@media(min-width:791px) and (max-width:980px){.is-solid{font-size:14px;gap:7px;padding:0 14px}.is-header nav{gap:20px}}
+@media(max-width:1040px){.is-header nav{gap:20px}}
+@media(max-width:790px){
+ .is-header{height:68px;padding:0 18px}
+ .is-brand{font-size:20px}
+ .is-brand svg{width:26px}
+ .is-network{display:none!important}
+ .is-solid{margin-left:0;margin-right:0;font-size:13px;padding:0 14px;height:38px;gap:0}
+ .is-solid .is-arrow{display:none}
+ .is-menu{display:flex;align-items:center;justify-content:center;min-width:42px;height:44px;padding:0 4px;border:0;background:none;cursor:pointer;color:inherit}
+ .is-header nav{display:none;position:absolute;left:0;top:100%;transform:none;background:var(--header-bg);flex-direction:column;width:100%;padding:10px 24px 20px;border-bottom:1px solid var(--line);gap:0;align-items:stretch;box-shadow:var(--shadow-lg)}
+ .is-header nav[data-open=true]{display:flex;animation:is-enter .17s ease-out}
+ .is-header nav a{padding:14px 4px;font-size:16px}
+ .is-footinner{padding:0 6%}
+ .is-strip{gap:6px;font-size:13px}
+ .is-strip-stamp{order:3;width:100%;font-size:12px}
+ .is-links{grid-template-columns:1fr;gap:12px;padding:24px 0 18px}
+ .is-footbrand{width:100%}
+ .is-footbrand p{max-width:none}
+ .is-groups{display:block}
+ .is-end{flex-direction:column;align-items:start;gap:4px}
+ .is-footer{border-radius:20px}
+ @keyframes is-enter{from{opacity:.4;transform:translateY(-4px)}to{opacity:1;transform:none}}
+}
+@media(max-width:365px){
+ .is-solid{font-size:12px;padding:0 9px}.is-actions{gap:6px}.is-theme{width:38px;height:38px}
+ .is-brand{font-size:18px}
+ .is-brand svg{width:23px}
+ .is-header{padding:0 13px}
+}
+@media(prefers-reduced-motion:reduce){
+ .is-header a,.is-footer a,.is-theme{transition:none}
+ .is-header nav[data-open=true]{animation:none}
+ /* Eye stays open and still (also overrides the global duration squash). */
+ .is-eye-lid,.is-eye-pupil{animation:none!important;transform:none}
+}
+
+@media(max-width:680px){
+ .is-art .pv-contours{width:160%;left:-30%;height:114%;bottom:-6%}
+ .is-motion{bottom:10px}
+}
+@media(prefers-reduced-motion:reduce){
+ .is-art .pv-contours,.is-art:after{animation:none!important}
+ .is-motion{display:none}
+}
+
+/* Account entry joined the header (2026-12-24): below 640px the solid
+   scanner CTA yields so the full wordmark, account, theme and menu fit
+   without truncation; Scanner stays in the menu and hero. */
+@media(max-width:640px){.is-solid{display:none}}
