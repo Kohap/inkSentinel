@@ -985,27 +985,8 @@ function checkEmailPassword(email: string, password: string): void {
   }
 }
 
-async function signUp(ctx: Ctx, args: Args) {
-  const email = normalizeEmail(args.email);
-  const password = String(args.password ?? "");
-  checkEmailPassword(email, password);
-  const result = await ctx.db.signUp(email, password);
-  if (!result.accessToken) {
-    // Email confirmation is enabled in Supabase Auth.
-    throw new Error(
-      "Account created. Confirm your email from the message Supabase sent, then sign in.",
-    );
-  }
-  return { sessionToken: result.accessToken, email: result.email };
-}
-
-async function signIn(ctx: Ctx, args: Args) {
-  const email = normalizeEmail(args.email);
-  const password = String(args.password ?? "");
-  if (!email || !password) throw new Error("Email or password is incorrect.");
-  const result = await ctx.db.signIn(email, password);
-  return { sessionToken: result.accessToken, email: result.email };
-}
+async function signUp() { throw new Error("Email password sign-in is retired. Use wallet or email code."); }
+async function signIn() { throw new Error("Email password sign-in is retired. Use wallet or email code."); }
 
 
 const PRIVY_APP_ID = "cmy2swlfr00wy0gjs0oxfizzs";
@@ -1037,11 +1018,7 @@ async function privyLogin(ctx:Ctx,args:Args){
   const result=await ctx.db.signIn(email,password);
   return {sessionToken:result.accessToken,email:"Privy account"};
 }
-async function recoverPassword(ctx: Ctx, args: Args) {
-  const email = normalizeEmail(args.email);
-  if (email) await ctx.db.recoverPassword(email).catch(() => undefined);
-  return { ok: true };
-}
+async function recoverPassword() { return { ok: true }; }
 
 async function signOut(ctx: Ctx) {
   if (ctx.sessionToken) await ctx.db.signOut(ctx.sessionToken);
