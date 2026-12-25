@@ -302,10 +302,10 @@
 .mk-pause{position:absolute;right:18px;bottom:16px;z-index:3;min-height:44px;padding:0 16px;border-radius:999px;border:1px solid var(--field-border);background:color-mix(in srgb,var(--field) 82%,transparent);color:var(--ink-2);font:500 13px var(--font-sans);cursor:pointer;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
 .mk-pause:hover:not(:disabled){color:var(--ink);border-color:var(--purple-line)}
 .mk-pause:disabled{cursor:default;opacity:.75}
-.mk-root[data-still=true] .pv-eye{animation:none!important;transform:none}
+.mk-root[data-still=true] .pv-eye{animation-play-state:paused}
 @media(max-width:790px){
  .mk-eye{left:50%;top:45%;width:min(47%,205px)}
- .mk-pause{top:14px;bottom:auto;right:14px}
+ .mk-pause{bottom:14px;right:14px}
 }
 /* Risk Dial ticks reveal in score order; the number itself is shown
    immediately and never counts up. */
@@ -315,3 +315,11 @@
  .mk-tick{animation:none!important}
  .mk-pause{backdrop-filter:none;-webkit-backdrop-filter:none}
 }
+
+.anim-toggle{width:44px;height:44px;min-height:44px;padding:0;border-radius:50%;display:grid;place-items:center;transition:color 150ms ease,border-color 150ms ease,background-color 150ms ease,opacity 150ms ease}
+.anim-toggle svg{display:block;transition:opacity 150ms ease,transform 150ms ease}
+.anim-toggle:hover:not(:disabled) svg{transform:scale(1.06)}
+.anim-toggle:focus-visible{outline:2px solid var(--purple,#8751fa);outline-offset:3px}
+.anim-toggle[data-tooltip]:after{content:attr(data-tooltip);position:absolute;right:0;bottom:calc(100% + 8px);white-space:nowrap;padding:5px 9px;border-radius:8px;border:1px solid var(--field-border,#ffffff40);background:var(--surface,#141020);color:var(--ink,#fff);font:500 12px var(--font-sans);opacity:0;pointer-events:none;transform:translateY(2px);transition:opacity 150ms ease,transform 150ms ease;z-index:5}
+.anim-toggle[data-tooltip]:hover:after,.anim-toggle[data-tooltip]:focus-visible:after{opacity:1;transform:none}
+@media (prefers-reduced-motion:reduce){.anim-toggle,.anim-toggle svg,.anim-toggle[data-tooltip]:after{transition:none}}
