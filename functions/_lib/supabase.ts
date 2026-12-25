@@ -10,6 +10,7 @@ export interface Env {
   SUPABASE_SERVICE_ROLE_KEY?: string;
   GITHUB_REFRESH_TOKEN?: string;
   GITHUB_REPO?: string;
+  PRIVY_APP_ID?: string;
 }
 
 export interface AuthUser {
@@ -229,6 +230,16 @@ export class Db {
     return { id: data.id, email: String(data.email ?? "") };
   }
 
+  async adminCreateUser(email: string, password: string): Promise<string> {
+    const res = await fetch(`${this.base}/auth/v1/admin/users`, {method:"POST",signal:AbortSignal.timeout(20000),headers:this.headers(),body:JSON.stringify({email,password,email_confirm:true})});
+    const data:any=await res.json().catch(()=>null);
+    if(!res.ok||!data?.id) throw new Error("Account setup failed.");
+    return String(data.id);
+  }
+  async adminSetPassword(userId: string, password: string): Promise<void> {
+    const res = await fetch(`${this.base}/auth/v1/admin/users/${userId}`, {method:"PUT",signal:AbortSignal.timeout(20000),headers:this.headers(),body:JSON.stringify({password})});
+    if(!res.ok) throw new Error("Account setup failed.");
+  }
   async recoverPassword(email: string): Promise<void> {
     await this.authRequest("/recover", {
       method: "POST",
