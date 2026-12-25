@@ -338,8 +338,9 @@ export function HookMonitorPanel({ onOpen }: { onOpen: (address: string) => void
               </>
             ) : (
               <p className="py-3 text-sm leading-relaxed text-[var(--dim)]">
-                Waiting for a second hourly snapshot before changes can be detected.
-                The first capture is the baseline — nothing is inferred before then.
+                {m.snapshot && m.snapshot.hoursTracked >= 2
+                  ? "Snapshots collected so far are not consecutive hours, so changes cannot be compared yet. Comparison starts once two hourly captures land back to back — nothing is inferred across the gap."
+                  : "Waiting for a second hourly snapshot before changes can be detected. The first capture is the baseline — nothing is inferred before then."}
               </p>
             )}
             <h3 className="mt-5 text-sm font-medium">

@@ -56,6 +56,7 @@ export function AccountMenu({ go, onToast, onSignIn }: {
   onSignIn: () => void;
 }) {
   const resetPrivate = usePrivateCacheReset();
+  const privy = usePrivy();
   const [open, setOpen] = useState(false);
   const [confirm, setConfirm] = useState<"enable" | "disable" | "delete" | null>(null);
   const [changingPassword, setChangingPassword] = useState(false);
@@ -122,6 +123,9 @@ export function AccountMenu({ go, onToast, onSignIn }: {
     onSuccess: () => onToast("Signed out."),
     onError: () => onToast("Signed out on this browser."),
     onSettled: () => {
+      // Also end the Privy session, or the next sign-in silently
+      // re-authenticates the same wallet/email (no account switching).
+      void privy.logout().catch(() => {});
       setSessionToken(null);
       setOpen(false);
       setConfirm(null);
