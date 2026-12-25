@@ -73,7 +73,7 @@ type ActionName =
   | "deleteAlertRule" | "testAlertRule" | "markAlertsRead"
   | "getDataHealth" | "getCreator" | "reportMarkdown" | "saveReport"
   | "listReports" | "getReport" | "deleteReport" | "signUp" | "signIn"
-  | "signOut" | "changePassword" | "getAccount" | "setAccountsEnabled"
+  | "signOut" | "recoverPassword" | "changePassword" | "getAccount" | "setAccountsEnabled"
   | "exportMyData" | "deleteMyData" | "getTokenLogos";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type ActionClient = Record<ActionName, (args?: Record<string, unknown>) => Promise<any>>;
