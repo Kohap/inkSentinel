@@ -1,0 +1,1784 @@
+// InkSentinel action handlers for the domain deployment.
+// Same action names and response shapes as the Muse Space; backed
+// by Supabase Postgres/Auth instead of the Space database. Public
+// scanner reads are open; every private read/write is scoped to the
+// verified Supabase Auth user (RLS is the second wall). Scoring
+// weights and the liquidity-oscillation guard are the shared pure
+// modules, unchanged.
+
+import {
+  SCORING_VERSION, bandFor, isEvmAddress, scorePool,
+  type Factor, type PoolInput,
+} from "../../shared/scoring";
+import {
+  DEFAULT_PREFS, HOOK_LABELS, RULE_PRESETS, buildReport,
+  classifyTimelinePoints, comparisonCounts, configAt, diffSnapshots,
+  evaluateRule, groupEvents, hookChangeRows, hourBucket, inGlobalInterval,
+  inPause, liquidityStability, reportTimelinePoints, seriesEvents,
+  seriesEventsResolved, summarizeRule, usd,
+  type AlertPrefs, type MonitorEvent, type PauseInterval,
+  type RuleConfig, type RulePreset, type RuleRevision, type SnapshotPoint,
+} from "../../shared/monitor";
+import { MAX_LOGO_BYTES, sniffImage, thumbUrl } from "../../shared/logos";
+import { Db, eq, inList, type AuthUser, type Env } from "./supabase";
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Row = Record<string, any>;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Args = Record<string, any>;
+
+export interface Ctx {
+  env: Env;
+  db: Db;
+  user: AuthUser | null;
+  sessionInvalid: boolean;
+  sessionToken: string | null;
+}
+
+const TIMELINE_PREFS: AlertPrefs = {
+  scoreMove: 8, liquidityDropPct: 25, bandChange: true,
+  feeChange: true, hookChange: true, newCreatorLaunch: false,
+};
+
+function cleanAddress(raw: unknown): string {
+  const address = String(raw ?? "").trim().toLowerCase();
+  if (!isEvmAddress(address)) {
+    throw new Error("Enter a valid EVM contract address (0x + 40 hex characters).");
+  }
+  return address;
+}
+
+function requireUser(ctx: Ctx): AuthUser {
+  if (!ctx.user) throw new Error("Sign in to use your private watchlist, alerts and reports.");
+  return ctx.user;
+}
+
+function num(v: unknown, fallback = 0): number {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+// ------------------------------------------------------------ row mapping
+
+interface LaunchRow {
+  address: string; name: string; ticker: string; description: string;
+  twitter: string; website: string; telegram: string;
+  quoteAsset: string; rail: string; creator: string;
+  launchId: number; launchedAt: number; marketCap: number;
+  liquidity: number; reportedLiquidity: number; liquidityUnstable: boolean;
+  floorValue: number; priceEth: number; volume24h: number; volume1h: number;
+  trades24h: number; change24h: number; change1h: number | null;
+  drawdown6h: number | null; hookTaxBps: number | null;
+  hooks: Record<string, boolean>; score: number;
+  band: "lower" | "caution" | "high" | "extreme";
+  breakdown: Factor[]; flags: string[]; creatorLaunches: number;
+  fetchedAt: number; factory: string; poolId: string; marketCount: number;
+  markets: unknown[]; modules: Record<string, unknown>;
+  evolve: boolean; evolveFeeBps: number | null; evolveDao: boolean;
+  effectiveFeeBps: number | null; gatedBuy: boolean; velocityFee: boolean;
+  coverage: "complete" | "partial" | "insufficient";
+  unknowns: string[]; scoringVersion: string; imageCid: string;
+}
+
+function mapLaunch(r: Row): LaunchRow {
+  return {
+    address: String(r.address), name: String(r.name ?? ""),
+    ticker: String(r.ticker ?? ""), description: String(r.description ?? ""),
+    twitter: String(r.twitter ?? ""), website: String(r.website ?? ""),
+    telegram: String(r.telegram ?? ""),
+    quoteAsset: String(r.quote_asset ?? ""), rail: String(r.rail ?? ""),
+    creator: String(r.creator ?? ""),
+    launchId: num(r.launch_id), launchedAt: num(r.launched_at),
+    marketCap: num(r.market_cap), liquidity: num(r.liquidity),
+    reportedLiquidity: num(r.reported_liquidity, num(r.liquidity)),
+    liquidityUnstable: r.liquidity_unstable === true,
+    floorValue: num(r.floor_value), priceEth: num(r.price_eth),
+    volume24h: num(r.volume24h), volume1h: num(r.volume1h),
+    trades24h: num(r.trades24h), change24h: num(r.change24h),
+    change1h: r.change1h == null ? null : num(r.change1h),
+    drawdown6h: r.drawdown6h == null ? null : num(r.drawdown6h),
+    hookTaxBps: r.hook_tax_bps == null ? null : num(r.hook_tax_bps),
+    hooks: (r.hooks ?? {}) as Record<string, boolean>,
+    score: num(r.score), band: r.band,
+    breakdown: (r.breakdown ?? []) as Factor[],
+    flags: (r.flags ?? []) as string[],
+    creatorLaunches: num(r.creator_launches),
+    fetchedAt: num(r.fetched_at), factory: String(r.factory ?? ""),
+    poolId: String(r.pool_id ?? ""), marketCount: num(r.market_count, 1),
+    markets: (r.markets ?? []) as unknown[],
+    modules: (r.modules ?? {}) as Record<string, unknown>,
+    evolve: r.evolve === true,
+    evolveFeeBps: r.evolve_fee_bps == null ? null : num(r.evolve_fee_bps),
+    evolveDao: r.evolve_dao === true,
+    effectiveFeeBps: r.effective_fee_bps == null ? null : num(r.effective_fee_bps),
+    gatedBuy: r.gated_buy === true, velocityFee: r.velocity_fee === true,
+    coverage: r.coverage, unknowns: (r.unknowns ?? []) as string[],
+    scoringVersion: String(r.scoring_version ?? ""),
+    imageCid: String(r.image_cid ?? ""),
+  };
+}
+
+function toPoint(r: Row): SnapshotPoint {
+  return {
+    address: String(r.address), hourBucket: num(r.hour_bucket),
+    capturedAt: num(r.captured_at), name: String(r.name ?? ""),
+    ticker: String(r.ticker ?? ""), creator: String(r.creator ?? ""),
+    score: num(r.score), band: r.band, marketCap: num(r.market_cap),
+    liquidity: num(r.liquidity), volume24h: num(r.volume24h),
+    trades24h: num(r.trades24h),
+    effectiveFeeBps: r.effective_fee_bps == null ? null : num(r.effective_fee_bps),
+    coverage: r.coverage, hooks: (r.hooks ?? {}) as Record<string, boolean>,
+    evolve: r.evolve === true, gatedBuy: r.gated_buy === true,
+    velocityFee: r.velocity_fee === true,
+  };
+}
+
+// ------------------------------------------------- liquidity stability overlay
+// Refresh already scores unstable launches on the stable level; this
+// covers rows stored before the guard / during refresh failures.
+
+interface LaunchOverlay {
+  liquidity: number; reportedLiquidity: number; liquidityUnstable: boolean;
+  score: number; band: LaunchRow["band"]; flags: string[]; breakdown: Factor[];
+}
+
+function poolFromRow(row: LaunchRow, liquidity: number): PoolInput {
+  const known = (field: string) => !row.unknowns.includes(field);
+  return {
+    name: row.name, ticker: row.ticker, description: row.description,
+    twitter: row.twitter, website: row.website, telegram: row.telegram,
+    marketCap: known("market cap") ? row.marketCap : null,
+    floorValue: row.floorValue, liquidity,
+    change24h: known("24h change") ? row.change24h : null,
+    drawdown6h: row.drawdown6h, hooks: row.hooks,
+    hookTaxBps: row.hookTaxBps, evolve: row.evolve,
+    evolveFeeBps: row.evolveFeeBps, evolveDao: row.evolveDao,
+    velocityFee: row.velocityFee, gatedBuy: row.gatedBuy,
+    quoteAsset: row.quoteAsset, contractAddress: row.address,
+    priceEth: row.priceEth,
+    volume24h: known("24h volume") ? row.volume24h : null,
+    trades24h: known("24h trades") ? row.trades24h : null,
+    creator: row.creator,
+    launchedAt: known("launch time") ? row.launchedAt : null,
+    rail: row.rail, marketCount: row.marketCount,
+  };
+}
+
+function overlayLaunch(row: LaunchRow, points: SnapshotPoint[]): LaunchOverlay {
+  const base: LaunchOverlay = {
+    liquidity: row.liquidity,
+    reportedLiquidity: row.reportedLiquidity > 0
+      ? row.reportedLiquidity : row.liquidity,
+    liquidityUnstable: row.liquidityUnstable,
+    score: row.score, band: row.band, flags: row.flags,
+    breakdown: row.breakdown,
+  };
+  if (points.length === 0) return base;
+  const stability = liquidityStability(points);
+  if (!stability.unstable) return base;
+  const reported = stability.reportedLiquidity;
+  if (!row.liquidityUnstable
+      && Math.abs(base.reportedLiquidity - reported) > Math.max(1, reported * 0.01)) {
+    return base;
+  }
+  const effective = stability.effectiveLiquidity;
+  const note = ` Reported liquidity ${usd(reported)} is unstable/unverified`
+    + ` (${stability.candidateRun} of ${stability.required} consecutive snapshots at the new level);`
+    + ` scored on ${usd(effective)}, the last stable verified / conservative level.`;
+  const flags = base.flags.includes("Liquidity unstable (unverified)")
+    ? base.flags
+    : [...base.flags, "Liquidity unstable (unverified)"];
+  const withNote = (factors: Factor[]): Factor[] => factors.map((f) =>
+    f.label === "Liquidity depth" && !f.detail.includes("unstable/unverified")
+      ? { ...f, detail: f.detail + note }
+      : f);
+  if (row.liquidity <= effective * 1.001 + 1) {
+    return {
+      ...base, reportedLiquidity: reported, liquidityUnstable: true,
+      flags, breakdown: withNote(base.breakdown),
+    };
+  }
+  const creatorLaunches = row.creator ? row.creatorLaunches : null;
+  const reportedScored = scorePool(poolFromRow(row, reported), creatorLaunches, row.fetchedAt);
+  const effectiveScored = scorePool(poolFromRow(row, effective), creatorLaunches, row.fetchedAt);
+  const score = Math.max(2, Math.min(98,
+    row.score + (effectiveScored.score - reportedScored.score)));
+  let breakdown: Factor[];
+  if (reportedScored.score === row.score) {
+    breakdown = withNote(effectiveScored.factors);
+  } else {
+    const patched = base.breakdown
+      .filter((f) => !["Mismatch floor", "Dead pool floor", "Score range adjustment"].includes(f.label))
+      .map((f) => {
+        const replacement = effectiveScored.factors.find((e) => e.label === f.label);
+        return replacement && ["Liquidity depth", "Market cap / liquidity"].includes(f.label)
+          ? replacement
+          : f;
+      });
+    const sum = patched.reduce((s, f) => s + f.points, 0);
+    breakdown = withNote(score === sum
+      ? patched
+      : [...patched, {
+          label: "Liquidity verification adjustment",
+          points: score - sum,
+          detail: "Reconciles the stored index to scoring on the last stable liquidity level instead of the unverified reported figure.",
+        }]);
+  }
+  const liquidityFlags = effectiveScored.flags.filter((f) =>
+    f.startsWith("Thin liquidity") || f === "Market cap far exceeds liquidity");
+  return {
+    liquidity: effective, reportedLiquidity: reported,
+    liquidityUnstable: true, score, band: bandFor(score),
+    flags: [...flags, ...liquidityFlags.filter((f) => !flags.includes(f))],
+    breakdown,
+  };
+}
+
+async function overlaysFor(
+  ctx: Ctx, rows: LaunchRow[],
+): Promise<Map<string, LaunchOverlay>> {
+  const out = new Map<string, LaunchOverlay>();
+  if (rows.length === 0) return out;
+  const latestBucket = Math.max(...rows.map((r) => hourBucket(r.fetchedAt)));
+  const snapRows = await ctx.db.selectAll<Row>(
+    "launch_snapshots",
+    `select=*&${inList("address", rows.map((r) => r.address))}`
+      + `&hour_bucket=gte.${latestBucket - 16}&order=hour_bucket.asc`,
+  );
+  const byAddress = new Map<string, SnapshotPoint[]>();
+  for (const r of snapRows) {
+    const point = toPoint(r);
+    const list = byAddress.get(point.address) ?? [];
+    list.push(point);
+    byAddress.set(point.address, list);
+  }
+  for (const row of rows) {
+    out.set(row.address, overlayLaunch(row, byAddress.get(row.address) ?? []));
+  }
+  return out;
+}
+
+function toLaunch(row: LaunchRow, watched: Set<string>, overlay?: LaunchOverlay) {
+  return {
+    address: row.address, name: row.name, ticker: row.ticker,
+    quoteAsset: row.quoteAsset, rail: row.rail, creator: row.creator,
+    launchedAt: row.launchedAt, marketCap: row.marketCap,
+    liquidity: overlay?.liquidity ?? row.liquidity,
+    reportedLiquidity: overlay?.reportedLiquidity ?? row.reportedLiquidity,
+    liquidityUnstable: overlay?.liquidityUnstable ?? row.liquidityUnstable,
+    floorValue: row.floorValue, priceEth: row.priceEth,
+    volume24h: row.volume24h, volume1h: row.volume1h,
+    trades24h: row.trades24h, change24h: row.change24h,
+    change1h: row.change1h, hookTaxBps: row.hookTaxBps,
+    effectiveFeeBps: row.effectiveFeeBps, evolve: row.evolve,
+    evolveDao: row.evolveDao, gatedBuy: row.gatedBuy,
+    velocityFee: row.velocityFee, marketCount: row.marketCount,
+    factory: row.factory, poolId: row.poolId, coverage: row.coverage,
+    unknowns: row.unknowns, scoringVersion: row.scoringVersion,
+    hooks: row.hooks, score: overlay?.score ?? row.score,
+    band: overlay?.band ?? row.band,
+    flags: overlay?.flags ?? row.flags,
+    creatorLaunches: row.creatorLaunches,
+    watched: watched.has(row.address),
+  };
+}
+
+async function metaMap(ctx: Ctx): Promise<Map<string, string>> {
+  const rows = await ctx.db.selectAll<Row>("meta", "select=key,value");
+  return new Map(rows.map((r) => [String(r.key), String(r.value)]));
+}
+
+async function snapshotMeta(ctx: Ctx) {
+  const health = await ctx.db.rpc<Row>("health_summary");
+  const buckets = (health.buckets ?? []) as Row[];
+  const latest = buckets[buckets.length - 1];
+  return {
+    hoursTracked: buckets.length,
+    lastCapturedAt: num(latest?.capturedAt),
+    launchesTracked: num(latest?.count),
+    retentionDays: 14,
+  };
+}
+
+async function timelineFor(ctx: Ctx, address: string): Promise<SnapshotPoint[]> {
+  const rows = await ctx.db.selectAll<Row>(
+    "launch_snapshots",
+    `select=*&${eq("address", address)}&order=hour_bucket.desc`,
+  );
+  // Retention is 14 days (336 hourly buckets); trim defensively.
+  return rows.slice(0, 336).reverse().map(toPoint);
+}
+
+async function watchedAddresses(ctx: Ctx): Promise<Set<string>> {
+  if (!ctx.user) return new Set();
+  const rows = await ctx.db.selectAll<Row>(
+    "watches",
+    `select=address&${eq("user_id", ctx.user.id)}&watched=eq.true`,
+  );
+  return new Set(rows.map((r) => String(r.address)));
+}
+
+// ------------------------------------------------------------ public actions
+
+async function resolveAddress(ctx: Ctx, args: Args) {
+  const address = cleanAddress(args.address);
+  const rows = await ctx.db.select<Row>(
+    "launches",
+    `select=address,creator&or=(address.eq.${address},creator.eq.${address})`,
+  );
+  return {
+    contract: rows.some((r) => r.address === address),
+    creator: rows.some((r) => r.creator === address),
+  };
+}
+
+async function getBoard(ctx: Ctx, args: Args) {
+  const search = String(args.search ?? "").slice(0, 120);
+  const band = String(args.band ?? "all");
+  const view = String(args.view ?? "all");
+  const sort = String(args.sort ?? "volume");
+  const limit = Math.min(200, Math.max(1, Math.trunc(num(args.limit, 60))));
+  const offset = Math.min(100_000, Math.max(0, Math.trunc(num(args.offset))));
+  const nowSec = Math.floor(Date.now() / 1000);
+
+  const watched = await watchedAddresses(ctx);
+  const [stats, meta] = await Promise.all([
+    ctx.db.rpc<Row>("board_stats"),
+    metaMap(ctx),
+  ]);
+
+  const conditions: string[] = [];
+  if (["lower", "caution", "high", "extreme"].includes(band)) {
+    conditions.push(eq("band", band));
+  }
+  if (view === "new") conditions.push(`launched_at=gt.${nowSec - 24 * 3600}`);
+  if (view === "watchlist") {
+    conditions.push(watched.size
+      ? inList("address", [...watched])
+      : "address=eq.__none__");
+  }
+  const q = search.trim().toLowerCase();
+  if (isEvmAddress(q)) {
+    conditions.push(`or=(creator.eq.${q},address.eq.${q})`);
+  } else if (q) {
+    const pattern = encodeURIComponent(`*${q.replace(/[%_*(),]/g, "")}*`);
+    conditions.push(
+      `or=(name.ilike.${pattern},ticker.ilike.${pattern},`
+      + `address.ilike.${pattern},creator.ilike.${pattern})`,
+    );
+  }
+  const orderings: Record<string, string> = {
+    volume: "volume24h.desc,address.asc",
+    newest: "launched_at.desc,address.asc",
+    mcap: "market_cap.desc,address.asc",
+    liquidity: "liquidity.desc,address.asc",
+    riskLow: "score.asc,volume24h.desc,address.asc",
+    riskHigh: "score.desc,volume24h.desc,address.asc",
+    change: "change24h.desc,address.asc",
+    trades: "trades24h.desc,address.asc",
+  };
+  const query = [
+    "select=*",
+    ...conditions,
+    `order=${orderings[sort] ?? orderings.volume}`,
+    `limit=${limit}`,
+    `offset=${offset}`,
+  ].join("&");
+  const page = await ctx.db.selectPage<Row>("launches", query);
+  const rows = page.rows.map(mapLaunch);
+  const overlays = await overlaysFor(ctx, rows);
+
+  let auditCounts: unknown = null;
+  try {
+    auditCounts = JSON.parse(meta.get("auditCounts") ?? "null");
+  } catch {
+    auditCounts = null;
+  }
+  const ethUsdRaw = meta.get("ethUsd");
+  const ethUsd = ethUsdRaw ? Number(ethUsdRaw) : null;
+  const fetchedAt = num(meta.get("fetchedAt"));
+
+  return {
+    launches: rows.map((r) => toLaunch(r, watched, overlays.get(r.address))),
+    total: page.total,
+    stats: {
+      pools: num(stats.pools),
+      auditCounts,
+      volume24h: num(stats.volume24h),
+      trades24h: num(stats.trades24h),
+      new24h: num(stats.new24h),
+      ethUsd: ethUsd && Number.isFinite(ethUsd) ? ethUsd : null,
+      fetchedAt,
+      scoringVersion: meta.get("scoringVersion") ?? SCORING_VERSION,
+      bandCounts: stats.bandCounts ?? { lower: 0, caution: 0, high: 0, extreme: 0 },
+      coverageCounts: stats.coverageCounts
+        ?? { complete: 0, partial: 0, insufficient: 0 },
+    },
+    creators: (stats.creators ?? []) as Row[],
+    watchlist: ctx.user ? [...watched] : [],
+    isOwner: false,
+    hasAccount: ctx.user != null,
+    accountsEnabled: true,
+    canWrite: ctx.user != null,
+    status: {
+      running: false,
+      attemptedAt: fetchedAt ? new Date(fetchedAt * 1000).toISOString() : "",
+      error: "",
+    },
+  };
+}
+
+async function getLaunch(ctx: Ctx, args: Args) {
+  const address = cleanAddress(args.address);
+  const rows = await ctx.db.select<Row>(
+    "launches", `select=*&${eq("address", address)}`,
+  );
+  const row = rows[0] ? mapLaunch(rows[0]) : null;
+  if (!row) {
+    return {
+      launch: null, description: "", twitter: "", website: "", telegram: "",
+      breakdown: [], modules: {}, markets: [], note: "",
+      isOwner: false, hasAccount: ctx.user != null, accountsEnabled: true,
+      creatorHistory: [], creatorHistoryTotal: 0,
+      timeline: [], events: [], snapshot: await snapshotMeta(ctx), snapshotAt: 0,
+    };
+  }
+  const [watchRows, siblingRows, points] = await Promise.all([
+    ctx.user
+      ? ctx.db.select<Row>(
+          "watches",
+          `select=*&${eq("user_id", ctx.user.id)}&${eq("address", address)}`,
+        )
+      : Promise.resolve([] as Row[]),
+    row.creator
+      ? ctx.db.selectAll<Row>(
+          "launches",
+          `select=*&${eq("creator", row.creator)}`
+            + "&order=launched_at.desc,address.asc",
+        )
+      : Promise.resolve([] as Row[]),
+    timelineFor(ctx, address),
+  ]);
+  const watchedSet = new Set(
+    watchRows.filter((w) => w.watched === true).map((w) => String(w.address)),
+  );
+  const siblings = siblingRows.map(mapLaunch);
+  let timelinePoints = points;
+  if (timelinePoints.length === 0) {
+    timelinePoints = [{
+      address: row.address, hourBucket: hourBucket(row.fetchedAt),
+      capturedAt: row.fetchedAt, name: row.name, ticker: row.ticker,
+      creator: row.creator, score: row.score, band: row.band,
+      marketCap: row.marketCap, liquidity: row.liquidity,
+      volume24h: row.volume24h, effectiveFeeBps: row.effectiveFeeBps,
+      coverage: row.coverage, hooks: row.hooks, evolve: row.evolve,
+      gatedBuy: row.gatedBuy, velocityFee: row.velocityFee,
+    }];
+  }
+  const overlay = overlayLaunch(row, timelinePoints);
+  const historyRows = siblings.filter((s) => s.address !== address).slice(0, 10);
+  const historyOverlays = await overlaysFor(ctx, historyRows);
+  return {
+    launch: toLaunch(row, watchedSet, overlay),
+    description: row.description,
+    twitter: row.twitter,
+    website: row.website,
+    telegram: row.telegram,
+    breakdown: overlay.breakdown,
+    modules: row.modules,
+    markets: row.markets,
+    note: ctx.user ? String(watchRows[0]?.note ?? "") : "",
+    isOwner: false,
+    hasAccount: ctx.user != null,
+    accountsEnabled: true,
+    creatorHistory: historyRows.map((s) => {
+      const o = historyOverlays.get(s.address);
+      return {
+        address: s.address, name: s.name, ticker: s.ticker,
+        launchedAt: s.launchedAt, score: o?.score ?? s.score,
+        band: o?.band ?? s.band, volume24h: s.volume24h,
+      };
+    }),
+    creatorHistoryTotal: Math.max(0, siblings.length - 1),
+    timeline: classifyTimelinePoints(timelinePoints).map(
+      ({ point: pt, verification, unverifiedReason }) => ({
+        at: pt.capturedAt, score: pt.score, band: pt.band,
+        liquidity: pt.liquidity, marketCap: pt.marketCap,
+        volume24h: pt.volume24h, effectiveFeeBps: pt.effectiveFeeBps,
+        coverage: pt.coverage, verification, unverifiedReason,
+      }),
+    ),
+    events: seriesEvents(timelinePoints, TIMELINE_PREFS)
+      .sort((a, b) => b.at - a.at).slice(0, 30),
+    snapshot: await snapshotMeta(ctx),
+    snapshotAt: row.fetchedAt,
+  };
+}
+
+async function getMonitor(ctx: Ctx) {
+  const health = await ctx.db.rpc<Row>("health_summary");
+  const buckets = ((health.buckets ?? []) as Row[])
+    .map((b) => num(b.bucket))
+    .sort((a, b) => b - a);
+  const latest = buckets[0] ?? 0;
+  const prev = buckets[1] ?? 0;
+  let changes: MonitorEvent[] = [];
+  let totalChanges = 0;
+  let comparison = { matched: 0, newInLatest: 0, missingFromLatest: 0, feeUnknown: 0 };
+  let capturedFrom = 0;
+  let capturedTo = 0;
+  if (latest && prev && latest === prev + 1) {
+    const rows = await ctx.db.selectAll<Row>(
+      "launch_snapshots",
+      `select=*&hour_bucket=in.(${prev},${latest})&order=hour_bucket.asc`,
+    );
+    const byAddress = new Map<string, SnapshotPoint[]>();
+    const prevPoints: SnapshotPoint[] = [];
+    const latestPoints: SnapshotPoint[] = [];
+    for (const r of rows) {
+      const pt = toPoint(r);
+      const list = byAddress.get(pt.address) ?? [];
+      list.push(pt);
+      byAddress.set(pt.address, list);
+      if (pt.hourBucket === prev) {
+        prevPoints.push(pt);
+        capturedFrom = Math.max(capturedFrom, pt.capturedAt);
+      } else {
+        latestPoints.push(pt);
+        capturedTo = Math.max(capturedTo, pt.capturedAt);
+      }
+    }
+    comparison = comparisonCounts(prevPoints, latestPoints);
+    const prefs: AlertPrefs = {
+      scoreMove: 10_000, liquidityDropPct: 101, bandChange: false,
+      feeChange: true, hookChange: true, newCreatorLaunch: false,
+    };
+    for (const list of byAddress.values()) {
+      if (list.length < 2) continue;
+      list.sort((a, b) => a.hourBucket - b.hourBucket);
+      changes.push(...diffSnapshots(list[0]!, list[1]!, prefs));
+    }
+    changes = changes
+      .filter((e) => e.kind === "fee" || e.kind === "hooks")
+      .sort((a, b) => a.name.localeCompare(b.name));
+    totalChanges = changes.length;
+    changes = changes.slice(0, 100);
+  }
+  const launches = await ctx.db.selectAll<Row>(
+    "launches", "select=hooks,evolve,gated_buy,velocity_fee",
+  );
+  const counts = new Map<string, number>();
+  let evolveCount = 0, gatedCount = 0, velocityCount = 0;
+  for (const l of launches) {
+    const hooks = (l.hooks ?? {}) as Record<string, boolean>;
+    for (const key of Object.keys(HOOK_LABELS)) {
+      if (hooks[key]) counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    if (l.evolve === true) evolveCount++;
+    if (l.gated_buy === true) gatedCount++;
+    if (l.velocity_fee === true) velocityCount++;
+  }
+  return {
+    snapshot: await snapshotMeta(ctx),
+    comparedFrom: capturedFrom,
+    comparedTo: capturedTo,
+    comparison,
+    changes,
+    totalChanges,
+    distribution: Object.entries(HOOK_LABELS).map(([key, label]) => ({
+      key, label, on: counts.get(key) ?? 0, total: launches.length,
+    })).sort((a, b) => b.on - a.on),
+    evolveCount, gatedCount, velocityCount,
+    totalLaunches: launches.length,
+  };
+}
+
+async function getCreator(ctx: Ctx, args: Args) {
+  const creator = cleanAddress(args.address);
+  const rows = (await ctx.db.selectAll<Row>(
+    "launches",
+    `select=*&${eq("creator", creator)}&order=launched_at.desc,address.asc`,
+  )).map(mapLaunch);
+  const overlays = await overlaysFor(ctx, rows);
+  const bandCounts = { lower: 0, caution: 0, high: 0, extreme: 0 };
+  const hookCounts = new Map<string, number>();
+  const fees: number[] = [];
+  const quotes = new Set<string>();
+  let volume = 0, liquidity = 0, scoreSum = 0, evolveCount = 0;
+  for (const r of rows) {
+    const o = overlays.get(r.address);
+    bandCounts[o?.band ?? r.band]++;
+    volume += r.volume24h;
+    liquidity += o?.liquidity ?? r.liquidity;
+    scoreSum += o?.score ?? r.score;
+    if (r.effectiveFeeBps != null) fees.push(r.effectiveFeeBps);
+    if (r.quoteAsset) quotes.add(r.quoteAsset);
+    if (r.evolve) evolveCount++;
+    for (const key of Object.keys(HOOK_LABELS)) {
+      if (r.hooks[key]) hookCounts.set(key, (hookCounts.get(key) ?? 0) + 1);
+    }
+  }
+  fees.sort((a, b) => a - b);
+  const medianFeeBps = fees.length
+    ? Math.round(
+        fees.length % 2 === 1
+          ? fees[Math.floor(fees.length / 2)] ?? 0
+          : ((fees[fees.length / 2 - 1] ?? 0) + (fees[fees.length / 2] ?? 0)) / 2,
+      )
+    : null;
+  const times = rows.map((r) => r.launchedAt).filter((t) => t > 0);
+  return {
+    creator,
+    snapshotAt: rows.reduce((m, r) => Math.max(m, r.fetchedAt), 0),
+    stats: {
+      launches: rows.length,
+      avgScore: rows.length ? Math.round(scoreSum / rows.length) : 0,
+      totalVolume24h: volume, totalLiquidity: liquidity,
+      firstAt: times.length ? Math.min(...times) : 0,
+      lastAt: times.length ? Math.max(...times) : 0,
+      bandCounts, medianFeeBps, evolveCount,
+      quoteAssets: [...quotes].sort(),
+    },
+    hookUsage: Object.entries(HOOK_LABELS).map(([key, label]) => ({
+      key, label, on: hookCounts.get(key) ?? 0, total: rows.length,
+    })).sort((a, b) => b.on - a.on),
+    launches: rows.slice(0, 100).map((r) => {
+      const o = overlays.get(r.address);
+      return {
+        address: r.address, name: r.name, ticker: r.ticker,
+        launchedAt: r.launchedAt, score: o?.score ?? r.score,
+        band: o?.band ?? r.band, volume24h: r.volume24h,
+        liquidity: o?.liquidity ?? r.liquidity, marketCap: r.marketCap,
+        reportedLiquidity: o?.reportedLiquidity ?? r.reportedLiquidity,
+        liquidityUnstable: o?.liquidityUnstable ?? r.liquidityUnstable,
+        effectiveFeeBps: r.effectiveFeeBps,
+      };
+    }),
+  };
+}
+
+async function reportFor(ctx: Ctx, address: string) {
+  const rows = await ctx.db.select<Row>(
+    "launches", `select=*&${eq("address", address)}`,
+  );
+  const row = rows[0] ? mapLaunch(rows[0]) : null;
+  if (!row) throw new Error("That launch is not in the current snapshot.");
+  const points = await timelineFor(ctx, address);
+  const events = seriesEvents(points, TIMELINE_PREFS)
+    .sort((a, b) => b.at - a.at).slice(0, 10);
+  const overlay = overlayLaunch(row, points);
+  const markdown = buildReport({
+    name: row.name, ticker: row.ticker, address: row.address,
+    creator: row.creator, score: overlay.score, band: overlay.band,
+    coverage: row.coverage, unknowns: row.unknowns, flags: overlay.flags,
+    marketCap: row.marketCap, liquidity: overlay.liquidity,
+    reportedLiquidity: overlay.reportedLiquidity,
+    liquidityUnstable: overlay.liquidityUnstable,
+    volume24h: row.volume24h, trades24h: row.trades24h,
+    change24h: row.change24h, effectiveFeeBps: row.effectiveFeeBps,
+    creatorLaunches: row.creatorLaunches,
+    scoringVersion: row.scoringVersion, snapshotAt: row.fetchedAt,
+    breakdown: overlay.breakdown,
+    timeline: reportTimelinePoints(points),
+    events: events.map((e) => ({ at: e.at, title: e.title, detail: e.detail })),
+  });
+  return { row, markdown, score: overlay.score, band: overlay.band };
+}
+
+async function refreshLaunches(ctx: Ctx) {
+  // The hourly GitHub Actions job owns publishing. Manual refresh
+  // optionally dispatches that workflow; otherwise it reports the
+  // current snapshot honestly instead of pretending to refresh.
+  const meta = await metaMap(ctx);
+  const fetchedAt = num(meta.get("fetchedAt"));
+  const stats = await ctx.db.rpc<Row>("board_stats");
+  const token = ctx.env.GITHUB_REFRESH_TOKEN;
+  const repo = ctx.env.GITHUB_REPO;
+  let outcome: "updated" | "already-current" | "failed" = "already-current";
+  if (token && repo && Date.now() - fetchedAt * 1000 >= 60_000) {
+    try {
+      const res = await fetch(
+        `https://api.github.com/repos/${repo}/actions/workflows/refresh.yml/dispatches`,
+        {
+          method: "POST",
+          signal: AbortSignal.timeout(15_000),
+          headers: {
+            authorization: `Bearer ${token}`,
+            accept: "application/vnd.github+json",
+            "content-type": "application/json",
+            "user-agent": "inksentinel-pages",
+          },
+          body: JSON.stringify({ ref: "main" }),
+        },
+      );
+      outcome = res.ok ? "updated" : "failed";
+    } catch {
+      outcome = "failed";
+    }
+  }
+  return {
+    count: num(stats.pools),
+    outcome,
+    fetchedAt,
+    status: {
+      running: outcome === "updated",
+      attemptedAt: fetchedAt ? new Date(fetchedAt * 1000).toISOString() : "",
+      error: outcome === "failed" ? "Refresh failed." : "",
+    },
+  };
+}
+
+async function getDataHealth(ctx: Ctx) {
+  const [health, meta] = await Promise.all([
+    ctx.db.rpc<Row>("health_summary"),
+    metaMap(ctx),
+  ]);
+  const buckets = ((health.buckets ?? []) as Row[]).map((b) => ({
+    bucket: num(b.bucket), count: num(b.count), capturedAt: num(b.capturedAt),
+  })).sort((a, b) => a.bucket - b.bucket);
+  const latest = buckets[buckets.length - 1];
+  const prev = buckets[buckets.length - 2];
+  const nowSec = Math.floor(Date.now() / 1000);
+  const fetchedAt = num(meta.get("fetchedAt"));
+  const ageSec = latest ? nowSec - latest.capturedAt : Infinity;
+  const overall = !latest
+    ? "unknown" as const
+    : ageSec <= 75 * 60
+      ? "operational" as const
+      : ageSec <= 3 * 3600
+        ? "delayed" as const
+        : "stale" as const;
+  const state = !latest
+    ? "unavailable" as const
+    : ageSec <= 35 * 60
+      ? "updated" as const
+      : ageSec <= 75 * 60
+        ? "delayed" as const
+        : "stale" as const;
+
+  let comparison = { matched: 0, newInLatest: 0, missingFromLatest: 0, feeUnknown: 0 };
+  let comparedFrom = 0, comparedTo = 0;
+  if (latest && prev && latest.bucket === prev.bucket + 1) {
+    const rows = await ctx.db.selectAll<Row>(
+      "launch_snapshots",
+      `select=address,hour_bucket,captured_at,effective_fee_bps`
+        + `&hour_bucket=in.(${prev.bucket},${latest.bucket})`,
+    );
+    const prevMap = new Map<string, Row>();
+    const latestMap = new Map<string, Row>();
+    for (const r of rows) {
+      if (num(r.hour_bucket) === prev.bucket) {
+        prevMap.set(String(r.address), r);
+        comparedFrom = Math.max(comparedFrom, num(r.captured_at));
+      } else {
+        latestMap.set(String(r.address), r);
+        comparedTo = Math.max(comparedTo, num(r.captured_at));
+      }
+    }
+    let matched = 0, feeUnknown = 0;
+    for (const [address, curr] of latestMap) {
+      const before = prevMap.get(address);
+      if (!before) continue;
+      matched++;
+      if (before.effective_fee_bps == null || curr.effective_fee_bps == null) {
+        feeUnknown++;
+      }
+    }
+    comparison = {
+      matched,
+      newInLatest: latestMap.size - matched,
+      missingFromLatest: prevMap.size - matched,
+      feeUnknown,
+    };
+  }
+
+  let audit: Row = {};
+  try {
+    audit = JSON.parse(meta.get("auditCounts") ?? "{}") as Row;
+  } catch {
+    audit = {};
+  }
+  const coverage = (health.coverage ?? {}) as Row;
+
+  // 30-day history from retained buckets; no record where none exist.
+  const byDate = new Map<string, number>();
+  for (const b of buckets) {
+    const date = new Date(b.bucket * 3600 * 1000).toISOString().slice(0, 10);
+    byDate.set(date, (byDate.get(date) ?? 0) + 1);
+  }
+  const history: {
+    date: string; partial: boolean; snapshots: number; expected: number;
+    states: Record<"feed" | "ingestion" | "scoring" | "monitor" | "alerts",
+      "none" | "operational" | "delayed" | "outage">;
+  }[] = [];
+  for (let d = 29; d >= 0; d--) {
+    const date = new Date((nowSec - d * 86400) * 1000).toISOString().slice(0, 10);
+    const snapshots = byDate.get(date) ?? 0;
+    const expected = d === 0
+      ? Math.max(1, Math.floor((nowSec % 86400) / 3600) + 1)
+      : 24;
+    const dayState = snapshots === 0
+      ? "none" as const
+      : snapshots >= expected - 1
+        ? "operational" as const
+        : snapshots >= Math.ceil(expected / 2)
+          ? "delayed" as const
+          : "outage" as const;
+    history.push({
+      date, partial: d === 0, snapshots, expected,
+      states: {
+        feed: dayState, ingestion: dayState, scoring: dayState,
+        monitor: dayState, alerts: dayState,
+      },
+    });
+  }
+
+  const incidents: {
+    id: string; kind: "gap"; startedAt: number; endedAt: number;
+    missingHours: number; detail: string;
+  }[] = [];
+  for (let i = 1; i < buckets.length; i++) {
+    const gap = buckets[i]!.bucket - buckets[i - 1]!.bucket - 1;
+    if (gap >= 3) {
+      incidents.push({
+        id: `gap-${buckets[i - 1]!.bucket}`,
+        kind: "gap" as const,
+        startedAt: (buckets[i - 1]!.bucket + 1) * 3600,
+        endedAt: buckets[i]!.bucket * 3600,
+        missingHours: gap,
+        detail: `${gap} hourly snapshots missing between accepted captures.`,
+      });
+    }
+  }
+
+  const serviceState = overall === "unknown" ? "unknown" as const : overall;
+  const detail = latest
+    ? `Latest accepted snapshot ${new Date(latest.capturedAt * 1000).toISOString()}; hourly GitHub Actions refresh.`
+    : "No accepted snapshot yet. Run the hourly refresh workflow once.";
+  return {
+    state,
+    source: "Hookit public launches API",
+    lastCapturedAt: latest?.capturedAt ?? 0,
+    fetchedAt,
+    attemptedAt: fetchedAt ? new Date(fetchedAt * 1000).toISOString() : "",
+    lastError: "",
+    launchesTracked: num(health.launchesTracked),
+    hoursTracked: buckets.length,
+    retentionDays: 14,
+    scoringVersion: meta.get("scoringVersion") ?? SCORING_VERSION,
+    overall,
+    evaluatedAt: nowSec,
+    chainId: 57073,
+    cadenceHours: 1,
+    firstSnapshotAt: buckets[0]?.capturedAt ?? 0,
+    lastAttemptAt: fetchedAt,
+    lastAttemptFailed: false,
+    running: false,
+    services: (["feed", "ingestion", "scoring", "monitor", "alerts"] as const)
+      .map((key) => ({
+        key, state: serviceState, detail,
+        evidenceAt: latest?.capturedAt ?? 0,
+      })),
+    coverage: {
+      matched: comparison.matched,
+      denominator: latest?.count ?? 0,
+      newInLatest: comparison.newInLatest,
+      missingFromLatest: comparison.missingFromLatest,
+      feeUnknown: comparison.feeUnknown,
+      comparedFrom, comparedTo,
+      raw: audit.raw == null ? null : num(audit.raw),
+      excluded: audit.excluded == null ? null : num(audit.excluded),
+      duplicates: audit.duplicates == null ? null : num(audit.duplicates),
+      conflicts: audit.conflicts == null ? null : num(audit.conflicts),
+      published: audit.published == null ? null : num(audit.published),
+      complete: num(coverage.complete),
+      partial: num(coverage.partial),
+      insufficient: num(coverage.insufficient),
+    },
+    history,
+    incidents,
+  };
+}
+
+async function getTokenLogos(ctx: Ctx, args: Args) {
+  const requested = Array.isArray(args.addresses) ? args.addresses : [];
+  const addresses = [...new Set(
+    requested.map((a: unknown) => String(a).trim().toLowerCase())
+      .filter((a: string) => isEvmAddress(a)),
+  )].slice(0, 60);
+  if (addresses.length === 0) return { logos: [] };
+  const rows = await ctx.db.select<Row>(
+    "launches",
+    `select=address,image_cid&${inList("address", addresses)}`,
+  );
+  const cidByAddress = new Map(rows.map((r) => [String(r.address), String(r.image_cid ?? "")]));
+  // Creator-supplied logos are untrusted: only a validated IPFS CID
+  // is fetched, only from Hookit's fixed thumbnail host, size-capped
+  // and magic-byte sniffed (SVG rejected). Returned as a data URL so
+  // the browser never contacts Hookit/IPFS and no storage is needed.
+  const logos = await Promise.all(addresses.map(async (address) => {
+    const cid = cidByAddress.get(address) ?? "";
+    if (!cid) return { address, url: null };
+    try {
+      const res = await fetch(thumbUrl(cid), {
+        signal: AbortSignal.timeout(6_000),
+        headers: { accept: "image/webp,image/png,image/jpeg,image/gif" },
+        redirect: "error",
+      });
+      if (!res.ok) return { address, url: null };
+      const declared = Number(res.headers.get("content-length") ?? 0);
+      if (declared > MAX_LOGO_BYTES) return { address, url: null };
+      const buf = new Uint8Array(await res.arrayBuffer());
+      if (buf.length === 0 || buf.length > MAX_LOGO_BYTES) {
+        return { address, url: null };
+      }
+      const sniffed = sniffImage(buf);
+      if (!sniffed) return { address, url: null };
+      let binary = "";
+      for (let i = 0; i < buf.length; i += 8192) {
+        binary += String.fromCharCode(...buf.slice(i, i + 8192));
+      }
+      return {
+        address,
+        url: `data:${sniffed.contentType};base64,${btoa(binary)}`,
+      };
+    } catch {
+      return { address, url: null };
+    }
+  }));
+  return { logos };
+}
+
+// ------------------------------------------------------------ auth + account
+
+function normalizeEmail(raw: unknown): string {
+  return String(raw ?? "").trim().toLowerCase();
+}
+
+function checkEmailPassword(email: string, password: string): void {
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
+    throw new Error("Enter a valid email address.");
+  }
+  if (password.length < 10 || password.length > 128) {
+    throw new Error("Use a password of 10 to 128 characters — a short phrase you can remember works well.");
+  }
+  if (password.toLowerCase().includes(email.split("@")[0] ?? "\0")) {
+    throw new Error("Do not use your email name in your password.");
+  }
+}
+
+async function signUp(ctx: Ctx, args: Args) {
+  const email = normalizeEmail(args.email);
+  const password = String(args.password ?? "");
+  checkEmailPassword(email, password);
+  const result = await ctx.db.signUp(email, password);
+  if (!result.accessToken) {
+    // Email confirmation is enabled in Supabase Auth.
+    throw new Error(
+      "Account created. Confirm your email from the message Supabase sent, then sign in.",
+    );
+  }
+  return { sessionToken: result.accessToken, email: result.email };
+}
+
+async function signIn(ctx: Ctx, args: Args) {
+  const email = normalizeEmail(args.email);
+  const password = String(args.password ?? "");
+  if (!email || !password) throw new Error("Email or password is incorrect.");
+  const result = await ctx.db.signIn(email, password);
+  return { sessionToken: result.accessToken, email: result.email };
+}
+
+async function signOut(ctx: Ctx) {
+  if (ctx.sessionToken) await ctx.db.signOut(ctx.sessionToken);
+  return { ok: true };
+}
+
+async function changePassword(ctx: Ctx, args: Args) {
+  const user = requireUser(ctx);
+  void user;
+  const current = String(args.currentPassword ?? "");
+  const next = String(args.newPassword ?? "");
+  checkEmailPassword(ctx.user!.email, next);
+  // Verify the current password by signing in again; never trust the
+  // session alone for a credential change.
+  await ctx.db.signIn(ctx.user!.email, current);
+  await ctx.db.changePassword(ctx.sessionToken!, next);
+  return { ok: true };
+}
+
+async function getAccount(ctx: Ctx) {
+  if (ctx.user) {
+    return {
+      enabled: true, state: "visitor" as const, kind: "visitor" as const,
+      name: "", email: ctx.user.email, canWrite: true, isOwner: false,
+      sessionInvalid: false,
+    };
+  }
+  return {
+    enabled: true, state: "guest" as const, kind: "none" as const,
+    name: "", email: "", canWrite: false, isOwner: false,
+    sessionInvalid: ctx.sessionInvalid,
+  };
+}
+
+async function setAccountsEnabled() {
+  // Domain deployment: Supabase Auth accounts are always on; there
+  // is no owner toggle. Kept for client compatibility.
+  return {
+    enabled: true,
+    detail: "Accounts are always on for the domain deployment (Supabase Auth).",
+  };
+}
+
+// ------------------------------------------------------------ prefs + rules
+
+interface PrefsRevision { from: number; prefs: AlertPrefs }
+
+function sanitizePrefs(raw: Partial<AlertPrefs> | null | undefined): AlertPrefs {
+  const clamp = (v: unknown, lo: number, hi: number, fallback: number) => {
+    const n = Math.trunc(Number(v));
+    return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : fallback;
+  };
+  return {
+    scoreMove: clamp(raw?.scoreMove, 0, 50, DEFAULT_PREFS.scoreMove),
+    liquidityDropPct: clamp(raw?.liquidityDropPct, 0, 90, DEFAULT_PREFS.liquidityDropPct),
+    bandChange: raw?.bandChange !== false,
+    feeChange: raw?.feeChange !== false,
+    hookChange: raw?.hookChange !== false,
+    newCreatorLaunch: raw?.newCreatorLaunch !== false,
+  };
+}
+
+function sanitizeRuleConfig(raw: Partial<RuleConfig> | null | undefined): RuleConfig {
+  const clamp = (v: unknown, hi: number) => {
+    const n = Math.trunc(Number(v));
+    return Number.isFinite(n) ? Math.min(hi, Math.max(0, n)) : 0;
+  };
+  return {
+    scoreMove: clamp(raw?.scoreMove, 50),
+    liquidityDropPct: clamp(raw?.liquidityDropPct, 90),
+    bandChange: raw?.bandChange === true,
+    feeChange: raw?.feeChange === true,
+    hookChange: raw?.hookChange === true,
+    coverageChange: raw?.coverageChange === true,
+    newCreatorLaunch: raw?.newCreatorLaunch === true,
+    bandWorsensOnly: raw?.bandWorsensOnly === true,
+    feeRiseOnly: raw?.feeRiseOnly === true,
+    scoreRiseOnly: raw?.scoreRiseOnly === true,
+  };
+}
+
+async function loadPrefs(ctx: Ctx, userId: string): Promise<{
+  prefs: AlertPrefs; history: PrefsRevision[];
+}> {
+  const rows = await ctx.db.select<Row>(
+    "preferences",
+    `select=key,value&${eq("user_id", userId)}`
+      + "&key=in.(alertPrefs,alertPrefsHistory)",
+  );
+  const map = new Map(rows.map((r) => [String(r.key), String(r.value)]));
+  let prefs = { ...DEFAULT_PREFS };
+  let history: PrefsRevision[] = [];
+  try {
+    if (map.get("alertPrefs")) prefs = sanitizePrefs(JSON.parse(map.get("alertPrefs")!));
+  } catch { /* keep defaults */ }
+  try {
+    const parsed = JSON.parse(map.get("alertPrefsHistory") ?? "[]") as PrefsRevision[];
+    if (Array.isArray(parsed)) {
+      history = parsed
+        .filter((r) => typeof r?.from === "number" && r.prefs)
+        .map((r) => ({ from: r.from, prefs: sanitizePrefs(r.prefs) }))
+        .sort((a, b) => a.from - b.from);
+    }
+  } catch { /* keep empty */ }
+  return { prefs, history };
+}
+
+function prefsAt(
+  history: PrefsRevision[], current: AlertPrefs, at: number,
+): AlertPrefs {
+  let result = history[0]?.prefs ?? current;
+  for (const revision of history) {
+    if (revision.from <= at) result = revision.prefs;
+    else break;
+  }
+  return result;
+}
+
+interface LoadedRule {
+  address: string; preset: string; config: RuleConfig;
+  revisions: RuleRevision[]; pauses: PauseInterval[];
+  active: boolean; pausedAt: number | null; deletedAt: number | null;
+  createdAt: number; updatedAt: number;
+}
+
+function mapRule(r: Row): LoadedRule {
+  const revisionsRaw = Array.isArray(r.revisions) ? r.revisions : [];
+  const pausesRaw = Array.isArray(r.pauses) ? r.pauses : [];
+  return {
+    address: String(r.address),
+    preset: String(r.preset ?? "custom"),
+    config: sanitizeRuleConfig(r.config as Partial<RuleConfig>),
+    revisions: revisionsRaw
+      .filter((x: Row) => typeof x?.from === "number" && x.config)
+      .map((x: Row) => ({ from: x.from, config: sanitizeRuleConfig(x.config) }))
+      .sort((a: RuleRevision, b: RuleRevision) => a.from - b.from),
+    pauses: pausesRaw.filter((x: Row) => typeof x?.from === "number"),
+    active: r.active === true,
+    pausedAt: r.paused_at == null ? null : num(r.paused_at),
+    deletedAt: r.deleted_at == null ? null : num(r.deleted_at),
+    createdAt: num(r.created_at),
+    updatedAt: num(r.updated_at),
+  };
+}
+
+async function loadRules(ctx: Ctx, userId: string): Promise<LoadedRule[]> {
+  const rows = await ctx.db.selectAll<Row>(
+    "alert_rules", `select=*&${eq("user_id", userId)}`,
+  );
+  return rows.map(mapRule);
+}
+
+function resolvePrefs(
+  rule: LoadedRule | undefined,
+  history: PrefsRevision[],
+  current: AlertPrefs,
+  at: number,
+): AlertPrefs | null {
+  if (!rule || at < rule.createdAt) return prefsAt(history, current, at);
+  if (rule.deletedAt != null && at >= rule.deletedAt) {
+    return prefsAt(history, current, at);
+  }
+  if (inGlobalInterval(rule.pauses, at)) return prefsAt(history, current, at);
+  if (inPause(rule.pauses, at)) return null;
+  return configAt(rule.revisions, at);
+}
+
+// ------------------------------------------------------------ watchlist
+
+async function toggleWatch(ctx: Ctx, args: Args) {
+  const user = requireUser(ctx);
+  const address = cleanAddress(args.address);
+  const watch = args.watch === true;
+  const nowMs = Date.now();
+  const existing = await ctx.db.select<Row>(
+    "watches",
+    `select=*&${eq("user_id", user.id)}&${eq("address", address)}`,
+  );
+  if (existing[0]) {
+    await ctx.db.patch(
+      "watches",
+      `${eq("user_id", user.id)}&${eq("address", address)}`,
+      {
+        watched: watch,
+        ...(watch && existing[0].watched !== true
+          ? { added_at_ms: nowMs }
+          : {}),
+      },
+    );
+  } else {
+    await ctx.db.insert("watches", {
+      user_id: user.id, address, watched: watch, note: "", added_at_ms: nowMs,
+    });
+  }
+  return { address, watched: watch };
+}
+
+async function setWatchNote(ctx: Ctx, args: Args) {
+  const user = requireUser(ctx);
+  const address = cleanAddress(args.address);
+  const note = String(args.note ?? "").slice(0, 2000);
+  await ctx.db.upsert("watches", {
+    user_id: user.id, address, watched: true, note, added_at_ms: Date.now(),
+  }, "user_id,address");
+  return { address, note };
+}
+
+// ------------------------------------------------------------ alerts
+
+async function getAlerts(ctx: Ctx) {
+  const snapshot = await snapshotMeta(ctx);
+  const nowSec = Math.floor(Date.now() / 1000);
+  const dayStartUtc = Math.floor(nowSec / 86400) * 86400;
+  if (!ctx.user) {
+    return {
+      isOwner: false, hasAccount: false, accountsEnabled: true,
+      prefs: { ...DEFAULT_PREFS }, alerts: [], totalAlerts: 0,
+      unreadCount: 0, watchCount: 0,
+      stats: {
+        watching: 0, activeRules: 0, eventsToday: 0,
+        priorityToday: 0, dayStartUtc,
+      },
+      rules: [], watched: [], snapshot,
+    };
+  }
+  const user = ctx.user;
+  const [{ prefs, history }, watchRows, rules] = await Promise.all([
+    loadPrefs(ctx, user.id),
+    ctx.db.selectAll<Row>(
+      "watches", `select=*&${eq("user_id", user.id)}&watched=eq.true`,
+    ),
+    loadRules(ctx, user.id),
+  ]);
+  const watched = watchRows.map((w) => String(w.address));
+  const watchedSince = new Map(watchRows.map((w) => [
+    String(w.address), Math.ceil(num(w.added_at_ms) / 1000),
+  ]));
+  const rulesByAddress = new Map(rules.map((r) => [r.address, r]));
+  const alerts: MonitorEvent[] = [];
+  const creatorSources = new Map<string, string[]>();
+  const pointsByAddress = new Map<string, SnapshotPoint[]>();
+  const launchByAddress = new Map<string, LaunchRow>();
+
+  if (watched.length) {
+    const sinceBucket = hourBucket(nowSec) - 24 * 14;
+    const [snapRows, launchRows] = await Promise.all([
+      ctx.db.selectAll<Row>(
+        "launch_snapshots",
+        `select=*&${inList("address", watched)}`
+          + `&hour_bucket=gte.${sinceBucket}&order=hour_bucket.asc`,
+      ),
+      ctx.db.selectAll<Row>(
+        "launches", `select=*&${inList("address", watched)}`,
+      ),
+    ]);
+    for (const r of snapRows) {
+      const point = toPoint(r);
+      const list = pointsByAddress.get(point.address) ?? [];
+      list.push(point);
+      pointsByAddress.set(point.address, list);
+      if (point.creator) {
+        const sources = creatorSources.get(point.creator) ?? [];
+        if (!sources.includes(point.address)) sources.push(point.address);
+        creatorSources.set(point.creator, sources);
+      }
+    }
+    for (const [address, list] of pointsByAddress) {
+      const rule = rulesByAddress.get(address);
+      alerts.push(...seriesEventsResolved(
+        list.filter((p) => p.capturedAt >= (watchedSince.get(address) ?? Infinity)),
+        (at) => resolvePrefs(rule, history, prefs, at),
+      ).filter((e) => e.kind !== "unverified"));
+    }
+    for (const r of launchRows) {
+      const launch = mapLaunch(r);
+      launchByAddress.set(launch.address, launch);
+      if (launch.creator) {
+        const sources = creatorSources.get(launch.creator) ?? [];
+        if (!sources.includes(launch.address)) sources.push(launch.address);
+        creatorSources.set(launch.creator, sources);
+      }
+    }
+  }
+
+  if (creatorSources.size) {
+    const since = nowSec - 14 * 24 * 3600;
+    const fresh = (await ctx.db.selectAll<Row>(
+      "launches",
+      `select=*&${inList("creator", [...creatorSources.keys()])}`
+        + `&launched_at=gt.${since}&order=launched_at.desc`,
+    )).map(mapLaunch).slice(0, 100);
+    const watchedSet = new Set(watched);
+    for (const launch of fresh) {
+      if (watchedSet.has(launch.address)) continue;
+      const sources = creatorSources.get(launch.creator) ?? [];
+      const governed = sources.some((address) => {
+        if (launch.launchedAt > nowSec
+            || launch.launchedAt < (watchedSince.get(address) ?? Infinity)) {
+          return false;
+        }
+        const effective = resolvePrefs(
+          rulesByAddress.get(address), history, prefs, launch.launchedAt,
+        );
+        return effective?.newCreatorLaunch === true;
+      });
+      if (!governed) continue;
+      alerts.push({
+        address: launch.address, name: launch.name, ticker: launch.ticker,
+        at: launch.launchedAt, kind: "creator", severity: "info",
+        title: "New launch from a watched creator",
+        detail: `$${launch.ticker} was listed. Latest observed risk index ${launch.score} (${launch.band}). Creator history is evidence to investigate, not proof of intent.`,
+        evidence: [
+          ...(launch.creatorLaunches > 0 ? [{
+            label: "Creator launches in snapshot",
+            before: "Unknown",
+            after: String(launch.creatorLaunches),
+          }] : []),
+          {
+            label: "Latest observed risk index",
+            before: "—", after: `${launch.score} (${launch.band})`,
+          },
+        ],
+      });
+    }
+  }
+
+  const grouped = groupEvents(alerts);
+  const readRows = await ctx.db.selectAll<Row>(
+    "alert_reads", `select=event_key&${eq("user_id", user.id)}`,
+  );
+  const readKeys = new Set(readRows.map((r) => String(r.event_key)));
+  const withRead = grouped.map((g) => ({ ...g, read: readKeys.has(g.key) }));
+  const today = withRead.filter((g) => g.at >= dayStartUtc);
+  const liveRules = rules.filter((r) => r.deletedAt == null);
+  const nameOf = (address: string) => {
+    const launch = launchByAddress.get(address);
+    const points = pointsByAddress.get(address);
+    const last = points?.[points.length - 1];
+    return {
+      name: launch?.name ?? last?.name ?? "Watched launch",
+      ticker: launch?.ticker ?? last?.ticker ?? "?",
+    };
+  };
+
+  return {
+    isOwner: false, hasAccount: true, accountsEnabled: true, prefs,
+    alerts: withRead.slice(0, 200),
+    totalAlerts: withRead.length,
+    unreadCount: withRead.filter((g) => !g.read).length,
+    watchCount: watched.length,
+    stats: {
+      watching: watched.length,
+      activeRules: liveRules.filter(
+        (r) => r.active && watchedSince.has(r.address),
+      ).length,
+      eventsToday: today.length,
+      priorityToday: today.filter((g) => g.priority !== "notice").length,
+      dayStartUtc,
+    },
+    rules: liveRules.map((r) => ({
+      address: r.address, ...nameOf(r.address),
+      preset: r.preset, active: r.active, config: r.config,
+      summary: summarizeRule(r.config),
+      createdAt: r.createdAt, updatedAt: r.updatedAt,
+      revisionCount: r.revisions.length,
+    })).sort((a, b) => a.name.localeCompare(b.name)),
+    watched: watched.map((address) => {
+      const launch = launchByAddress.get(address);
+      const points = pointsByAddress.get(address) ?? [];
+      const rule = rulesByAddress.get(address);
+      const live = rule && rule.deletedAt == null ? rule : undefined;
+      const candidate = points[points.length - 2];
+      const prev = candidate && points.at(-1)?.hourBucket === candidate.hourBucket + 1
+        ? candidate : undefined;
+      const curr = points[points.length - 1];
+      const feeText = (bps: number | null) => bps == null
+        ? "Unknown" : `${(bps / 100).toFixed(bps % 100 === 0 ? 0 : 2)}%`;
+      const settingRows = prev && curr ? [
+        {
+          label: "Effective fee",
+          before: feeText(prev.effectiveFeeBps), after: feeText(curr.effectiveFeeBps),
+        },
+        ...["antiSnipe", "antiMev", "maxTx", "backedFloor", "dynamicFees", "customHook"]
+          .map((key) => ({
+            label: HOOK_LABELS[key] ?? key,
+            before: prev.hooks[key] === true ? "On" : prev.hooks[key] === false ? "Off" : "Unknown",
+            after: curr.hooks[key] === true ? "On" : curr.hooks[key] === false ? "Off" : "Unknown",
+          })),
+        {
+          label: "Evolve",
+          before: prev.evolve ? "On" : "Off", after: curr.evolve ? "On" : "Off",
+        },
+        {
+          label: "Gated buys",
+          before: prev.gatedBuy ? "On" : "Off", after: curr.gatedBuy ? "On" : "Off",
+        },
+        ...hookChangeRows(prev, curr).filter((r) =>
+          !["Evolve", "Gated buys"].includes(r.label)
+          && !["Anti-snipe", "Anti-MEV", "Max tx", "Backed floor", "Dynamic fees", "Custom hook"].includes(r.label)),
+      ] : [];
+      const overlay = launch ? overlayLaunch(launch, points) : null;
+      return {
+        address, ...nameOf(address),
+        score: overlay?.score ?? curr?.score ?? null,
+        band: overlay?.band ?? curr?.band ?? "",
+        hasRule: live != null,
+        rulePreset: live?.preset ?? "",
+        ruleActive: live?.active === true,
+        comparison: prev && curr
+          ? {
+              state: "compared" as const,
+              fromAt: prev.capturedAt, toAt: curr.capturedAt, rows: settingRows,
+            }
+          : curr
+            ? {
+                state: "baseline" as const,
+                fromAt: 0, toAt: curr.capturedAt, rows: [],
+              }
+            : { state: "missing" as const, fromAt: 0, toAt: 0, rows: [] },
+      };
+    }).sort((a, b) => a.name.localeCompare(b.name)),
+    snapshot,
+  };
+}
+
+async function setAlertPrefs(ctx: Ctx, args: Args) {
+  const user = requireUser(ctx);
+  const { prefs: oldPrefs, history } = await loadPrefs(ctx, user.id);
+  const prefs = sanitizePrefs({
+    scoreMove: Math.min(50, Math.max(3, Math.trunc(num(args.scoreMove, 10)))),
+    liquidityDropPct: Math.min(90, Math.max(5, Math.trunc(num(args.liquidityDropPct, 30)))),
+    bandChange: args.bandChange === true,
+    feeChange: args.feeChange === true,
+    hookChange: args.hookChange === true,
+    newCreatorLaunch: args.newCreatorLaunch === true,
+  });
+  const nowSec = Math.floor(Date.now() / 1000);
+  const nextHistory = history.length
+    ? [...history, { from: nowSec, prefs }]
+    : [{ from: 0, prefs: oldPrefs }, { from: nowSec, prefs }];
+  await ctx.db.upsert("preferences", [
+    { user_id: user.id, key: "alertPrefs", value: JSON.stringify(prefs) },
+    {
+      user_id: user.id, key: "alertPrefsHistory",
+      value: JSON.stringify(nextHistory.slice(-200)),
+    },
+  ], "user_id,key");
+  return { prefs };
+}
+
+function ruleConfigFromArgs(args: Args): { preset: RulePreset; config: RuleConfig } {
+  const preset = (["essential", "strict", "hook-watch", "creator-watch", "custom"]
+    .includes(String(args.preset)) ? String(args.preset) : "custom") as RulePreset;
+  const config = preset === "custom"
+    ? sanitizeRuleConfig(args.config as Partial<RuleConfig>)
+    : RULE_PRESETS[preset].config;
+  return { preset, config };
+}
+
+async function saveAlertRule(ctx: Ctx, args: Args) {
+  const user = requireUser(ctx);
+  const address = cleanAddress(args.address);
+  const { preset, config } = ruleConfigFromArgs(args);
+  if (summarizeRule(config).length === 0) {
+    throw new Error("Choose at least one condition for this rule.");
+  }
+  const nowSec = Math.floor(Date.now() / 1000);
+  const existingRows = await ctx.db.select<Row>(
+    "alert_rules",
+    `select=*&${eq("user_id", user.id)}&${eq("address", address)}`,
+  );
+  const existing = existingRows[0] ? mapRule(existingRows[0]) : null;
+  if (!existing) {
+    await ctx.db.insert("alert_rules", {
+      user_id: user.id, address, preset, config,
+      revisions: [{ from: nowSec, config }],
+      active: true, paused_at: null, pauses: [], deleted_at: null,
+      created_at: nowSec, updated_at: nowSec,
+    });
+  } else if (existing.deletedAt != null) {
+    // Recreated after delete: the gap was governed by global prefs.
+    const pauses = [
+      ...existing.pauses,
+      { from: existing.deletedAt, to: nowSec, mode: "global" as const },
+    ];
+    await ctx.db.patch(
+      "alert_rules",
+      `${eq("user_id", user.id)}&${eq("address", address)}`,
+      {
+        preset, config,
+        revisions: [...existing.revisions, { from: nowSec, config }],
+        active: true, paused_at: null, pauses, deleted_at: null,
+        created_at: nowSec, updated_at: nowSec,
+      },
+    );
+  } else {
+    const remainsPaused = !existing.active;
+    await ctx.db.patch(
+      "alert_rules",
+      `${eq("user_id", user.id)}&${eq("address", address)}`,
+      {
+        preset, config,
+        revisions: [...existing.revisions, { from: nowSec, config }],
+        active: !remainsPaused,
+        paused_at: remainsPaused ? existing.pausedAt : null,
+        deleted_at: null, updated_at: nowSec,
+      },
+    );
+  }
+  return { address, preset };
+}
+
+async function setAlertRulePaused(ctx: Ctx, args: Args) {
+  const user = requireUser(ctx);
+  const address = cleanAddress(args.address);
+  const paused = args.paused === true;
+  const nowSec = Math.floor(Date.now() / 1000);
+  const rows = await ctx.db.select<Row>(
+    "alert_rules",
+    `select=*&${eq("user_id", user.id)}&${eq("address", address)}`,
+  );
+  const row = rows[0] ? mapRule(rows[0]) : null;
+  if (!row || row.deletedAt != null) throw new Error("That rule no longer exists.");
+  let pauses = row.pauses;
+  if (paused && row.active) {
+    pauses = [...pauses, { from: nowSec, to: null }];
+  } else if (!paused) {
+    pauses = pauses.map((p) => p.to == null && p.mode !== "global"
+      ? { ...p, to: nowSec }
+      : p);
+  }
+  await ctx.db.patch(
+    "alert_rules",
+    `${eq("user_id", user.id)}&${eq("address", address)}`,
+    {
+      active: !paused,
+      paused_at: paused ? nowSec : null,
+      pauses, updated_at: nowSec,
+    },
+  );
+  return { address, active: !paused };
+}
+
+async function deleteAlertRule(ctx: Ctx, args: Args) {
+  const user = requireUser(ctx);
+  const address = cleanAddress(args.address);
+  const nowSec = Math.floor(Date.now() / 1000);
+  const rows = await ctx.db.select<Row>(
+    "alert_rules",
+    `select=*&${eq("user_id", user.id)}&${eq("address", address)}`,
+  );
+  if (!rows[0]) return { address, deleted: false };
+  const row = mapRule(rows[0]);
+  const pauses = row.pauses.map((p) => p.to == null && p.mode !== "global"
+    ? { ...p, to: nowSec }
+    : p);
+  await ctx.db.patch(
+    "alert_rules",
+    `${eq("user_id", user.id)}&${eq("address", address)}`,
+    {
+      active: false, paused_at: null, pauses,
+      deleted_at: nowSec, updated_at: nowSec,
+    },
+  );
+  return { address, deleted: true };
+}
+
+async function testAlertRule(ctx: Ctx, args: Args) {
+  const user = requireUser(ctx);
+  const address = cleanAddress(args.address);
+  const { config } = ruleConfigFromArgs(args);
+  const summary = summarizeRule(config);
+  const [points, ruleRows] = await Promise.all([
+    timelineFor(ctx, address),
+    ctx.db.select<Row>(
+      "alert_rules",
+      `select=*&${eq("user_id", user.id)}&${eq("address", address)}`,
+    ),
+  ]);
+  const rule = ruleRows[0] ? mapRule(ruleRows[0]) : null;
+  const paused = rule != null && rule.deletedAt == null && !rule.active;
+  const curr = points[points.length - 1];
+  const prev = points[points.length - 2];
+  const nowSec = Math.floor(Date.now() / 1000);
+  const delayed = curr != null && nowSec - curr.capturedAt > 75 * 60;
+  if (!curr) {
+    return {
+      state: "missing" as const, fromAt: 0, toAt: 0,
+      delayed: false, paused, matched: [], summary,
+    };
+  }
+  if (!prev || curr.hourBucket !== prev.hourBucket + 1) {
+    return {
+      state: "baseline" as const, fromAt: 0, toAt: curr.capturedAt,
+      delayed, paused, matched: [], summary,
+    };
+  }
+  const { matched, held } = evaluateRule(prev, curr, config);
+  return {
+    state: matched.length
+      ? "matched" as const
+      : held ? "held" as const : "no-match" as const,
+    fromAt: prev.capturedAt, toAt: curr.capturedAt,
+    delayed, paused, matched, summary,
+  };
+}
+
+async function markAlertsRead(ctx: Ctx, args: Args) {
+  const user = requireUser(ctx);
+  const keys = Array.isArray(args.keys)
+    ? args.keys.map((k: unknown) => String(k).slice(0, 200)).slice(0, 500)
+    : [];
+  if (keys.length === 0) return { marked: 0 };
+  const nowSec = Math.floor(Date.now() / 1000);
+  await ctx.db.upsert(
+    "alert_reads",
+    keys.map((event_key) => ({ user_id: user.id, event_key, read_at: nowSec })),
+    "user_id,event_key",
+  );
+  return { marked: keys.length };
+}
+
+// ------------------------------------------------------------ reports + data
+
+async function saveReport(ctx: Ctx, args: Args) {
+  const user = requireUser(ctx);
+  const { row, markdown, score, band } = await reportFor(
+    ctx, cleanAddress(args.address),
+  );
+  const createdAt = Math.floor(Date.now() / 1000);
+  const inserted = await ctx.db.insert<Row>("saved_reports", {
+    user_id: user.id, address: row.address, name: row.name,
+    ticker: row.ticker, score, band, markdown, created_at: createdAt,
+  });
+  // Bound storage per account: keep the newest 200 saved reports.
+  const all = await ctx.db.selectAll<Row>(
+    "saved_reports",
+    `select=id&${eq("user_id", user.id)}&order=created_at.desc,id.desc`,
+  );
+  const excess = all.slice(200).map((r) => String(r.id));
+  if (excess.length) {
+    await ctx.db.delete(
+      "saved_reports",
+      `${eq("user_id", user.id)}&${inList("id", excess)}`,
+    );
+  }
+  return { id: num(inserted[0]?.id), markdown, createdAt };
+}
+
+async function listReports(ctx: Ctx) {
+  if (!ctx.user) return { isOwner: false, hasAccount: false, reports: [] };
+  const rows = await ctx.db.select<Row>(
+    "saved_reports",
+    `select=id,address,name,ticker,score,band,created_at`
+      + `&${eq("user_id", ctx.user.id)}&order=created_at.desc,id.desc&limit=50`,
+  );
+  return {
+    isOwner: false, hasAccount: true,
+    reports: rows.map((r) => ({
+      id: num(r.id), address: String(r.address), name: String(r.name),
+      ticker: String(r.ticker), score: num(r.score), band: r.band,
+      createdAt: num(r.created_at),
+    })),
+  };
+}
+
+async function getReport(ctx: Ctx, args: Args) {
+  const user = requireUser(ctx);
+  const id = Math.trunc(num(args.id));
+  const rows = await ctx.db.select<Row>(
+    "saved_reports",
+    `select=id,address,name,ticker,markdown,created_at`
+      + `&${eq("user_id", user.id)}&${eq("id", id)}`,
+  );
+  const r = rows[0];
+  return {
+    report: r
+      ? {
+          id: num(r.id), address: String(r.address), name: String(r.name),
+          ticker: String(r.ticker), markdown: String(r.markdown),
+          createdAt: num(r.created_at),
+        }
+      : null,
+  };
+}
+
+async function deleteReport(ctx: Ctx, args: Args) {
+  const user = requireUser(ctx);
+  const id = Math.trunc(num(args.id));
+  await ctx.db.delete(
+    "saved_reports", `${eq("user_id", user.id)}&${eq("id", id)}`,
+  );
+  return { deleted: true };
+}
+
+async function exportMyData(ctx: Ctx) {
+  const user = requireUser(ctx);
+  const [watches, rules, prefs, reports] = await Promise.all([
+    ctx.db.selectAll<Row>("watches", `select=*&${eq("user_id", user.id)}`),
+    loadRules(ctx, user.id),
+    loadPrefs(ctx, user.id),
+    ctx.db.selectAll<Row>(
+      "saved_reports",
+      `select=id,address,name,ticker,score,band,markdown,created_at`
+        + `&${eq("user_id", user.id)}&order=created_at.desc,id.desc`,
+    ),
+  ]);
+  return {
+    json: JSON.stringify({
+      exportedAt: new Date().toISOString(),
+      account: { email: user.email },
+      watchlist: watches.map((w) => ({
+        address: String(w.address), watched: w.watched === true,
+        note: String(w.note ?? ""), addedAtMs: num(w.added_at_ms),
+      })),
+      alertPrefs: prefs.prefs,
+      alertRules: rules.filter((r) => r.deletedAt == null).map((r) => ({
+        address: r.address, preset: r.preset, config: r.config,
+        active: r.active, createdAt: r.createdAt, updatedAt: r.updatedAt,
+      })),
+      savedReports: reports.map((r) => ({
+        id: num(r.id), address: String(r.address), name: String(r.name),
+        ticker: String(r.ticker), score: num(r.score), band: r.band,
+        markdown: String(r.markdown), createdAt: num(r.created_at),
+      })),
+    }, null, 2),
+  };
+}
+
+async function deleteMyData(ctx: Ctx) {
+  const user = requireUser(ctx);
+  // Private rows cascade from auth.users; delete the account itself.
+  await ctx.db.deleteUser(user.id);
+  return { deleted: true };
+}
+
+// ------------------------------------------------------------ dispatch
+
+const HANDLERS: Record<string, (ctx: Ctx, args: Args) => Promise<unknown>> = {
+  resolveAddress,
+  getBoard,
+  getLaunch,
+  refreshLaunches: (ctx) => refreshLaunches(ctx),
+  toggleWatch,
+  setWatchNote,
+  getMonitor: (ctx) => getMonitor(ctx),
+  getAlerts: (ctx) => getAlerts(ctx),
+  setAlertPrefs,
+  saveAlertRule,
+  setAlertRulePaused,
+  deleteAlertRule,
+  testAlertRule,
+  markAlertsRead,
+  getDataHealth: (ctx) => getDataHealth(ctx),
+  getCreator,
+  reportMarkdown: async (ctx, args) => {
+    const { markdown } = await reportFor(ctx, cleanAddress(args.address));
+    return { markdown };
+  },
+  saveReport,
+  listReports: (ctx) => listReports(ctx),
+  getReport,
+  deleteReport,
+  signUp,
+  signIn,
+  signOut: (ctx) => signOut(ctx),
+  changePassword,
+  getAccount: (ctx) => getAccount(ctx),
+  setAccountsEnabled: () => setAccountsEnabled(),
+  exportMyData: (ctx) => exportMyData(ctx),
+  deleteMyData: (ctx) => deleteMyData(ctx),
+  getTokenLogos,
+};
+
+export async function dispatch(
+  env: Env,
+  action: string,
+  args: Args,
+): Promise<unknown> {
+  const handler = HANDLERS[action];
+  if (!handler) throw new Error(`Unknown action: ${action}`);
+  const db = new Db(env);
+  const sessionToken = typeof args.sessionToken === "string"
+    ? args.sessionToken
+    : null;
+  let user: AuthUser | null = null;
+  let sessionInvalid = false;
+  if (sessionToken) {
+    user = await db.verifyUser(sessionToken);
+    sessionInvalid = user == null;
+  }
+  const ctx: Ctx = { env, db, user, sessionInvalid, sessionToken };
+  return handler(ctx, args);
+}
