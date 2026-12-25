@@ -145,7 +145,7 @@ async function main(): Promise<void> {
   const payload = buildPublishPayload(feed, historyByAddress, nowSec);
   // Feed text sliced mid-emoji leaves lone surrogates PostgREST rejects.
   const clean = (v: unknown): unknown => typeof v === "string"
-    ? v.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "")
+    ? v.replace(/\u0000/g, "").replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "")
     : Array.isArray(v) ? v.map(clean)
     : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, clean(x)]))
     : v;
