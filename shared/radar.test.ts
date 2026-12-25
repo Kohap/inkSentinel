@@ -1,1 +1,36 @@
-aW1wb3J0IHsgZGVzY3JpYmUsIGV4cGVjdCwgdGVzdCB9IGZyb20gImJ1bjp0ZXN0IjsKaW1wb3J0IHsgY2xhc3NpZnlTaWduYWwsIGRlY29kZUxvZywgZGVkdXBlRXZlbnRzLCBlbGlnaWJpbGl0eSwgT0ZGSUNJQUxfVE9LRU5fREVGQVVMVCwgVE9QSUMgfSBmcm9tICIuL3JhZGFyIjsKY29uc3QgcGFkID0gKGE6IHN0cmluZykgPT4gIjB4IiArIGEucmVwbGFjZSgvXjB4LywgIiIpLnBhZFN0YXJ0KDY0LCAiMCIpOwpjb25zdCBsb2cgPSAob3ZlciA9IHt9KSA9PiAoewogIGFkZHJlc3M6ICIweDgwOThlRDM4MWQ4MTQ1NjgyNjE4RWIyZGU3NzlkQjBkMDZkNDA1MGEiLAogIHRvcGljczogW1RPUElDLnYzTGF1bmNoLCBwYWQoImIiKSwgcGFkKCIyNDc4NzI1Q2Q5MjAxMzNBYjNENTJjODFDMzE0M2E0MzUzODc3YzY4IiksIHBhZCgiMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMSIpXSwKICBkYXRhOiAiMHgiICsgIjc0Ii5wYWRTdGFydCg2NCwgIjAiKSArIHBhZCgiQ2MzNDgxYjZEYmFlNTE4ZmI3MTA0NDdGOGIwYzZFNjczMDJGM2ZmRiIpLnNsaWNlKDIpICsgcGFkKCIxIikuc2xpY2UoMikgKyBwYWQoIjIiKS5zbGljZSgyKSArIHBhZCgiMCIpLnNsaWNlKDIpLAogIGJsb2NrTnVtYmVyOiAiMHgzZDNjNWUiLCBibG9ja0hhc2g6IHBhZCgiYWEiKSwgdHJhbnNhY3Rpb25IYXNoOiBwYWQoImJiIiksIGxvZ0luZGV4OiAiMHg4IiwgLi4ub3ZlciwKfSk7CmRlc2NyaWJlKCJyYWRhciIsICgpID0+IHsKICB0ZXN0KCJkZWNvZGVzIHYzIGxhdW5jaCwgcmVqZWN0cyB1bmtub3duIGZhY3RvcnkvdG9waWMiLCAoKSA9PiB7CiAgICBjb25zdCBlID0gZGVjb2RlTG9nKGxvZygpKSE7CiAgICBleHBlY3QoZS5sYXVuY2hJZCkudG9CZSgiMTEiKTsgZXhwZWN0KGUubWFya2V0Q291bnQpLnRvQmUoMik7CiAgICBleHBlY3QoZS50b2tlbikudG9CZSgiMHgyNDc4NzI1Y2Q5MjAxMzNhYjNkNTJjODFjMzE0M2E0MzUzODc3YzY4Iik7CiAgICBleHBlY3QoZGVjb2RlTG9nKGxvZyh7IGFkZHJlc3M6ICIweDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEiIH0pKSkudG9CZU51bGwoKTsKICAgIGV4cGVjdChkZWNvZGVMb2cobG9nKHsgdG9waWNzOiBbcGFkKCJmZiIpXSB9KSkpLnRvQmVOdWxsKCk7CiAgfSk7CiAgdGVzdCgiZGVkdXBlICsgcmVvcmcgcmVtb3ZhbCIsICgpID0+IHsKICAgIGNvbnN0IGUgPSBkZWNvZGVMb2cobG9nKCkpITsKICAgIGV4cGVjdChkZWR1cGVFdmVudHMoW2UsIGVdKSkudG9IYXZlTGVuZ3RoKDEpOwogICAgZXhwZWN0KGRlZHVwZUV2ZW50cyhbZSwgeyAuLi5lLCByZW1vdmVkOiB0cnVlIH1dKSkudG9IYXZlTGVuZ3RoKDApOwogIH0pOwogIHRlc3QoInNldmVyaXR5IGRldGVybWluaXN0aWMsIHJlZHVjZWQgbmV2ZXIgb24gY29sbGFwc2UiLCAoKSA9PiB7CiAgICBleHBlY3QoY2xhc3NpZnlTaWduYWwoeyBraW5kOiAibGF1bmNoIiB9KSkudG9CZSgibGF1bmNoIik7CiAgICBleHBlY3QoY2xhc3NpZnlTaWduYWwoeyBraW5kOiAibGlxdWlkaXR5IiwgbGlxdWlkaXR5RGVsdGFQY3Q6IC03MCB9KSkudG9CZSgiY3JpdGljYWwiKTsKICAgIGV4cGVjdChjbGFzc2lmeVNpZ25hbCh7IGtpbmQ6ICJzY29yZSIsIHNjb3JlRGVsdGE6IC0xNSwgbGlxdWlkaXR5RGVsdGFQY3Q6IC04MCB9KSkudG9CZSgiY3JpdGljYWwiKTsKICAgIGV4cGVjdChjbGFzc2lmeVNpZ25hbCh7IGtpbmQ6ICJzY29yZSIsIHNjb3JlRGVsdGE6IC0xNSwgbGlxdWlkaXR5RGVsdGFQY3Q6IDAgfSkpLnRvQmUoInJlZHVjZWQiKTsKICB9KTsKICB0ZXN0KCJ0b2tlbiBpbmFjdGl2ZSBkZWZhdWx0LCBSUEMgZmFpbHVyZSBub3QgemVybyIsICgpID0+IHsKICAgIGV4cGVjdChlbGlnaWJpbGl0eShPRkZJQ0lBTF9UT0tFTl9ERUZBVUxULCAxMG4gKiogMThuKSkudG9CZSgidG9rZW5faW5hY3RpdmUiKTsKICAgIGNvbnN0IGFjdGl2ZSA9IHsgLi4uT0ZGSUNJQUxfVE9LRU5fREVGQVVMVCwgc3RhdGU6ICJhY3RpdmUiIGFzIGNvbnN0LCBjb250cmFjdDogIjB4IiArICIxIi5yZXBlYXQoNDApLCB0aHJlc2hvbGRSYXc6ICIxMDAiIH07CiAgICBleHBlY3QoZWxpZ2liaWxpdHkoYWN0aXZlLCBudWxsKSkudG9CZSgidW5hdmFpbGFibGUiKTsKICAgIGV4cGVjdChlbGlnaWJpbGl0eShhY3RpdmUsIDEwMG4pKS50b0JlKCJlbGlnaWJsZSIpOwogICAgZXhwZWN0KGVsaWdpYmlsaXR5KGFjdGl2ZSwgOTluKSkudG9CZSgiYmVsb3dfdGhyZXNob2xkIik7CiAgfSk7Cn0pOwo=
+import { describe, expect, test } from "bun:test";
+import { classifySignal, decodeLog, dedupeEvents, eligibility, OFFICIAL_TOKEN_DEFAULT, TOPIC } from "./radar";
+const pad = (a: string) => "0x" + a.replace(/^0x/, "").padStart(64, "0");
+const log = (over = {}) => ({
+  address: "0x8098eD381d8145682618Eb2de779dB0d06d4050a",
+  topics: [TOPIC.v3Launch, pad("b"), pad("2478725Cd920133Ab3D52c81C3143a4353877c68"), pad("1111111111111111111111111111111111111111")],
+  data: "0x" + "74".padStart(64, "0") + pad("Cc3481b6Dbae518fb710447F8b0c6E67302F3ffF").slice(2) + pad("1").slice(2) + pad("2").slice(2) + pad("0").slice(2),
+  blockNumber: "0x3d3c5e", blockHash: pad("aa"), transactionHash: pad("bb"), logIndex: "0x8", ...over,
+});
+describe("radar", () => {
+  test("decodes v3 launch, rejects unknown factory/topic", () => {
+    const e = decodeLog(log())!;
+    expect(e.launchId).toBe("11"); expect(e.marketCount).toBe(2);
+    expect(e.token).toBe("0x2478725cd920133ab3d52c81c3143a4353877c68");
+    expect(decodeLog(log({ address: "0x0000000000000000000000000000000000000001" }))).toBeNull();
+    expect(decodeLog(log({ topics: [pad("ff")] }))).toBeNull();
+  });
+  test("dedupe + reorg removal", () => {
+    const e = decodeLog(log())!;
+    expect(dedupeEvents([e, e])).toHaveLength(1);
+    expect(dedupeEvents([e, { ...e, removed: true }])).toHaveLength(0);
+  });
+  test("severity deterministic, reduced never on collapse", () => {
+    expect(classifySignal({ kind: "launch" })).toBe("launch");
+    expect(classifySignal({ kind: "liquidity", liquidityDeltaPct: -70 })).toBe("critical");
+    expect(classifySignal({ kind: "score", scoreDelta: -15, liquidityDeltaPct: -80 })).toBe("critical");
+    expect(classifySignal({ kind: "score", scoreDelta: -15, liquidityDeltaPct: 0 })).toBe("reduced");
+  });
+  test("token inactive default, RPC failure not zero", () => {
+    expect(eligibility(OFFICIAL_TOKEN_DEFAULT, 10n ** 18n)).toBe("token_inactive");
+    const active = { ...OFFICIAL_TOKEN_DEFAULT, state: "active" as const, contract: "0x" + "1".repeat(40), thresholdRaw: "100" };
+    expect(eligibility(active, null)).toBe("unavailable");
+    expect(eligibility(active, 100n)).toBe("eligible");
+    expect(eligibility(active, 99n)).toBe("below_threshold");
+  });
+});

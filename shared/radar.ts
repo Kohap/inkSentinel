@@ -1,1 +1,106 @@
-Ly8gU2VudGluZWwgUmFkYXI6IHZlcmlmaWVkIEhvb2tpdCBmYWN0b3J5IHJlZ2lzdHJ5IChob29raXQuZnVuL2RvY3MvaW50ZWdyYXRpb25zL2luay5qc29uLAovLyBjaGVja2VkIDIwMjYtMTItMjUpLCBsb2cgZGVjb2RpbmcsIGRldGVybWluaXN0aWMgc2V2ZXJpdHksIG9mZmljaWFsLXRva2VuIHJlZ2lzdHJ5LgovLyBObyBzeW50aGV0aWMgZXZlbnRzOiBzaWduYWxzIGNvbWUgZnJvbSBjaGFpbiBsb2dzIG9yIGxhYmVsbGVkIHNuYXBzaG90L0FQSSByZWFkaW5ncy4KZXhwb3J0IGNvbnN0IElOS19DSEFJTl9JRCA9IDU3MDczOwpleHBvcnQgY29uc3QgSU5LX1JQQyA9ICJodHRwczovL3JwYy1nZWwuaW5rb25jaGFpbi5jb20iOwpleHBvcnQgY29uc3QgSU5LX1JQQ19TRUNPTkRBUlkgPSAiaHR0cHM6Ly9ycGMtcW5kLmlua29uY2hhaW4uY29tIjsKZXhwb3J0IGNvbnN0IElOS19FWFBMT1JFUiA9ICJodHRwczovL2V4cGxvcmVyLmlua29uY2hhaW4uY29tIjsKCmV4cG9ydCBpbnRlcmZhY2UgRmFjdG9yeSB7IGxhYmVsOiBzdHJpbmc7IGFkZHJlc3M6IHN0cmluZzsgYmxvY2s6IG51bWJlcjsgZ2VuZXJhdGlvbjogInYzIiB8ICJvbGRlciIgfCAiY2xhc3NpYyIgfQpleHBvcnQgY29uc3QgRkFDVE9SSUVTOiBGYWN0b3J5W10gPSBbCiAgeyBsYWJlbDogIkxhdW5jaEZhY3RvcnlWMyIsIGFkZHJlc3M6ICIweDgwOThlRDM4MWQ4MTQ1NjgyNjE4RWIyZGU3NzlkQjBkMDZkNDA1MGEiLCBibG9jazogNjQwMzE3NTksIGdlbmVyYXRpb246ICJ2MyIgfSwKICB7IGxhYmVsOiAiTGF1bmNoRmFjdG9yeVZlbnVlVjMiLCBhZGRyZXNzOiAiMHhhNzcwRkRjMjMwYWM0OTg1NjMyNzlEMDBkMDUxOUVjZTdiMDRmMTA5IiwgYmxvY2s6IDY0MDMxOTI2LCBnZW5lcmF0aW9uOiAidjMiIH0sCiAgeyBsYWJlbDogIkxhdW5jaEZhY3Rvcnk0MDRWMyIsIGFkZHJlc3M6ICIweGQwNTQ2MkQ0ODI0YTdEYzZjN2EzMUYxM0Q2QkFCZTg0Njg3NDYxY2UiLCBibG9jazogNjQwMzE4NTQsIGdlbmVyYXRpb246ICJ2MyIgfSwKICB7IGxhYmVsOiAiTGF1bmNoRmFjdG9yeVZlbnVlNDA0VjMiLCBhZGRyZXNzOiAiMHhCYUI2MzgzMzlBNjc5M2Y4ZjcxODNiZDcwRjdhQjAyY2U4MjVDMDFBIiwgYmxvY2s6IDY0MDMyMDM2LCBnZW5lcmF0aW9uOiAidjMiIH0sCiAgeyBsYWJlbDogIkxhdW5jaEZhY3RvcnlPcGVuVjMiLCBhZGRyZXNzOiAiMHgzMDg4OUI5Q0ZkOUFkQ0RkMWFGOTVFQkEzNEVGY2U4NTVFRDU1QTk3IiwgYmxvY2s6IDY0MDMyNzM0LCBnZW5lcmF0aW9uOiAidjMiIH0sCiAgeyBsYWJlbDogIkxhdW5jaEZhY3RvcnlWZW51ZTQwNEMiLCBhZGRyZXNzOiAiMHhCQzEyZTI4ZDM0RTlEN2RhMUExMUYxMEJhOTgwOTBmQ0ZFN2JEMDBGIiwgYmxvY2s6IDYyODA2NDQ4LCBnZW5lcmF0aW9uOiAib2xkZXIiIH0sCiAgeyBsYWJlbDogIkxhdW5jaEZhY3RvcnlWZW51ZUMiLCBhZGRyZXNzOiAiMHg0QzE5ZjM1MzUwYmVBODIwODM3ZjE2QTBmYzZjNTk1OTA1NTgyZDlGIiwgYmxvY2s6IDYyODA2MDM1LCBnZW5lcmF0aW9uOiAib2xkZXIiIH0sCiAgeyBsYWJlbDogIkxhdW5jaEZhY3Rvcnk0MDRDIiwgYWRkcmVzczogIjB4NjcwNDE1Rjg2ODI2OTEyZTFkRDE2N0E0MTY1MERBMUEwMkFBZTdENiIsIGJsb2NrOiA1OTg4Mzg2OSwgZ2VuZXJhdGlvbjogIm9sZGVyIiB9LAogIHsgbGFiZWw6ICJMYXVuY2hGYWN0b3J5QyIsIGFkZHJlc3M6ICIweDE0NWMzRjM1NjBjMjNmREE5M2VBNzlmMkVmZUI3ZjMzRDhBOUZmM2UiLCBibG9jazogNTc1NTY5NjcsIGdlbmVyYXRpb246ICJvbGRlciIgfSwKICB7IGxhYmVsOiAiTGF1bmNoRmFjdG9yeSAodGhpcmQpIiwgYWRkcmVzczogIjB4OTlDNmY4OTIxODU4NjYwODgxMTg2Mjk2YzM5YTA3ZDFCMzBEYzAzOSIsIGJsb2NrOiA1Njc1OTk5MywgZ2VuZXJhdGlvbjogIm9sZGVyIiB9LAogIHsgbGFiZWw6ICJMYXVuY2hGYWN0b3J5IChzZWNvbmQpIiwgYWRkcmVzczogIjB4Mjg1MUNiNzBhNjc4NGFlNjlCNDVFNmI3MDY1OTA4QTAwMTc2MzIyRiIsIGJsb2NrOiA1NjYxODUxOSwgZ2VuZXJhdGlvbjogIm9sZGVyIiB9LAogIHsgbGFiZWw6ICJMYXVuY2hGYWN0b3J5IChmaXJzdCkiLCBhZGRyZXNzOiAiMHhBQjZlYUUzMDkyQUU1NzRCRUYwQTE2NTA1RkRmMTM3MDcyRENhZmRkIiwgYmxvY2s6IDU2NTE3OTYyLCBnZW5lcmF0aW9uOiAib2xkZXIiIH0sCiAgeyBsYWJlbDogIkJvbmRpbmdMYXVuY2hGYWN0b3J5IiwgYWRkcmVzczogIjB4MzRCRDlkRUM5ODIxNjcwMzZhMTJERGY2RUQyZTdENzFkNTExM2RENiIsIGJsb2NrOiA1NjUxNzk5MSwgZ2VuZXJhdGlvbjogImNsYXNzaWMiIH0sCl07CmV4cG9ydCBjb25zdCBUT1BJQyA9IHsKICB2M0xhdW5jaDogIjB4MjY2MzNhYjlkYWI2MTIxZjcxNWM4NDI0YTY3NDhkYjY3ZDBmMGVmNjQ1NGYyZWZhYzBjZGYyNTcxZTRmMzY5MyIsCiAgdjNNYXJrZXQ6ICIweDIzYTZkNzYyNmZiOWExYWI1MGZlOGIxMzhlM2YxNzdjYTNlY2IxODA5ZWU1Y2Y0ZTkwMjgyNmM5ZmQ2NjBlNTgiLAogIG9sZGVyTGF1bmNoOiAiMHg4ZjI0ZjM1Zjk0MjM3NGI1MWZiZjNmNTljMDJmNjA1ODJhMzlkNzc1NDI0ODg4NzQyNGI3NzBkMDExM2NlNzE2IiwKICBjbGFzc2ljTGF1bmNoOiAiMHg5NzU5NGVmNWE4ZDEyY2I4M2NiMGVhYzY5ODI4MzRkYmI2MjQ3NjA5YWJkMGVmYmI1NTdiNTU0NWNjYzAzMzEwIiwKfSBhcyBjb25zdDsKZXhwb3J0IGNvbnN0IERFQ09ERVJfVkVSU0lPTiA9ICJyYWRhci0xIjsKCmV4cG9ydCBpbnRlcmZhY2UgUmF3TG9nIHsgYWRkcmVzczogc3RyaW5nOyB0b3BpY3M6IHN0cmluZ1tdOyBkYXRhOiBzdHJpbmc7IGJsb2NrTnVtYmVyOiBzdHJpbmc7IGJsb2NrSGFzaDogc3RyaW5nOyB0cmFuc2FjdGlvbkhhc2g6IHN0cmluZzsgbG9nSW5kZXg6IHN0cmluZzsgcmVtb3ZlZD86IGJvb2xlYW4gfQpleHBvcnQgaW50ZXJmYWNlIENoYWluRXZlbnQgewogIGlkOiBzdHJpbmc7IGNoYWluSWQ6IG51bWJlcjsgZmFjdG9yeTogc3RyaW5nOyBmYWN0b3J5TGFiZWw6IHN0cmluZzsgZ2VuZXJhdGlvbjogc3RyaW5nOwogIGV2ZW50VHlwZTogImxhdW5jaCIgfCAibWFya2V0IjsgbGF1bmNoSWQ6IHN0cmluZzsgdG9rZW46IHN0cmluZyB8IG51bGw7IGNyZWF0b3I6IHN0cmluZyB8IG51bGw7CiAgcG9vbElkOiBzdHJpbmcgfCBudWxsOyBob29rOiBzdHJpbmcgfCBudWxsOyBtYXJrZXRDb3VudDogbnVtYmVyIHwgbnVsbDsKICB0eEhhc2g6IHN0cmluZzsgYmxvY2tOdW1iZXI6IG51bWJlcjsgYmxvY2tIYXNoOiBzdHJpbmc7IGxvZ0luZGV4OiBudW1iZXI7CiAgc291cmNlOiAiaW5rLXJwYyI7IGRlY29kZXJWZXJzaW9uOiBzdHJpbmc7IHJlbW92ZWQ6IGJvb2xlYW47Cn0KY29uc3Qgd29yZCA9IChkYXRhOiBzdHJpbmcsIGk6IG51bWJlcikgPT4gZGF0YS5yZXBsYWNlKC9eMHgvLCAiIikuc2xpY2UoaSAqIDY0LCBpICogNjQgKyA2NCkucGFkU3RhcnQoNjQsICIwIik7CmNvbnN0IGFkZHIgPSAodzogc3RyaW5nKSA9PiAiMHgiICsgdy5zbGljZSgtNDApLnRvTG93ZXJDYXNlKCk7CmNvbnN0IHRvcGljQWRkciA9ICh0Pzogc3RyaW5nKSA9PiB0ID8gYWRkcih0LnJlcGxhY2UoL14weC8sICIiKSkgOiBudWxsOwoKZXhwb3J0IGZ1bmN0aW9uIGRlY29kZUxvZyhsb2c6IFJhd0xvZyk6IENoYWluRXZlbnQgfCBudWxsIHsKICBjb25zdCBmYWN0b3J5ID0gRkFDVE9SSUVTLmZpbmQoKGYpID0+IGYuYWRkcmVzcy50b0xvd2VyQ2FzZSgpID09PSBsb2cuYWRkcmVzcy50b0xvd2VyQ2FzZSgpKTsKICBpZiAoIWZhY3RvcnkpIHJldHVybiBudWxsOwogIGNvbnN0IHRvcGljMCA9IChsb2cudG9waWNzWzBdID8/ICIiKS50b0xvd2VyQ2FzZSgpOwogIGNvbnN0IGJhc2UgPSB7CiAgICBpZDogYCR7SU5LX0NIQUlOX0lEfToke2xvZy50cmFuc2FjdGlvbkhhc2gudG9Mb3dlckNhc2UoKX06JHtwYXJzZUludChsb2cubG9nSW5kZXgsIDE2KX1gLAogICAgY2hhaW5JZDogSU5LX0NIQUlOX0lELCBmYWN0b3J5OiBmYWN0b3J5LmFkZHJlc3MudG9Mb3dlckNhc2UoKSwgZmFjdG9yeUxhYmVsOiBmYWN0b3J5LmxhYmVsLAogICAgZ2VuZXJhdGlvbjogZmFjdG9yeS5nZW5lcmF0aW9uLCBsYXVuY2hJZDogbG9nLnRvcGljc1sxXSA/IEJpZ0ludChsb2cudG9waWNzWzFdKS50b1N0cmluZygpIDogIjAiLAogICAgdG9rZW46IHRvcGljQWRkcihsb2cudG9waWNzWzJdKSwgY3JlYXRvcjogdG9waWNBZGRyKGxvZy50b3BpY3NbM10pLAogICAgdHhIYXNoOiBsb2cudHJhbnNhY3Rpb25IYXNoLnRvTG93ZXJDYXNlKCksIGJsb2NrTnVtYmVyOiBwYXJzZUludChsb2cuYmxvY2tOdW1iZXIsIDE2KSwKICAgIGJsb2NrSGFzaDogbG9nLmJsb2NrSGFzaC50b0xvd2VyQ2FzZSgpLCBsb2dJbmRleDogcGFyc2VJbnQobG9nLmxvZ0luZGV4LCAxNiksCiAgICBzb3VyY2U6ICJpbmstcnBjIiBhcyBjb25zdCwgZGVjb2RlclZlcnNpb246IERFQ09ERVJfVkVSU0lPTiwgcmVtb3ZlZDogQm9vbGVhbihsb2cucmVtb3ZlZCksCiAgfTsKICBpZiAoZmFjdG9yeS5nZW5lcmF0aW9uID09PSAidjMiICYmIHRvcGljMCA9PT0gVE9QSUMudjNMYXVuY2gpCiAgICByZXR1cm4geyAuLi5iYXNlLCBldmVudFR5cGU6ICJsYXVuY2giLCBwb29sSWQ6ICIweCIgKyB3b3JkKGxvZy5kYXRhLCAwKSwgaG9vazogYWRkcih3b3JkKGxvZy5kYXRhLCAxKSksIG1hcmtldENvdW50OiBOdW1iZXIoQmlnSW50KCIweCIgKyB3b3JkKGxvZy5kYXRhLCAzKSkpIH07CiAgaWYgKGZhY3RvcnkuZ2VuZXJhdGlvbiA9PT0gInYzIiAmJiB0b3BpYzAgPT09IFRPUElDLnYzTWFya2V0KQogICAgcmV0dXJuIHsgLi4uYmFzZSwgZXZlbnRUeXBlOiAibWFya2V0IiwgdG9rZW46IG51bGwsIGNyZWF0b3I6IG51bGwsIHBvb2xJZDogIjB4IiArIHdvcmQobG9nLmRhdGEsIDApLCBob29rOiBudWxsLCBtYXJrZXRDb3VudDogbnVsbCB9OwogIGlmIChmYWN0b3J5LmdlbmVyYXRpb24gPT09ICJvbGRlciIgJiYgdG9waWMwID09PSBUT1BJQy5vbGRlckxhdW5jaCkKICAgIHJldHVybiB7IC4uLmJhc2UsIGV2ZW50VHlwZTogImxhdW5jaCIsIHBvb2xJZDogIjB4IiArIHdvcmQobG9nLmRhdGEsIDApLCBob29rOiBhZGRyKHdvcmQobG9nLmRhdGEsIDEpKSwgbWFya2V0Q291bnQ6IDEgfTsKICBpZiAoZmFjdG9yeS5nZW5lcmF0aW9uID09PSAiY2xhc3NpYyIgJiYgdG9waWMwID09PSBUT1BJQy5jbGFzc2ljTGF1bmNoKQogICAgcmV0dXJuIHsgLi4uYmFzZSwgZXZlbnRUeXBlOiAibGF1bmNoIiwgcG9vbElkOiBudWxsLCBob29rOiBudWxsLCBtYXJrZXRDb3VudDogMCB9OwogIHJldHVybiBudWxsOwp9CmV4cG9ydCBmdW5jdGlvbiBkZWR1cGVFdmVudHMoZXZlbnRzOiBDaGFpbkV2ZW50W10pOiBDaGFpbkV2ZW50W10gewogIGNvbnN0IHNlZW4gPSBuZXcgTWFwPHN0cmluZywgQ2hhaW5FdmVudD4oKTsKICBmb3IgKGNvbnN0IGUgb2YgZXZlbnRzKSBpZiAoIWUucmVtb3ZlZCkgc2Vlbi5zZXQoZS5pZCwgZSk7IGVsc2Ugc2Vlbi5kZWxldGUoZS5pZCk7CiAgcmV0dXJuIFsuLi5zZWVuLnZhbHVlcygpXS5zb3J0KChhLCBiKSA9PiBiLmJsb2NrTnVtYmVyIC0gYS5ibG9ja051bWJlciB8fCBiLmxvZ0luZGV4IC0gYS5sb2dJbmRleCk7Cn0KCi8qIERldGVybWluaXN0aWMgc2V2ZXJpdHksIHNlcGFyYXRlIGZyb20gcmlzayBpbmRleC4gUmVkdWNlZCByZXF1aXJlcyBzY29yZQogICBpbXByb3ZlbWVudCBBTkQgbm8gbGlxdWlkaXR5IGNvbGxhcHNlOyBuZXZlciAic2FmZSIuICovCmV4cG9ydCB0eXBlIFNpZ25hbENhdGVnb3J5ID0gImxhdW5jaCIgfCAid2FybmluZyIgfCAiY3JpdGljYWwiIHwgInJlZHVjZWQiIHwgImluZm8iOwpleHBvcnQgZnVuY3Rpb24gY2xhc3NpZnlTaWduYWwoaW5wdXQ6IHsga2luZDogc3RyaW5nOyBzZXZlcml0eT86IHN0cmluZzsgc2NvcmVEZWx0YT86IG51bWJlcjsgbGlxdWlkaXR5RGVsdGFQY3Q/OiBudW1iZXIgfSk6IFNpZ25hbENhdGVnb3J5IHsKICBpZiAoaW5wdXQua2luZCA9PT0gImxhdW5jaCIgfHwgaW5wdXQua2luZCA9PT0gImNyZWF0b3IiKSByZXR1cm4gImxhdW5jaCI7CiAgaWYgKGlucHV0LnNldmVyaXR5ID09PSAiYWxlcnQiIHx8IChpbnB1dC5saXF1aWRpdHlEZWx0YVBjdCA/PyAwKSA8PSAtNjApIHJldHVybiAiY3JpdGljYWwiOwogIGlmICgoaW5wdXQuc2NvcmVEZWx0YSA/PyAwKSA8PSAtMTAgJiYgKGlucHV0LmxpcXVpZGl0eURlbHRhUGN0ID8/IDApID4gLTI1KSByZXR1cm4gInJlZHVjZWQiOwogIGlmIChpbnB1dC5zZXZlcml0eSA9PT0gIndhcm4iIHx8IChpbnB1dC5zY29yZURlbHRhID8/IDApID49IDEwKSByZXR1cm4gIndhcm5pbmciOwogIHJldHVybiAiaW5mbyI7Cn0KCi8qIE9mZmljaWFsIHRva2VuOiBkZWZhdWx0LW9mZiwgdW5zZXQgdW50aWwgam9obiBzdXBwbGllcyArIGFwcHJvdmVzLiAqLwpleHBvcnQgdHlwZSBUb2tlblN0YXRlID0gIm5vdF9sYXVuY2hlZCIgfCAiY2FuZGlkYXRlIiB8ICJhd2FpdGluZ192ZXJpZmljYXRpb24iIHwgImF3YWl0aW5nX2FwcHJvdmFsIiB8ICJhY3RpdmUiIHwgInN1c3BlbmRlZCI7CmV4cG9ydCBpbnRlcmZhY2UgT2ZmaWNpYWxUb2tlbiB7CiAgc3RhdGU6IFRva2VuU3RhdGU7IGNoYWluSWQ6IG51bWJlcjsgY29udHJhY3Q6IHN0cmluZyB8IG51bGw7IGNyZWF0b3I6IHN0cmluZyB8IG51bGw7CiAgZmFjdG9yeTogc3RyaW5nIHwgbnVsbDsgbGF1bmNoVHg6IHN0cmluZyB8IG51bGw7IGRlY2ltYWxzOiBudW1iZXIgfCBudWxsOyBzeW1ib2w6IHN0cmluZyB8IG51bGw7CiAgdGhyZXNob2xkUmF3OiBzdHJpbmcgfCBudWxsOyB2ZXJzaW9uOiBudW1iZXI7IHZlcmlmaWVkQXQ6IG51bWJlciB8IG51bGw7IGFmZmlsaWF0aW9uOiBzdHJpbmc7Cn0KZXhwb3J0IGNvbnN0IE9GRklDSUFMX1RPS0VOX0RFRkFVTFQ6IE9mZmljaWFsVG9rZW4gPSB7CiAgc3RhdGU6ICJub3RfbGF1bmNoZWQiLCBjaGFpbklkOiBJTktfQ0hBSU5fSUQsIGNvbnRyYWN0OiBudWxsLCBjcmVhdG9yOiBudWxsLCBmYWN0b3J5OiBudWxsLAogIGxhdW5jaFR4OiBudWxsLCBkZWNpbWFsczogbnVsbCwgc3ltYm9sOiBudWxsLCB0aHJlc2hvbGRSYXc6IG51bGwsIHZlcnNpb246IDEsIHZlcmlmaWVkQXQ6IG51bGwsCiAgYWZmaWxpYXRpb246ICJJbmtTZW50aW5lbCBvZmZpY2lhbCB0b2tlbiAodW5sYXVuY2hlZCkuIFNhbWUgc2NvcmluZyB3ZWlnaHRzIGFzIGV2ZXJ5IGxhdW5jaDsgbm8gcHJlZmVyZW50aWFsIHNjb3JpbmcuIiwKfTsKZXhwb3J0IHR5cGUgRWxpZ2liaWxpdHkgPSAiZWxpZ2libGUiIHwgImJlbG93X3RocmVzaG9sZCIgfCAicGVuZGluZyIgfCAidW5hdmFpbGFibGUiIHwgInRva2VuX2luYWN0aXZlIjsKZXhwb3J0IGZ1bmN0aW9uIGVsaWdpYmlsaXR5KHRva2VuOiBPZmZpY2lhbFRva2VuLCBiYWxhbmNlUmF3OiBiaWdpbnQgfCBudWxsKTogRWxpZ2liaWxpdHkgewogIGlmICh0b2tlbi5zdGF0ZSAhPT0gImFjdGl2ZSIgfHwgIXRva2VuLmNvbnRyYWN0IHx8ICF0b2tlbi50aHJlc2hvbGRSYXcpIHJldHVybiAidG9rZW5faW5hY3RpdmUiOwogIGlmIChiYWxhbmNlUmF3ID09PSBudWxsKSByZXR1cm4gInVuYXZhaWxhYmxlIjsgLy8gUlBDIGZhaWx1cmUgaXMgbmV2ZXIgemVybwogIHJldHVybiBiYWxhbmNlUmF3ID49IEJpZ0ludCh0b2tlbi50aHJlc2hvbGRSYXcpID8gImVsaWdpYmxlIiA6ICJiZWxvd190aHJlc2hvbGQiOwp9CmV4cG9ydCBmdW5jdGlvbiBpc09mZmljaWFsQ2FuZGlkYXRlKHRva2VuOiBPZmZpY2lhbFRva2VuLCBlOiBDaGFpbkV2ZW50KTogYm9vbGVhbiB7CiAgcmV0dXJuIEJvb2xlYW4odG9rZW4uY3JlYXRvciAmJiB0b2tlbi5mYWN0b3J5ICYmIGUuY3JlYXRvciA9PT0gdG9rZW4uY3JlYXRvci50b0xvd2VyQ2FzZSgpCiAgICAmJiBlLmZhY3RvcnkgPT09IHRva2VuLmZhY3RvcnkudG9Mb3dlckNhc2UoKSAmJiBlLmNoYWluSWQgPT09IElOS19DSEFJTl9JRCAmJiBlLmV2ZW50VHlwZSA9PT0gImxhdW5jaCIpOwp9Cg==
+// Sentinel Radar: verified Hookit factory registry (hookit.fun/docs/integrations/ink.json,
+// checked 2026-12-25), log decoding, deterministic severity, official-token registry.
+// No synthetic events: signals come from chain logs or labelled snapshot/API readings.
+export const INK_CHAIN_ID = 57073;
+export const INK_RPC = "https://rpc-gel.inkonchain.com";
+export const INK_RPC_SECONDARY = "https://rpc-qnd.inkonchain.com";
+export const INK_EXPLORER = "https://explorer.inkonchain.com";
+
+export interface Factory { label: string; address: string; block: number; generation: "v3" | "older" | "classic" }
+export const FACTORIES: Factory[] = [
+  { label: "LaunchFactoryV3", address: "0x8098eD381d8145682618Eb2de779dB0d06d4050a", block: 64031759, generation: "v3" },
+  { label: "LaunchFactoryVenueV3", address: "0xa770FDc230ac498563279D00d0519Ece7b04f109", block: 64031926, generation: "v3" },
+  { label: "LaunchFactory404V3", address: "0xd05462D4824a7Dc6c7a31F13D6BABe84687461ce", block: 64031854, generation: "v3" },
+  { label: "LaunchFactoryVenue404V3", address: "0xBaB638339A6793f8f7183bd70F7aB02ce825C01A", block: 64032036, generation: "v3" },
+  { label: "LaunchFactoryOpenV3", address: "0x30889B9CFd9AdCDd1aF95EBA34EFce855ED55A97", block: 64032734, generation: "v3" },
+  { label: "LaunchFactoryVenue404C", address: "0xBC12e28d34E9D7da1A11F10Ba98090fCFE7bD00F", block: 62806448, generation: "older" },
+  { label: "LaunchFactoryVenueC", address: "0x4C19f35350beA820837f16A0fc6c595905582d9F", block: 62806035, generation: "older" },
+  { label: "LaunchFactory404C", address: "0x670415F86826912e1dD167A41650DA1A02AAe7D6", block: 59883869, generation: "older" },
+  { label: "LaunchFactoryC", address: "0x145c3F3560c23fDA93eA79f2EfeB7f33D8A9Ff3e", block: 57556967, generation: "older" },
+  { label: "LaunchFactory (third)", address: "0x99C6f8921858660881186296c39a07d1B30Dc039", block: 56759993, generation: "older" },
+  { label: "LaunchFactory (second)", address: "0x2851Cb70a6784ae69B45E6b7065908A00176322F", block: 56618519, generation: "older" },
+  { label: "LaunchFactory (first)", address: "0xAB6eaE3092AE574BEF0A16505FDf137072DCafdd", block: 56517962, generation: "older" },
+  { label: "BondingLaunchFactory", address: "0x34BD9dEC982167036a12DDf6ED2e7D71d5113dD6", block: 56517991, generation: "classic" },
+];
+export const TOPIC = {
+  v3Launch: "0x26633ab9dab6121f715c8424a6748db67d0f0ef6454f2efac0cdf2571e4f3693",
+  v3Market: "0x23a6d7626fb9a1ab50fe8b138e3f177ca3ecb1809ee5cf4e902826c9fd660e58",
+  olderLaunch: "0x8f24f35f942374b51fbf3f59c02f60582a39d7754248887424b770d0113ce716",
+  classicLaunch: "0x97594ef5a8d12cb83cb0eac6982834dbb6247609abd0efbb557b5545ccc03310",
+} as const;
+export const DECODER_VERSION = "radar-1";
+
+export interface RawLog { address: string; topics: string[]; data: string; blockNumber: string; blockHash: string; transactionHash: string; logIndex: string; removed?: boolean }
+export interface ChainEvent {
+  id: string; chainId: number; factory: string; factoryLabel: string; generation: string;
+  eventType: "launch" | "market"; launchId: string; token: string | null; creator: string | null;
+  poolId: string | null; hook: string | null; marketCount: number | null;
+  txHash: string; blockNumber: number; blockHash: string; logIndex: number;
+  source: "ink-rpc"; decoderVersion: string; removed: boolean;
+}
+const word = (data: string, i: number) => data.replace(/^0x/, "").slice(i * 64, i * 64 + 64).padStart(64, "0");
+const addr = (w: string) => "0x" + w.slice(-40).toLowerCase();
+const topicAddr = (t?: string) => t ? addr(t.replace(/^0x/, "")) : null;
+
+export function decodeLog(log: RawLog): ChainEvent | null {
+  const factory = FACTORIES.find((f) => f.address.toLowerCase() === log.address.toLowerCase());
+  if (!factory) return null;
+  const topic0 = (log.topics[0] ?? "").toLowerCase();
+  const base = {
+    id: `${INK_CHAIN_ID}:${log.transactionHash.toLowerCase()}:${parseInt(log.logIndex, 16)}`,
+    chainId: INK_CHAIN_ID, factory: factory.address.toLowerCase(), factoryLabel: factory.label,
+    generation: factory.generation, launchId: log.topics[1] ? BigInt(log.topics[1]).toString() : "0",
+    token: topicAddr(log.topics[2]), creator: topicAddr(log.topics[3]),
+    txHash: log.transactionHash.toLowerCase(), blockNumber: parseInt(log.blockNumber, 16),
+    blockHash: log.blockHash.toLowerCase(), logIndex: parseInt(log.logIndex, 16),
+    source: "ink-rpc" as const, decoderVersion: DECODER_VERSION, removed: Boolean(log.removed),
+  };
+  if (factory.generation === "v3" && topic0 === TOPIC.v3Launch)
+    return { ...base, eventType: "launch", poolId: "0x" + word(log.data, 0), hook: addr(word(log.data, 1)), marketCount: Number(BigInt("0x" + word(log.data, 3))) };
+  if (factory.generation === "v3" && topic0 === TOPIC.v3Market)
+    return { ...base, eventType: "market", token: null, creator: null, poolId: "0x" + word(log.data, 0), hook: null, marketCount: null };
+  if (factory.generation === "older" && topic0 === TOPIC.olderLaunch)
+    return { ...base, eventType: "launch", poolId: "0x" + word(log.data, 0), hook: addr(word(log.data, 1)), marketCount: 1 };
+  if (factory.generation === "classic" && topic0 === TOPIC.classicLaunch)
+    return { ...base, eventType: "launch", poolId: null, hook: null, marketCount: 0 };
+  return null;
+}
+export function dedupeEvents(events: ChainEvent[]): ChainEvent[] {
+  const seen = new Map<string, ChainEvent>();
+  for (const e of events) if (!e.removed) seen.set(e.id, e); else seen.delete(e.id);
+  return [...seen.values()].sort((a, b) => b.blockNumber - a.blockNumber || b.logIndex - a.logIndex);
+}
+
+/* Deterministic severity, separate from risk index. Reduced requires score
+   improvement AND no liquidity collapse; never "safe". */
+export type SignalCategory = "launch" | "warning" | "critical" | "reduced" | "info";
+export function classifySignal(input: { kind: string; severity?: string; scoreDelta?: number; liquidityDeltaPct?: number }): SignalCategory {
+  if (input.kind === "launch" || input.kind === "creator") return "launch";
+  if (input.severity === "alert" || (input.liquidityDeltaPct ?? 0) <= -60) return "critical";
+  if ((input.scoreDelta ?? 0) <= -10 && (input.liquidityDeltaPct ?? 0) > -25) return "reduced";
+  if (input.severity === "warn" || (input.scoreDelta ?? 0) >= 10) return "warning";
+  return "info";
+}
+
+/* Official token: default-off, unset until john supplies + approves. */
+export type TokenState = "not_launched" | "candidate" | "awaiting_verification" | "awaiting_approval" | "active" | "suspended";
+export interface OfficialToken {
+  state: TokenState; chainId: number; contract: string | null; creator: string | null;
+  factory: string | null; launchTx: string | null; decimals: number | null; symbol: string | null;
+  thresholdRaw: string | null; version: number; verifiedAt: number | null; affiliation: string;
+}
+export const OFFICIAL_TOKEN_DEFAULT: OfficialToken = {
+  state: "not_launched", chainId: INK_CHAIN_ID, contract: null, creator: null, factory: null,
+  launchTx: null, decimals: null, symbol: null, thresholdRaw: null, version: 1, verifiedAt: null,
+  affiliation: "InkSentinel official token (unlaunched). Same scoring weights as every launch; no preferential scoring.",
+};
+export type Eligibility = "eligible" | "below_threshold" | "pending" | "unavailable" | "token_inactive";
+export function eligibility(token: OfficialToken, balanceRaw: bigint | null): Eligibility {
+  if (token.state !== "active" || !token.contract || !token.thresholdRaw) return "token_inactive";
+  if (balanceRaw === null) return "unavailable"; // RPC failure is never zero
+  return balanceRaw >= BigInt(token.thresholdRaw) ? "eligible" : "below_threshold";
+}
+export function isOfficialCandidate(token: OfficialToken, e: ChainEvent): boolean {
+  return Boolean(token.creator && token.factory && e.creator === token.creator.toLowerCase()
+    && e.factory === token.factory.toLowerCase() && e.chainId === INK_CHAIN_ID && e.eventType === "launch");
+}
