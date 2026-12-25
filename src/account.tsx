@@ -1,14 +1,8 @@
-// Accounts UI (visitor accounts, 2026-12-24).
-//
-// Two genuine sign-ins share one private-data model:
-// - Ordinary public visitors create a free email + password account
-//   here. The password is hashed on the server; this browser holds an
-//   opaque session token (see api.ts) that sign-out revokes.
-// - The owner and connections this Space is shared with arrive with a
-//   verified Muse identity when personal accounts are enabled.
-// Guests browse the public scanner read-only. Email verification and
-// password-reset email do not exist yet, and the forms say so plainly
-// instead of pretending.
+// Accounts UI.
+// Sign-in is Privy only: external wallet or email code. The server
+// verifies the Privy token and returns an opaque InkSentinel session
+// token (see api.ts) that sign-out revokes. Guests browse read-only.
+// The account panel below also serves existing visitor accounts.
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { usePrivy } from "@privy-io/react-auth";
@@ -239,7 +233,7 @@ export function AccountMenu({ go, onToast, onSignIn }: {
           {!isVisitor && (
             <button type="button" role="menuitem" className={itemCls}
               onClick={() => { setOpen(false); onSignIn(); }}>
-              Sign in with email instead
+              Sign in
             </button>
           )}
           {a.isOwner && a.kind === "owner" && (
@@ -248,8 +242,8 @@ export function AccountMenu({ go, onToast, onSignIn }: {
                 <span className="block px-3 py-2">
                   <span className="block text-[13px] leading-relaxed text-[var(--dim)]">
                     {confirm === "enable"
-                      ? "Each person you share this Space with in Muse (Can Use) gets their own watchlist, notes, alerts and reports. Your existing data moves into your account. Visitor email accounts work either way."
-                      : "Back to owner-only private data for Muse identities. Account data is kept untouched, but changes made while accounts were on will not appear in the owner-only view. Visitor email accounts keep working."}
+                      ? "Each person you share this Space with in Muse (Can Use) gets their own watchlist, notes, alerts and reports. Your existing data moves into your account. Privy accounts work either way."
+                      : "Back to owner-only private data for Muse identities. Account data is kept untouched, but changes made while accounts were on will not appear in the owner-only view. Privy accounts keep working."}
                   </span>
                   <span className="mt-2 flex gap-2">
                     <button type="button" disabled={setEnabled.isPending}
@@ -407,91 +401,67 @@ export function SignInDialog({ open, onClose, onToast }: {
 }) {
   const resetPrivate = usePrivateCacheReset();
   const privy = usePrivy();
-  const [mode, setMode] = useState<"signin" | "signup">("signin");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
   const [error, setError] = useState("");
-  const emailRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (open) {
-      setError("");
-      setPassword("");
-      window.setTimeout(() => emailRef.current?.focus(), 50);
-    }
-  }, [open ]);
+    if (open) setError("");
+  }, [open]);
 
   useEffect(() => {
     if (!privy.authenticated) return;
     privy.getAccessToken().then(async (accessToken) => {
       if (!accessToken) return;
       const r = await api.privyLogin({ accessToken });
-      setSessionToken(r.sessionToken); resetPrivate(); onToast("Signed in."); onClose();
-    }).catch(() => setError("Privy sign-in failed. Try existing sign-in."));
-  }, [open, privy.authenticated]);
-  const auth = useMutation({
-    mutationFn: async () => (mode === "signup"
-      ? await api.signUp({ email: email.trim(), password })
-      : await api.signIn({ email: email.trim(), password })),
-    onSuccess: (r) => {
       setSessionToken(r.sessionToken);
-      setPassword("");
-      setError("");
       resetPrivate();
-      onToast(mode === "signup"
-        ? "Account created. Your watchlist, notes and alerts are private to you."
-        : "Signed in.");
+      onToast("Signed in.");
       onClose();
-    },
-    onError: (e) => setError(
-      e instanceof Error && e.message
-        ? e.message
-        : "Sign-in failed. Try again.",
-    ),
-  });
+    }).catch(() => setError("Privy sign-in failed. Try again."));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, privy.authenticated]);
 
   if (!open) return null;
 
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    if (auth.isPending) return;
-    if (!email.trim() || !email.includes("@")) {
-      setError("Enter a valid email address.");
-      return;
-    }
-    if (mode === "signup" && password.length < 10) {
-      setError("Use at least 10 characters. A short phrase you can remember works well.");
-      return;
-    }
-    if (!password) {
-      setError("Enter your password.");
-      return;
-    }
-    setError("");
-    auth.mutate();
-  };
-
-  const switchMode = (next: "signin" | "signup") => {
-    setMode(next);
-    setError("");
-    setPassword("");
+  const startPrivy = (loginMethods: ("wallet" | "email")[]) => {
+    onClose();
+    window.setTimeout(() => privy.login({ loginMethods }), 50);
   };
 
   return (
-    <DialogShell
-      title="Sign in"
-      onClose={onClose}
-    >
+    <DialogShell title="Sign in" onClose={onClose}>
       <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
         Save a private watchlist with notes, alert rules and reports.
-        The scanner stays free to browse without an account — no wallet,
-        no token, no card.
+        The scanner stays free to browse without an account — no token,
+        no card, and signing in never asks for a transaction.
       </p>
       <div className="mt-4 grid gap-2">
-        <button type="button" className="min-h-11 w-full rounded-full bg-[var(--solid-bg)] px-5 text-sm font-medium text-[var(--solid-fg)]" onClick={() => {onClose(); setTimeout(()=>privy.login({loginMethods:["wallet"]}),50);}}>Sign in with wallet</button>
-        <button type="button" className="min-h-11 w-full rounded-full border border-[var(--border)] px-5 text-sm font-medium" onClick={() => {onClose(); setTimeout(()=>privy.login({loginMethods:["email"]}),50);}}>Email me a code</button>
+        <button
+          type="button"
+          className="min-h-11 w-full rounded-full bg-[var(--solid-bg)] px-5 text-sm font-medium text-[var(--solid-fg)]"
+          onClick={() => startPrivy(["wallet"])}
+        >
+          Sign in with wallet
+        </button>
+        <button
+          type="button"
+          className="min-h-11 w-full rounded-full border border-[var(--border)] px-5 text-sm font-medium"
+          onClick={() => startPrivy(["email"])}
+        >
+          Email me a code
+        </button>
       </div>
-      <button type="button" onClick={onClose} className="mt-3 min-h-11 w-full rounded-full px-5 text-sm font-medium text-[var(--dim)]">Continue as guest</button>
+      {error && (
+        <p role="alert" className="mt-3 text-sm font-medium text-[var(--red)]">
+          {error}
+        </p>
+      )}
+      <button
+        type="button"
+        onClick={onClose}
+        className="mt-3 min-h-11 w-full rounded-full px-5 text-sm font-medium text-[var(--dim)]"
+      >
+        Continue as guest
+      </button>
     </DialogShell>
   );
 }
