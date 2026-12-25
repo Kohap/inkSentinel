@@ -463,18 +463,7 @@ async function getLaunch(ctx: Ctx, args: Args) {
     watchRows.filter((w) => w.watched === true).map((w) => String(w.address)),
   );
   const siblings = siblingRows.map(mapLaunch);
-  let timelinePoints = points;
-  if (timelinePoints.length === 0) {
-    timelinePoints = [{
-      address: row.address, hourBucket: hourBucket(row.fetchedAt),
-      capturedAt: row.fetchedAt, name: row.name, ticker: row.ticker,
-      creator: row.creator, score: row.score, band: row.band,
-      marketCap: row.marketCap, liquidity: row.liquidity,
-      volume24h: row.volume24h, effectiveFeeBps: row.effectiveFeeBps,
-      coverage: row.coverage, hooks: row.hooks, evolve: row.evolve,
-      gatedBuy: row.gatedBuy, velocityFee: row.velocityFee,
-    }];
-  }
+  const timelinePoints = points; // current reading is separate; only persisted history
   const overlay = overlayLaunch(row, timelinePoints);
   const historyRows = siblings.filter((s) => s.address !== address).slice(0, 10);
   const historyOverlays = await overlaysFor(ctx, historyRows);
@@ -989,6 +978,36 @@ async function signIn(ctx: Ctx, args: Args) {
   return { sessionToken: result.accessToken, email: result.email };
 }
 
+
+const PRIVY_APP_ID = "cmy2swlfr00wy0gjs0oxfizzs";
+function b64u(x:string){return Uint8Array.from(atob(x.replace(/-/g,"+").replace(/_/g,"/").padEnd(Math.ceil(x.length/4)*4,"=")),c=>c.charCodeAt(0));}
+async function verifyPrivy(token:string){
+  const [h,p,sig]=token.split("."); if(!h||!p||!sig) throw new Error("Invalid sign-in.");
+  const header=JSON.parse(new TextDecoder().decode(b64u(h)));
+  const payload=JSON.parse(new TextDecoder().decode(b64u(p)));
+  if(payload.aud!==PRIVY_APP_ID||payload.iss!=="privy.io"||!payload.sub||payload.exp*1000<Date.now()) throw new Error("Invalid sign-in.");
+  const jwks:any=await (await fetch(`https://auth.privy.io/api/v1/apps/${PRIVY_APP_ID}/jwks.json`)).json();
+  const jwk=jwks.keys?.find((k:any)=>k.kid===header.kid); if(!jwk) throw new Error("Invalid sign-in.");
+  const key=await crypto.subtle.importKey("jwk",jwk,{name:"ECDSA",namedCurve:"P-256"},false,["verify"]);
+  const ok=await crypto.subtle.verify({name:"ECDSA",hash:"SHA-256"},key,b64u(sig),new TextEncoder().encode(`${h}.${p}`));
+  if(!ok) throw new Error("Invalid sign-in.");
+  return String(payload.sub);
+}
+async function privyLogin(ctx:Ctx,args:Args){
+  const did=await verifyPrivy(String(args.accessToken??""));
+  const rows=await ctx.db.select<any>("privy_identities",`select=*&did=eq.${encodeURIComponent(did)}`);
+  const password=crypto.randomUUID()+crypto.randomUUID();
+  let email:string;
+  if(rows[0]){email=String(rows[0].email);await ctx.db.adminSetPassword(String(rows[0].user_id),password);}
+  else{
+    const hash=[...new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(did)))].map(x=>x.toString(16).padStart(2,"0")).join("");
+    email=`privy+${hash.slice(0,32)}@inksentinel.xyz`;
+    const userId=await ctx.db.adminCreateUser(email,password);
+    await ctx.db.insert("privy_identities",[{did,user_id:userId,email}]);
+  }
+  const result=await ctx.db.signIn(email,password);
+  return {sessionToken:result.accessToken,email:"Privy account"};
+}
 async function recoverPassword(ctx: Ctx, args: Args) {
   const email = normalizeEmail(args.email);
   if (email) await ctx.db.recoverPassword(email).catch(() => undefined);
@@ -1760,6 +1779,7 @@ const HANDLERS: Record<string, (ctx: Ctx, args: Args) => Promise<unknown>> = {
   signUp,
   signIn,
   recoverPassword,
+  privyLogin,
   signOut: (ctx) => signOut(ctx),
   changePassword,
   getAccount: (ctx) => getAccount(ctx),
