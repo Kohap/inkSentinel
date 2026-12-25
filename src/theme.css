@@ -1,0 +1,285 @@
+@import "tailwindcss";
+/* Safe-area utilities (the Muse Space gets these from the platform;
+   on the open web they are plain env() insets). */
+@utility pb-safe { padding-bottom: env(safe-area-inset-bottom); }
+@utility pb-safe-or-3 { padding-bottom: max(0.75rem, env(safe-area-inset-bottom)); }
+@utility pb-safe-or-4 { padding-bottom: max(1rem, env(safe-area-inset-bottom)); }
+@utility pt-safe-or-4 { padding-top: max(1rem, env(safe-area-inset-top)); }
+@utility bottom-safe-offset-4 { bottom: calc(1rem + env(safe-area-inset-bottom)); }
+@utility bottom-safe-offset-6 { bottom: calc(1.5rem + env(safe-area-inset-bottom)); }
+/* Local OFL fonts from the owner package (licenses beside the files). */
+
+@theme {
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 14px;
+  --text-sm--line-height: 20px;
+  --text-base: 16px;
+  --text-base--line-height: 24px;
+  --text-lg: 18px;
+  --text-lg--line-height: 28px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 32px;
+  --text-3xl: 30px;
+  --text-3xl--line-height: 36px;
+  --text-4xl: 36px;
+  --text-4xl--line-height: 40px;
+  --text-5xl: 48px;
+  --text-5xl--line-height: 52px;
+  --font-sans: "Geist", "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-display: "Sora", "Geist", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+/* InkSentinel identity: white canvas, purple ink accents, Sora display /
+   Geist body / JetBrains Mono. Calm hairlines learned from the reference
+   set, layout and identity our own. White canvas,
+   hairline dividers, near-black ink, one filled low-radius CTA per view,
+   severity colour only where it means something. One tight sans (IBM Plex
+   Sans) + mono for addresses/scores. No hype gradients, no card-on-card. */
+:root {
+  color-scheme: light;
+  --bg: #ffffff;
+  --bg-2: #fafaf9;
+  --surface: #ffffff;
+  --surface-2: #f4f4f2;
+  --text: #111110;
+  --dim: #4c4c47;
+  --faint: #65655f;
+  --border: #e6e6e1;
+  --border-strong: #d4d4cd;
+  --accent: #111110;
+  --on-accent: #ffffff;
+  --gold: #8a6d1f;
+  --gold-dim: #e3d5ae;
+  --emerald: #177a52;
+  --amber: #845c0d;
+  --red: #c22f3d;
+  --orange: #ad4515;
+  /* Brand system (owner logo sheet, 2026-12-24): vivid violet ink,
+     lavender field, near-black. Locked variants live in App.tsx InkMark. */
+  --purple: #6126d9;
+  --purple-hover: #4c1d95;
+  --purple-deep: #4c1d95;
+  --purple-text: #6126d9;
+  --purple-soft: #f3efff;
+  --purple-line: #ddd0f7;
+  --lavender: #eee9fa;
+  --ink-black: #0d0d10;
+  /* Preview/shell semantic tokens (light values = approved preview). */
+  --ink: #18161c;
+  --ink-2: #494554;
+  --ink-3: #57525f; /* 4.98:1 on darkest hero stop, 7.56:1 on white */
+  --ink-4: #655f6e; /* 5.66:1 on columns bg, 6.15:1 on white */
+  --line: #dedbe2;
+  --line-2: #e5e2ea;
+  --field: #ffffff;
+  --field-border: #29203720;
+  --header-bg: #fefefe;
+  --hero-bg: linear-gradient(124deg, #f3f1f7 6%, #ece8f6 60%, #d7cdec);
+  --scan-bg: linear-gradient(105deg, #f3f1f7 10%, #eeeaf8 60%, #dfd4f9);
+  --hero-glow: radial-gradient(ellipse at 76% 50%, #f4eeff 0%, transparent 40%);
+  --solid-bg: #18161c;
+  --solid-fg: #ffffff;
+  --solid-hover: #482390;
+  --switch-bg: #f1eff4;
+  --hover-bg: #f8f7fa;
+  --chip-bg: #f4f3f6;
+  --columns-bg: #f6f5f8;
+  --badge-lower-bg: #e3f5ee;
+  --badge-lower-fg: #11664e;
+  --badge-caution-bg: #fdf1d9;
+  --badge-caution-fg: #875008;
+  --badge-high-bg: #fbe5e4;
+  --badge-high-fg: #952426;
+  --badge-line: #27212d29;
+  --pos: #137257;
+  --neg: #ac3232;
+  --chart-cursor: rgba(0, 0, 0, 0.03);
+  --selection: #e8e8e2;
+  --footer-bg: #141219;
+  --footer-line: transparent;
+  --shadow-lg: 0 16px 18px #130e2115;
+  --radius: 12px;
+  --space-surface: var(--surface);
+  --space-surface-alt: var(--surface-2);
+  --space-muted: var(--dim);
+  --space-border: var(--border);
+  --space-accent: var(--accent);
+}
+
+/* Dark mode: deep plum-black canvas, lavender ink, same violet identity.
+   Toggled in the header (persisted); first visit follows the system. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0d0b12;
+  --bg-2: #16121f;
+  --surface: #17131f;
+  --surface-2: #211b2e;
+  --text: #f4f1fa;
+  --dim: #c9c2d8;
+  --faint: #b3aac4; /* 8.67:1 on dark bg */
+  --border: #2b2438;
+  --border-strong: #403654;
+  --accent: #f4f1fa;
+  --on-accent: #17131f;
+  --gold: #d9b45c;
+  --gold-dim: #5c4a1e;
+  --emerald: #34d399;
+  --amber: #f5b544;
+  --red: #fb7185;
+  --orange: #fb923c;
+  --purple: #7c3aed;
+  --purple-hover: #6d28d9;
+  --purple-deep: #c4b5fd;
+  --purple-text: #c4b0ff; /* 10.08:1 on dark bg, 7.94:1 on hero end */
+  --purple-soft: #2a1e47;
+  --purple-line: #4c3575;
+  --lavender: #2a1e47;
+  --ink: #f4f1fa;
+  --ink-2: #d8d2e6;
+  --ink-3: #c0b7d4; /* 10.05:1 on dark bg */
+  --ink-4: #aca3c0; /* 7.62:1 on dark surface */
+  --line: #2b2438;
+  --line-2: #241e31;
+  --field: #1c1728;
+  --field-border: #3a3050;
+  --header-bg: #0d0b12;
+  --hero-bg: linear-gradient(124deg, #1a1426 6%, #221638 60%, #2e1a52);
+  --scan-bg: linear-gradient(105deg, #1a1426 10%, #241840 60%, #331d5c);
+  --hero-glow: radial-gradient(ellipse at 76% 50%, #3b2470 0%, transparent 40%);
+  --solid-bg: #f4f1fa;
+  --solid-fg: #17131f;
+  --solid-hover: #c4b5fd;
+  --switch-bg: #211b2e;
+  --hover-bg: #1b1626;
+  --chip-bg: #211b2e;
+  --columns-bg: #1b1626;
+  --badge-lower-bg: #0f2e22;
+  --badge-lower-fg: #34d399;
+  --badge-caution-bg: #33270e;
+  --badge-caution-fg: #fbbf24;
+  --badge-high-bg: #38161d;
+  --badge-high-fg: #fb7185;
+  --badge-line: #ffffff2e;
+  --pos: #34d399;
+  --neg: #fb7185;
+  --chart-cursor: rgba(255, 255, 255, 0.05);
+  --selection: #3b2a63;
+  --footer-bg: #0a0810;
+  --footer-line: #2c2638;
+  --shadow-lg: 0 16px 18px #00000066;
+}
+/* Generative artwork is drawn for lavender; lift it on the dark hero. */
+:root[data-theme="dark"] .pv-art svg,
+:root[data-theme="dark"] .pv-field {
+  filter: brightness(1.55) saturate(1.15);
+}
+
+@layer base {
+  body {
+    font-family: var(--font-sans);
+    font-size: 15px;
+    line-height: 1.5;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.011em;
+    background: var(--bg);
+    color: var(--text);
+    -webkit-font-smoothing: antialiased;
+  }
+  h1, h2, h3 { font-family: var(--font-display); letter-spacing: -0.02em; }
+  button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
+    min-height: 2.25rem;
+  }
+  :focus-visible {
+    outline: 2px solid var(--text);
+    outline-offset: 2px;
+  }
+  ::selection { background: var(--selection); }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+@layer components {
+  .legal-pop {
+    transform-origin: bottom left;
+    animation: legal-pop 160ms ease-out;
+  }
+  @keyframes legal-pop {
+    from { opacity: 0; transform: translateY(4px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  .toast-in { animation: toast-in 180ms ease-out; }
+  @keyframes toast-in {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  .sheet-in { animation: sheet-in 200ms ease-out; }
+  @keyframes sheet-in {
+    from { opacity: 0; transform: translateX(16px); }
+    to { opacity: 1; transform: translateX(0); }
+  }
+  /* Token detail drawer (owner spec 2026-12-24): subtle dim + 4px blur,
+     320ms decelerating entry from the right on desktop, full-screen
+     sheet sliding up on mobile, 220ms accelerated exit. Width is set
+     by utilities (48–55% of viewport, max 820px on desktop). */
+  .detail-backdrop {
+    background: rgb(13 13 16 / 0.28);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+    animation: detail-backdrop-in 180ms ease-out;
+    transition: opacity 220ms cubic-bezier(0.4, 0, 1, 1);
+  }
+  @keyframes detail-backdrop-in { from { opacity: 0; } }
+  .detail-sheet {
+    animation: detail-sheet-up 320ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition: transform 220ms cubic-bezier(0.4, 0, 1, 1), opacity 220ms cubic-bezier(0.4, 0, 1, 1);
+    will-change: transform;
+  }
+  @keyframes detail-sheet-up { from { transform: translateY(48px); opacity: 0.6; } }
+  @media (min-width: 640px) {
+    .detail-sheet { animation-name: detail-sheet-in; }
+    @keyframes detail-sheet-in { from { transform: translateX(64px); opacity: 0.6; } }
+  }
+  .detail-sheet[data-closing="true"] { transform: translateY(48px); opacity: 0; }
+  @media (min-width: 640px) {
+    .detail-sheet[data-closing="true"] { transform: translateX(64px); }
+  }
+  .detail-backdrop[data-closing="true"] { opacity: 0; }
+  /* Drawer content / tab panels crossfade in 160–200ms. */
+  .detail-panel { animation: detail-panel-in 180ms ease-out; }
+  @keyframes detail-panel-in {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: none; }
+  }
+  /* Risk gauge reveal. */
+  .gauge-arc { transition: stroke-dasharray 550ms cubic-bezier(0.22, 1, 0.36, 1); }
+  @media (prefers-reduced-motion: reduce) {
+    .detail-backdrop, .detail-sheet, .detail-panel { animation: none; }
+    .detail-sheet, .detail-backdrop, .gauge-arc { transition: none; }
+  }
+  .skeleton { animation: skeleton 1.4s ease-in-out infinite; }
+  @keyframes skeleton {
+    0%, 100% { opacity: 0.55; }
+    50% { opacity: 1; }
+  }
+}
+
+
+@layer components {
+  .page-enter { animation: page-enter 160ms ease-out; }
+  @keyframes page-enter {
+    from { opacity: 0.5; transform: translateY(5px); }
+    to { opacity: 1; transform: none; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .page-enter { animation: none; }
+  }
+}
