@@ -104,9 +104,7 @@ export function HeroMotion({ pulseKey, focused = false }: { pulseKey: number; fo
   const focusedRef = useRef(focused);
   focusedRef.current = focused;
   const [reduced, setReduced] = useState(false);
-  const [paused, setPaused] = useState(() => {
-    try { return localStorage.getItem(PAUSE_KEY) === "1"; } catch { return false; }
-  });
+  const [paused] = useState(false);
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
 
@@ -286,12 +284,6 @@ export function HeroMotion({ pulseKey, focused = false }: { pulseKey: number; fo
     };
   }, [paused]);
 
-  const togglePaused = () => {
-    setPaused((p) => {
-      try { localStorage.setItem(PAUSE_KEY, p ? "0" : "1"); } catch { /* private mode */ }
-      return !p;
-    });
-  };
 
   return (
     <div ref={rootRef} className="mk-root" data-still={reduced || paused || undefined}>
@@ -304,18 +296,6 @@ export function HeroMotion({ pulseKey, focused = false }: { pulseKey: number; fo
           <GlassEye pupilRef={pupilRef} glintRef={glintRef} />
         </div>
       </div>
-      <button type="button" className="mk-pause anim-toggle" onClick={togglePaused}
-        disabled={reduced} aria-pressed={paused}
-        title={reduced ? "Reduced motion is on" : paused ? "Play hero motion" : "Pause hero motion"}
-        data-tooltip={reduced ? "Reduced motion is on" : paused ? "Play hero motion" : "Pause hero motion"}
-        aria-label={reduced ? "Hero motion reduced by system setting"
-          : paused ? "Play hero motion" : "Pause hero motion"}>
-        <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-          {paused || reduced
-            ? <path d="M8 5.5v13l11-6.5z" fill="currentColor" />
-            : <><rect x="6" y="5" width="4" height="14" rx="1" fill="currentColor" /><rect x="14" y="5" width="4" height="14" rx="1" fill="currentColor" /></>}
-        </svg>
-      </button>
     </div>
   );
 }
