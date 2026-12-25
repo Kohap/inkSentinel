@@ -479,7 +479,7 @@ export function SignInDialog({ open, onClose, onToast }: {
 
   return (
     <DialogShell
-      title={mode === "signup" ? "Create your account" : "Sign in"}
+      title="Sign in"
       onClose={onClose}
     >
       <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
@@ -491,99 +491,7 @@ export function SignInDialog({ open, onClose, onToast }: {
         <button type="button" className="min-h-11 w-full rounded-full bg-[var(--solid-bg)] px-5 text-sm font-medium text-[var(--solid-fg)]" onClick={() => {onClose(); setTimeout(()=>privy.login({loginMethods:["wallet"]}),50);}}>Sign in with wallet</button>
         <button type="button" className="min-h-11 w-full rounded-full border border-[var(--border)] px-5 text-sm font-medium" onClick={() => {onClose(); setTimeout(()=>privy.login({loginMethods:["email"]}),50);}}>Email me a code</button>
       </div>
-      <div
-        role="tablist"
-        aria-label="Sign in or create account"
-        className="mt-4 grid grid-cols-2 gap-1 rounded-full bg-[var(--switch-bg)] p-1"
-      >
-        {([["signin", "Sign in"], ["signup", "Create account"]] as const).map(
-          ([value, label]) => (
-            <button
-              key={value}
-              type="button"
-              role="tab"
-              aria-selected={mode === value}
-              onClick={() => switchMode(value)}
-              className={`min-h-11 rounded-full text-sm font-medium transition-colors duration-150 ${
-                mode === value
-                  ? "bg-[var(--surface)] text-[var(--text)] shadow-[0_1px_4px_rgba(13,13,16,0.12)]"
-                  : "text-[var(--dim)]"
-              }`}
-            >
-              {label}
-            </button>
-          ),
-        )}
-      </div>
-      <form onSubmit={submit} className="mt-4 space-y-3" noValidate>
-        <div>
-          <label htmlFor="auth-email" className="mb-1.5 block text-sm font-medium">
-            Email
-          </label>
-          <input
-            {...FIELDS.signIn.email}
-            ref={emailRef}
-            id="auth-email"
-            type="email"
-            autoComplete="email"
-            inputMode="email"
-            placeholder="you@example.com"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            className={inputCls}
-          />
-        </div>
-        <PasswordField
-          label="Password"
-          value={password}
-          onChange={setPassword}
-          autoComplete={mode === "signup" ? "new-password" : "current-password"}
-          fieldProps={mode === "signup"
-            ? FIELDS.signUp.password : FIELDS.signIn.password}
-        />
-        {mode === "signup" ? (
-          <p className="rounded-lg bg-[var(--purple-soft)] px-3 py-2.5 text-[13px] leading-relaxed text-[var(--dim)]">
-            InkSentinel accounts use Supabase Auth: you may need to
-            confirm your email before signing in. Use a password you do
-            not use elsewhere — a password manager helps. You can change
-            it later while signed in.
-          </p>
-        ) : (
-          <p className="text-[13px] leading-relaxed text-[var(--dim)]">
-            Forgot your password?{" "}
-            <button type="button" className="font-medium underline underline-offset-2"
-              onClick={async () => {
-                if (!email.trim()) { setError("Enter your email first."); return; }
-                await api.recoverPassword({ email: email.trim() }).catch(() => undefined);
-                onToast("If that email has an account, a reset link is on its way.");
-              }}>
-              Email me a reset link
-            </button>
-            . Repeated failed attempts are rate-limited.
-          </p>
-        )}
-        {error && (
-          <p role="alert" className="text-sm font-medium text-[var(--red)]">
-            {error}
-          </p>
-        )}
-        <button
-          type="submit"
-          disabled={auth.isPending}
-          className="min-h-11 w-full rounded-full bg-[var(--solid-bg)] px-5 text-sm font-medium text-[var(--solid-fg)] transition-colors duration-150 hover:bg-[var(--solid-hover)] disabled:opacity-60"
-        >
-          {auth.isPending
-            ? mode === "signup" ? "Creating account…" : "Signing in…"
-            : mode === "signup" ? "Create account" : "Sign in"}
-        </button>
-        <button
-          type="button"
-          onClick={onClose}
-          className="min-h-11 w-full rounded-full px-5 text-sm font-medium text-[var(--dim)] transition-colors duration-150 hover:bg-[var(--hover-bg)]"
-        >
-          Continue browsing
-        </button>
-      </form>
+      <button type="button" onClick={onClose} className="mt-3 min-h-11 w-full rounded-full px-5 text-sm font-medium text-[var(--dim)]">Continue as guest</button>
     </DialogShell>
   );
 }
