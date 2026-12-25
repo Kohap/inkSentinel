@@ -11,6 +11,7 @@
 // instead of pretending.
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { usePrivy } from "@privy-io/react-auth";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { actionFields } from "./fieldsShim";
 import { CircleUserRound, Eye, EyeOff, X } from "lucide-react";
@@ -405,6 +406,7 @@ export function SignInDialog({ open, onClose, onToast }: {
   onToast: (msg: string) => void;
 }) {
   const resetPrivate = usePrivateCacheReset();
+  const privy = usePrivy();
   const [mode, setMode] = useState<"signin" | "signup">("signin");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -419,6 +421,14 @@ export function SignInDialog({ open, onClose, onToast }: {
     }
   }, [open ]);
 
+  useEffect(() => {
+    if (!open || !privy.authenticated) return;
+    privy.getAccessToken().then(async (accessToken) => {
+      if (!accessToken) return;
+      const r = await api.privyLogin({ accessToken });
+      setSessionToken(r.sessionToken); resetPrivate(); onToast("Signed in."); onClose();
+    }).catch(() => setError("Privy sign-in failed. Try existing sign-in."));
+  }, [open, privy.authenticated]);
   const auth = useMutation({
     mutationFn: async () => (mode === "signup"
       ? await api.signUp({ email: email.trim(), password })
@@ -477,6 +487,10 @@ export function SignInDialog({ open, onClose, onToast }: {
         The scanner stays free to browse without an account — no wallet,
         no token, no card.
       </p>
+      <div className="mt-4 grid gap-2">
+        <button type="button" className="min-h-11 w-full rounded-full bg-[var(--solid-bg)] px-5 text-sm font-medium text-[var(--solid-fg)]" onClick={() => privy.login({loginMethods:["wallet"]})}>Sign in with wallet</button>
+        <button type="button" className="min-h-11 w-full rounded-full border border-[var(--border)] px-5 text-sm font-medium" onClick={() => privy.login({loginMethods:["email"]})}>Email me a code</button>
+      </div>
       <div
         role="tablist"
         aria-label="Sign in or create account"
