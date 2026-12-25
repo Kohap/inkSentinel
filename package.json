@@ -1,0 +1,40 @@
+{
+  "name": "inksentinel-domain-deploy",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "InkSentinel on inksentinel.xyz: Cloudflare Pages + Supabase Postgres/Auth + GitHub Actions hourly refresh. Free tiers only; no token, payment or wallet.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "bun test shared tests",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "refresh": "bun scripts/refresh.ts",
+    "refresh:dry": "bun scripts/refresh.ts --dry-run"
+  },
+  "dependencies": {
+    "@tanstack/react-query": "^5.100.10",
+    "lucide-react": "^0.469.0",
+    "react": "^19.2.5",
+    "react-dom": "^19.2.5",
+    "recharts": "^2.15.3",
+    "@fontsource/geist": "^5.2.5",
+    "@fontsource/jetbrains-mono": "^5.2.5",
+    "@fontsource/sora": "^5.2.5"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.13",
+    "@types/bun": "^1.5.0",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.2.14",
+    "@types/react-dom": "^19.2.3",
+    "@vitejs/plugin-react": "^4.3.4",
+    "tailwindcss": "^4.1.13",
+    "typescript": "^5.6.3",
+    "vite": "^6.0.7"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
