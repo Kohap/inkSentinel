@@ -14,14 +14,15 @@
     "refresh:dry": "bun scripts/refresh.ts --dry-run"
   },
   "dependencies": {
+    "@fontsource/geist": "^5.2.5",
+    "@fontsource/jetbrains-mono": "^5.2.5",
+    "@fontsource/sora": "^5.2.5",
+    "@privy-io/react-auth": "^3.54.0",
     "@tanstack/react-query": "^5.100.10",
     "lucide-react": "^0.469.0",
     "react": "^19.2.5",
     "react-dom": "^19.2.5",
-    "recharts": "^2.15.3",
-    "@fontsource/geist": "^5.2.5",
-    "@fontsource/jetbrains-mono": "^5.2.5",
-    "@fontsource/sora": "^5.2.5"
+    "recharts": "^2.15.3"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.1.13",
