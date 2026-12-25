@@ -1,1 +1,56 @@
-Ly8gQm91bmRlZCBJbmsgaW5kZXhlcjogZXRoX2dldExvZ3MgZm9yIHZlcmlmaWVkIEhvb2tpdCBmYWN0b3JpZXMsIDw9OTAwLWJsb2NrCi8vIHJhbmdlcyAocHVibGljIFJQQyBsaW1pdCksIGNvbmZpcm1hdGlvbiBkZXB0aCwgZGVkdXBlLCBvcHRpb25hbCBTdXBhYmFzZSB3cml0ZS4KLy8gVXNhZ2U6IGJ1biBzY3JpcHRzL2luZGV4ZXIudHMgWy0tZnJvbSBOIC0tdG8gTl0gWy0td3JpdGVdCi8vIFdpdGhvdXQgLS13cml0ZSBpdCBvbmx5IHByaW50cyBkZWNvZGVkIGV2ZW50cyAoZHJ5LXJ1bikuIENoZWNrcG9pbnQgYWR2YW5jZXMKLy8gb25seSBhZnRlciBhIHN1Y2Nlc3NmdWwgd3JpdGUuIFJ1biBmcm9tIEdpdEh1YiBBY3Rpb25zL2Nyb24sIG5ldmVyIHBlciB2aXNpdG9yLgppbXBvcnQgeyBkZWNvZGVMb2csIGRlZHVwZUV2ZW50cywgRkFDVE9SSUVTLCBJTktfQ0hBSU5fSUQsIElOS19SUEMsIFRPUElDLCB0eXBlIFJhd0xvZyB9IGZyb20gIi4uL3NoYXJlZC9yYWRhciI7CmNvbnN0IFJQQyA9IHByb2Nlc3MuZW52LklOS19SUENfVVJMIHx8IElOS19SUEM7CmNvbnN0IENPTkZJUk1BVElPTlMgPSBOdW1iZXIocHJvY2Vzcy5lbnYuSU5ERVhFUl9DT05GSVJNQVRJT05TIHx8IDEyKTsKYXN5bmMgZnVuY3Rpb24gcnBjPFQ+KG1ldGhvZDogc3RyaW5nLCBwYXJhbXM6IHVua25vd25bXSk6IFByb21pc2U8VD4gewogIGZvciAobGV0IGF0dGVtcHQgPSAwOyBhdHRlbXB0IDwgMzsgYXR0ZW1wdCsrKSB7CiAgICB0cnkgewogICAgICBjb25zdCByZXMgPSBhd2FpdCBmZXRjaChSUEMsIHsgbWV0aG9kOiAiUE9TVCIsIHNpZ25hbDogQWJvcnRTaWduYWwudGltZW91dCgyMF8wMDApLAogICAgICAgIGhlYWRlcnM6IHsgImNvbnRlbnQtdHlwZSI6ICJhcHBsaWNhdGlvbi9qc29uIiB9LAogICAgICAgIGJvZHk6IEpTT04uc3RyaW5naWZ5KHsganNvbnJwYzogIjIuMCIsIGlkOiAxLCBtZXRob2QsIHBhcmFtcyB9KSB9KTsKICAgICAgY29uc3QgZGF0YSA9IGF3YWl0IHJlcy5qc29uKCkgYXMgeyByZXN1bHQ/OiBUOyBlcnJvcj86IHsgbWVzc2FnZTogc3RyaW5nIH0gfTsKICAgICAgaWYgKGRhdGEuZXJyb3IpIHRocm93IG5ldyBFcnJvcihkYXRhLmVycm9yLm1lc3NhZ2UpOwogICAgICByZXR1cm4gZGF0YS5yZXN1bHQgYXMgVDsKICAgIH0gY2F0Y2ggKGUpIHsgaWYgKGF0dGVtcHQgPT09IDIpIHRocm93IGU7IGF3YWl0IEJ1bi5zbGVlcCg1MDAgKiAyICoqIGF0dGVtcHQgKyBNYXRoLnJhbmRvbSgpICogMjUwKTsgfQogIH0KICB0aHJvdyBuZXcgRXJyb3IoInVucmVhY2hhYmxlIik7Cn0KY29uc3QgYXJnID0gKG46IHN0cmluZykgPT4geyBjb25zdCBpID0gcHJvY2Vzcy5hcmd2LmluZGV4T2Yobik7IHJldHVybiBpID49IDAgPyBwcm9jZXNzLmFyZ3ZbaSArIDFdIDogdW5kZWZpbmVkOyB9Owphc3luYyBmdW5jdGlvbiBtYWluKCkgewogIGNvbnN0IGNoYWluSWQgPSBwYXJzZUludChhd2FpdCBycGM8c3RyaW5nPigiZXRoX2NoYWluSWQiLCBbXSksIDE2KTsKICBpZiAoY2hhaW5JZCAhPT0gSU5LX0NIQUlOX0lEKSB0aHJvdyBuZXcgRXJyb3IoYHdyb25nIGNoYWluICR7Y2hhaW5JZH1gKTsKICBjb25zdCBoZWFkID0gcGFyc2VJbnQoYXdhaXQgcnBjPHN0cmluZz4oImV0aF9ibG9ja051bWJlciIsIFtdKSwgMTYpOwogIGNvbnN0IGNvbmZpcm1lZCA9IGhlYWQgLSBDT05GSVJNQVRJT05TOwogIGNvbnN0IHRvID0gTWF0aC5taW4oTnVtYmVyKGFyZygiLS10byIpIHx8IGNvbmZpcm1lZCksIGNvbmZpcm1lZCk7CiAgY29uc3QgZnJvbSA9IE51bWJlcihhcmcoIi0tZnJvbSIpIHx8IHRvIC0gODk5KTsKICBpZiAodG8gLSBmcm9tID4gODk5IHx8IGZyb20gPiB0bykgdGhyb3cgbmV3IEVycm9yKCJyYW5nZSBtdXN0IGJlIDw9OTAwIGJsb2NrcywgZnJvbTw9dG8iKTsKICBjb25zdCB0b3BpY3MgPSBbW1RPUElDLnYzTGF1bmNoLCBUT1BJQy52M01hcmtldCwgVE9QSUMub2xkZXJMYXVuY2gsIFRPUElDLmNsYXNzaWNMYXVuY2hdXTsKICBjb25zdCBsb2dzID0gYXdhaXQgcnBjPFJhd0xvZ1tdPigiZXRoX2dldExvZ3MiLCBbewogICAgYWRkcmVzczogRkFDVE9SSUVTLm1hcCgoZikgPT4gZi5hZGRyZXNzKSwgdG9waWNzLAogICAgZnJvbUJsb2NrOiAiMHgiICsgZnJvbS50b1N0cmluZygxNiksIHRvQmxvY2s6ICIweCIgKyB0by50b1N0cmluZygxNiksCiAgfV0pOwogIGNvbnN0IGV2ZW50cyA9IGRlZHVwZUV2ZW50cyhsb2dzLm1hcChkZWNvZGVMb2cpLmZpbHRlcihCb29sZWFuKSBhcyBuZXZlcltdKTsKICBjb25zb2xlLmxvZyhKU09OLnN0cmluZ2lmeSh7IGNoYWluSWQsIGhlYWQsIGNvbmZpcm1lZCwgZnJvbSwgdG8sIHJhd0xvZ3M6IGxvZ3MubGVuZ3RoLCBldmVudHM6IGV2ZW50cy5sZW5ndGgsIHNhbXBsZTogZXZlbnRzLnNsaWNlKDAsIDMpIH0sIG51bGwsIDIpKTsKICBpZiAoIXByb2Nlc3MuYXJndi5pbmNsdWRlcygiLS13cml0ZSIpKSByZXR1cm47CiAgY29uc3QgdXJsID0gcHJvY2Vzcy5lbnYuU1VQQUJBU0VfVVJMLCBrZXkgPSBwcm9jZXNzLmVudi5TVVBBQkFTRV9TRVJWSUNFX1JPTEVfS0VZOwogIGlmICghdXJsIHx8ICFrZXkpIHRocm93IG5ldyBFcnJvcigiLS13cml0ZSBuZWVkcyBTVVBBQkFTRV9VUkwgKyBTVVBBQkFTRV9TRVJWSUNFX1JPTEVfS0VZIik7CiAgY29uc3QgaGVhZGVycyA9IHsgYXBpa2V5OiBrZXksIGF1dGhvcml6YXRpb246IGBCZWFyZXIgJHtrZXl9YCwgImNvbnRlbnQtdHlwZSI6ICJhcHBsaWNhdGlvbi9qc29uIiwgcHJlZmVyOiAicmVzb2x1dGlvbj1tZXJnZS1kdXBsaWNhdGVzLHJldHVybj1taW5pbWFsIiB9OwogIGNvbnN0IHJvd3MgPSBldmVudHMubWFwKChlKSA9PiAoeyBpZDogZS5pZCwgY2hhaW5faWQ6IGUuY2hhaW5JZCwgZmFjdG9yeTogZS5mYWN0b3J5LCBmYWN0b3J5X2xhYmVsOiBlLmZhY3RvcnlMYWJlbCwKICAgIGdlbmVyYXRpb246IGUuZ2VuZXJhdGlvbiwgZXZlbnRfdHlwZTogZS5ldmVudFR5cGUsIGxhdW5jaF9pZDogZS5sYXVuY2hJZCwgdG9rZW46IGUudG9rZW4sIGNyZWF0b3I6IGUuY3JlYXRvciwKICAgIHBvb2xfaWQ6IGUucG9vbElkLCBob29rOiBlLmhvb2ssIG1hcmtldF9jb3VudDogZS5tYXJrZXRDb3VudCwgdHhfaGFzaDogZS50eEhhc2gsIGJsb2NrX251bWJlcjogZS5ibG9ja051bWJlciwKICAgIGJsb2NrX2hhc2g6IGUuYmxvY2tIYXNoLCBsb2dfaW5kZXg6IGUubG9nSW5kZXgsIHNvdXJjZTogZS5zb3VyY2UsIGRlY29kZXJfdmVyc2lvbjogZS5kZWNvZGVyVmVyc2lvbiB9KSk7CiAgaWYgKHJvd3MubGVuZ3RoKSB7CiAgICBjb25zdCByID0gYXdhaXQgZmV0Y2goYCR7dXJsfS9yZXN0L3YxL2NoYWluX2V2ZW50cz9vbl9jb25mbGljdD1pZGAsIHsgbWV0aG9kOiAiUE9TVCIsIGhlYWRlcnMsIGJvZHk6IEpTT04uc3RyaW5naWZ5KHJvd3MpIH0pOwogICAgaWYgKCFyLm9rKSB0aHJvdyBuZXcgRXJyb3IoYGNoYWluX2V2ZW50cyB3cml0ZSAke3Iuc3RhdHVzfWApOwogIH0KICBjb25zdCBibG9jayA9IGF3YWl0IHJwYzx7IGhhc2g6IHN0cmluZyB9PigiZXRoX2dldEJsb2NrQnlOdW1iZXIiLCBbIjB4IiArIHRvLnRvU3RyaW5nKDE2KSwgZmFsc2VdKTsKICBjb25zdCByMiA9IGF3YWl0IGZldGNoKGAke3VybH0vcmVzdC92MS9pbmRleGVyX2NoZWNrcG9pbnRzP29uX2NvbmZsaWN0PW5hbWVgLCB7IG1ldGhvZDogIlBPU1QiLCBoZWFkZXJzLAogICAgYm9keTogSlNPTi5zdHJpbmdpZnkoW3sgbmFtZTogImhvb2tpdC1sYXVuY2hlcyIsIGNoYWluX2lkOiBJTktfQ0hBSU5fSUQsIGJsb2NrX251bWJlcjogdG8sIGJsb2NrX2hhc2g6IGJsb2NrLmhhc2gsIHVwZGF0ZWRfYXQ6IG5ldyBEYXRlKCkudG9JU09TdHJpbmcoKSB9XSkgfSk7CiAgaWYgKCFyMi5vaykgdGhyb3cgbmV3IEVycm9yKGBjaGVja3BvaW50IHdyaXRlICR7cjIuc3RhdHVzfWApOwogIGNvbnNvbGUubG9nKGB3cm90ZSAke3Jvd3MubGVuZ3RofSBldmVudHMsIGNoZWNrcG9pbnQgJHt0b31gKTsKfQptYWluKCkuY2F0Y2goKGUpID0+IHsgY29uc29sZS5lcnJvcihlKTsgcHJvY2Vzcy5leGl0KDEpOyB9KTsK
+// Bounded Ink indexer: eth_getLogs for verified Hookit factories, <=900-block
+// ranges (public RPC limit), confirmation depth, dedupe, optional Supabase write.
+// Usage: bun scripts/indexer.ts [--from N --to N] [--write]
+// Without --write it only prints decoded events (dry-run). Checkpoint advances
+// only after a successful write. Run from GitHub Actions/cron, never per visitor.
+import { decodeLog, dedupeEvents, FACTORIES, INK_CHAIN_ID, INK_RPC, TOPIC, type RawLog } from "../shared/radar";
+const RPC = process.env.INK_RPC_URL || INK_RPC;
+const CONFIRMATIONS = Number(process.env.INDEXER_CONFIRMATIONS || 12);
+async function rpc<T>(method: string, params: unknown[]): Promise<T> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const res = await fetch(RPC, { method: "POST", signal: AbortSignal.timeout(20_000),
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
+      const data = await res.json() as { result?: T; error?: { message: string } };
+      if (data.error) throw new Error(data.error.message);
+      return data.result as T;
+    } catch (e) { if (attempt === 2) throw e; await Bun.sleep(500 * 2 ** attempt + Math.random() * 250); }
+  }
+  throw new Error("unreachable");
+}
+const arg = (n: string) => { const i = process.argv.indexOf(n); return i >= 0 ? process.argv[i + 1] : undefined; };
+async function main() {
+  const chainId = parseInt(await rpc<string>("eth_chainId", []), 16);
+  if (chainId !== INK_CHAIN_ID) throw new Error(`wrong chain ${chainId}`);
+  const head = parseInt(await rpc<string>("eth_blockNumber", []), 16);
+  const confirmed = head - CONFIRMATIONS;
+  const to = Math.min(Number(arg("--to") || confirmed), confirmed);
+  const from = Number(arg("--from") || to - 899);
+  if (to - from > 899 || from > to) throw new Error("range must be <=900 blocks, from<=to");
+  const topics = [[TOPIC.v3Launch, TOPIC.v3Market, TOPIC.olderLaunch, TOPIC.classicLaunch]];
+  const logs = await rpc<RawLog[]>("eth_getLogs", [{
+    address: FACTORIES.map((f) => f.address), topics,
+    fromBlock: "0x" + from.toString(16), toBlock: "0x" + to.toString(16),
+  }]);
+  const events = dedupeEvents(logs.map(decodeLog).filter(Boolean) as never[]);
+  console.log(JSON.stringify({ chainId, head, confirmed, from, to, rawLogs: logs.length, events: events.length, sample: events.slice(0, 3) }, null, 2));
+  if (!process.argv.includes("--write")) return;
+  const url = process.env.SUPABASE_URL, key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !key) throw new Error("--write needs SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY");
+  const headers = { apikey: key, authorization: `Bearer ${key}`, "content-type": "application/json", prefer: "resolution=merge-duplicates,return=minimal" };
+  const rows = events.map((e) => ({ id: e.id, chain_id: e.chainId, factory: e.factory, factory_label: e.factoryLabel,
+    generation: e.generation, event_type: e.eventType, launch_id: e.launchId, token: e.token, creator: e.creator,
+    pool_id: e.poolId, hook: e.hook, market_count: e.marketCount, tx_hash: e.txHash, block_number: e.blockNumber,
+    block_hash: e.blockHash, log_index: e.logIndex, source: e.source, decoder_version: e.decoderVersion }));
+  if (rows.length) {
+    const r = await fetch(`${url}/rest/v1/chain_events?on_conflict=id`, { method: "POST", headers, body: JSON.stringify(rows) });
+    if (!r.ok) throw new Error(`chain_events write ${r.status}`);
+  }
+  const block = await rpc<{ hash: string }>("eth_getBlockByNumber", ["0x" + to.toString(16), false]);
+  const r2 = await fetch(`${url}/rest/v1/indexer_checkpoints?on_conflict=name`, { method: "POST", headers,
+    body: JSON.stringify([{ name: "hookit-launches", chain_id: INK_CHAIN_ID, block_number: to, block_hash: block.hash, updated_at: new Date().toISOString() }]) });
+  if (!r2.ok) throw new Error(`checkpoint write ${r2.status}`);
+  console.log(`wrote ${rows.length} events, checkpoint ${to}`);
+}
+main().catch((e) => { console.error(e); process.exit(1); });
