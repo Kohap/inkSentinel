@@ -19,7 +19,7 @@ import { HeroArt, ScannerArt } from "./artwork";
 import { HeroMotion, MOTION_KIT } from "./motion";
 import "./Preview.css";
 import {
-  AlertsPage, CreatorPassport, HookMonitorPanel, ReportButtons, TimelineSection,
+  AlertsPage, RadarPage, CreatorPassport, HookMonitorPanel, ReportButtons, TimelineSection,
 } from "./monitor";
 import { TokenLogo } from "./logo";
 import { StatusPage } from "./status";
@@ -1965,7 +1965,7 @@ type RouteState = {
 const ALIASES: Record<string, Page> = {
   "": "overview", overview: "overview", landing: "overview",
   scanner: "scanner", board: "scanner",
-  alerts: "alerts", monitor: "alerts",
+  alerts: "alerts", monitor: "monitor", radar: "monitor",
   methodology: "methodology", weights: "methodology",
   status: "status", "system-status": "status", health: "status",
   token: "token", privacy: "privacy", terms: "terms",
@@ -2012,7 +2012,8 @@ function routeHash(state: RouteState): string {
 const PAGE_TITLES: Record<Page, string> = {
   overview: "InkSentinel — Check a Hookit launch on Ink",
   scanner: "Launch board · InkSentinel",
-  alerts: "Alerts & hook monitor · InkSentinel",
+  alerts: "Sentinel alerts · InkSentinel",
+  monitor: "Hook Monitor & Sentinel Radar · InkSentinel",
   methodology: "How scores work · InkSentinel",
   token: "Token & pricing · InkSentinel",
   privacy: "Privacy policy · InkSentinel",
@@ -2360,6 +2361,7 @@ export function App() {
             <WeightsPage onScan={() => go("scanner")} onToken={() => go("token")}
               version={stats?.scoringVersion ?? "2.1.0"} />
           )}
+          {route.page === "monitor" && (<RadarPage onOpen={openLaunch} />)}
           {route.page === "alerts" && (
             <AlertsPage onOpen={openLaunch} onScan={() => go("scanner")} onToast={showToast} />
           )}
