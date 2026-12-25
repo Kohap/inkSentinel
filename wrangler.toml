@@ -1,0 +1,12 @@
+# Cloudflare Pages project for inksentinel.xyz.
+# Deploy with: bunx wrangler pages deploy dist --project-name inksentinel
+# (or connect the GitHub repo in the Cloudflare dashboard; see DEPLOY.md).
+name = "inksentinel"
+compatibility_date = "2026-12-25"
+pages_build_output_dir = "dist"
+
+# Non-secret vars only. Set real values in the Cloudflare dashboard
+# (Pages > inksentinel > Settings > Variables and secrets) or with
+# `wrangler pages secret put`. Never commit real keys.
+# SUPABASE_URL = "https://YOUR-PROJECT-REF.supabase.co"
+# SUPABASE_ANON_KEY and SUPABASE_SERVICE_ROLE_KEY are secrets: dashboard only.
