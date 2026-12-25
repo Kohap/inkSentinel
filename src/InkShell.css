@@ -82,7 +82,7 @@ details.is-group .is-group-links a{min-height:44px}
 @keyframes is-swell{0%{transform:translate(-4%,1%) scaleY(1)}25%{transform:translate(0,-3%) scaleY(1.06)}50%{transform:translate(4%,1%) scaleY(1)}75%{transform:translate(0,4%) scaleY(.94)}100%{transform:translate(-4%,1%) scaleY(1)}}
 @keyframes is-sheen{0%,100%{transform:translateX(-24%);opacity:.5}50%{transform:translateX(24%);opacity:1}}
 .is-art[data-paused] .pv-contours,.is-art[data-paused]:after{animation-play-state:paused}
-.is-motion{position:absolute;right:4%;bottom:14px;z-index:2;color:#fff;border:1px solid #ffffff40;border-radius:28px;background:#141020e6;padding:0 15px;min-height:44px;font:500 12px var(--font-sans);cursor:pointer}
+.is-motion{position:absolute;right:18px;bottom:14px;z-index:2;color:#fff;border:1px solid #ffffff40;background:#141020b8;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);cursor:pointer}
 .is-motion:hover{border-color:#ceafff}
 .is-motion:focus-visible{outline:3px solid #8751fa;outline-offset:3px}
 @media(min-width:791px) and (max-width:980px){.is-solid{font-size:14px;gap:7px;padding:0 14px}.is-header nav{gap:20px}}
@@ -128,7 +128,7 @@ details.is-group .is-group-links a{min-height:44px}
 }
 @media(prefers-reduced-motion:reduce){
  .is-art .pv-contours,.is-art:after{animation:none!important}
- .is-motion{display:none}
+ .is-motion{opacity:.75}
 }
 
 /* Account entry joined the header (2026-12-24): below 640px the solid
