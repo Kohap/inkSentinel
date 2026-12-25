@@ -25,9 +25,22 @@ async function main() {
   if (chainId !== INK_CHAIN_ID) throw new Error(`wrong chain ${chainId}`);
   const head = parseInt(await rpc<string>("eth_blockNumber", []), 16);
   const confirmed = head - CONFIRMATIONS;
-  const to = Math.min(Number(arg("--to") || confirmed), confirmed);
-  const from = Number(arg("--from") || to - 899);
-  if (to - from > 899 || from > to) throw new Error("range must be <=900 blocks, from<=to");
+  const write = process.argv.includes("--write");
+  const url0 = process.env.SUPABASE_URL, key0 = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  let start: number | undefined = arg("--from") ? Number(arg("--from")) : undefined;
+  if (start === undefined && write && url0 && key0) {
+    // Resume from persisted checkpoint so delayed cron runs leave no gap.
+    const r = await fetch(`${url0}/rest/v1/indexer_checkpoints?select=block_number&name=eq.hookit-launches`,
+      { headers: { apikey: key0, authorization: `Bearer ${key0}` } });
+    if (r.ok) { const rows = await r.json() as { block_number: number }[];
+      if (rows[0]) start = Number(rows[0].block_number) + 1; }
+  }
+  const finalTo = Math.min(Number(arg("--to") || confirmed), confirmed);
+  let from = start ?? finalTo - 899;
+  if (from > finalTo) { console.log(JSON.stringify({ chainId, head, confirmed, from, to: finalTo, note: "already at checkpoint" })); return; }
+  // Catch up in <=900-block batches (bounded: 40 batches/run), checkpointing each.
+  for (let batch = 0; from <= finalTo && batch < 40; batch++, from += 900) {
+  const to = Math.min(from + 899, finalTo);
   const topics = [[TOPIC.v3Launch, TOPIC.v3Market, TOPIC.olderLaunch, TOPIC.classicLaunch]];
   const logs = await rpc<RawLog[]>("eth_getLogs", [{
     address: FACTORIES.map((f) => f.address), topics,
@@ -35,7 +48,7 @@ async function main() {
   }]);
   const events = dedupeEvents(logs.map(decodeLog).filter(Boolean) as never[]);
   console.log(JSON.stringify({ chainId, head, confirmed, from, to, rawLogs: logs.length, events: events.length, sample: events.slice(0, 3) }, null, 2));
-  if (!process.argv.includes("--write")) return;
+  if (!write) return;
   const url = process.env.SUPABASE_URL, key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) throw new Error("--write needs SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY");
   const headers = { apikey: key, authorization: `Bearer ${key}`, "content-type": "application/json", prefer: "resolution=merge-duplicates,return=minimal" };
@@ -52,5 +65,6 @@ async function main() {
     body: JSON.stringify([{ name: "hookit-launches", chain_id: INK_CHAIN_ID, block_number: to, block_hash: block.hash, updated_at: new Date().toISOString() }]) });
   if (!r2.ok) throw new Error(`checkpoint write ${r2.status}`);
   console.log(`wrote ${rows.length} events, checkpoint ${to}`);
+  }
 }
 main().catch((e) => { console.error(e); process.exit(1); });
