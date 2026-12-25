@@ -422,7 +422,7 @@ export function SignInDialog({ open, onClose, onToast }: {
   }, [open ]);
 
   useEffect(() => {
-    if (!open || !privy.authenticated) return;
+    if (!privy.authenticated) return;
     privy.getAccessToken().then(async (accessToken) => {
       if (!accessToken) return;
       const r = await api.privyLogin({ accessToken });
@@ -488,8 +488,8 @@ export function SignInDialog({ open, onClose, onToast }: {
         no token, no card.
       </p>
       <div className="mt-4 grid gap-2">
-        <button type="button" className="min-h-11 w-full rounded-full bg-[var(--solid-bg)] px-5 text-sm font-medium text-[var(--solid-fg)]" onClick={() => privy.login({loginMethods:["wallet"]})}>Sign in with wallet</button>
-        <button type="button" className="min-h-11 w-full rounded-full border border-[var(--border)] px-5 text-sm font-medium" onClick={() => privy.login({loginMethods:["email"]})}>Email me a code</button>
+        <button type="button" className="min-h-11 w-full rounded-full bg-[var(--solid-bg)] px-5 text-sm font-medium text-[var(--solid-fg)]" onClick={() => {onClose(); setTimeout(()=>privy.login({loginMethods:["wallet"]}),50);}}>Sign in with wallet</button>
+        <button type="button" className="min-h-11 w-full rounded-full border border-[var(--border)] px-5 text-sm font-medium" onClick={() => {onClose(); setTimeout(()=>privy.login({loginMethods:["email"]}),50);}}>Email me a code</button>
       </div>
       <div
         role="tablist"
