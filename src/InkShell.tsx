@@ -1,0 +1,439 @@
+import { useHealthSummary } from "./useHealthSummary";
+// InkSentinel shell: header + footer matching the approved responsive
+// preview, adapted to the app's routes (token, privacy, terms and the
+// owner watchlist stay reachable).
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+
+import "./InkShell.css";
+import { FooterArt } from "./artwork";
+
+
+export type Route = "overview" | "scanner" | "alerts" | "methodology" | "token" | "privacy" | "terms" | "status";
+export type Navigate = (route: Route, filter?: "all" | "new" | "watchlist") => void;
+
+const nav = [
+  ["overview", "Overview"],
+  ["scanner", "Scanner"],
+  ["alerts", "Alerts"],
+  ["methodology", "Methodology"],
+] as const;
+
+export type Theme = "light" | "dark";
+
+export function currentTheme(): Theme {
+  return document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+}
+
+/** Light/dark toggle. Choice persists; first visit follows the system
+ *  (set pre-paint in index.html). */
+export function ThemeToggle() {
+  const [theme, setTheme] = useState<Theme>(() => currentTheme());
+  const flip = () => {
+    const next: Theme = theme === "dark" ? "light" : "dark";
+    document.documentElement.dataset.theme = next;
+    try { localStorage.setItem("inksentinel-theme", next); } catch { /* private mode */ }
+    setTheme(next);
+  };
+  return (
+    <button
+      type="button"
+      className="is-theme"
+      aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+      aria-pressed={theme === "dark"}
+      title={theme === "dark" ? "Light mode" : "Dark mode"}
+      onClick={flip}
+    >
+      {theme === "dark" ? (
+        <svg aria-hidden="true" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+          <circle cx="12" cy="12" r="4" />
+          <path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+        </svg>
+      ) : (
+        <svg aria-hidden="true" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z" />
+        </svg>
+      )}
+    </button>
+  );
+}
+
+/** Supplied mark geometry: violet ink drop, negative-space eye.
+ *  The eye blinks: the almond cutout is a mask shape and the pupil a
+ *  same-colour disc, both squeezed vertically by CSS (InkShell.css)
+ *  on a slow, irregular cycle. Masking keeps the eye true negative
+ *  space on any background (header, dark footer, 404), and with
+ *  reduced motion the eye simply stays open. */
+export function Drop({ size = 28 }: { size?: number }) {
+  const maskId = useId().replace(/[^a-zA-Z0-9]/g, "");
+  return (
+    <svg aria-hidden="true" className="is-drop" width={size} height={size} viewBox="0 0 64 64" fill="currentColor">
+      <defs>
+        <mask id={maskId} maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+          <path fill="#fff" d="M32 1C24 15 10 29 10 41A22 22 0 0 0 54 41C54 29 40 15 32 1Z" />
+          <path className="is-eye-lid" fill="#000" d="M15.5 43Q32 27 48.5 43Q32 59 15.5 43Z" />
+        </mask>
+      </defs>
+      <path mask={`url(#${maskId})`} d="M32 1C24 15 10 29 10 41A22 22 0 0 0 54 41C54 29 40 15 32 1Z" />
+      <circle className="is-eye-pupil" cx="32" cy="43" r="5" />
+    </svg>
+  );
+}
+
+function External() {
+  return (
+    <svg width="12" height="12" aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6">
+      <path d="M2 14 14 2M3 2H14V13" />
+    </svg>
+  );
+}
+
+function Brand() {
+  return (
+    <span className="is-brand">
+      <Drop />
+      <span>InkSentinel</span>
+    </span>
+  );
+}
+
+function Link({
+  to, label, go, current, filter, className,
+}: {
+  to: Route;
+  label: string;
+  go: Navigate;
+  current?: Route;
+  filter?: "all" | "new" | "watchlist";
+  className?: string;
+}) {
+  const href = "#" + to + (filter === "new" ? "?view=new" : filter === "watchlist" ? "?view=watchlist" : "");
+  return (
+    <a
+      href={href}
+      className={className}
+      aria-current={current === to && !filter ? "page" : undefined}
+      onClick={(e) => {
+        if (e.button === 0 && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+          e.preventDefault();
+          go(to, filter ?? "all");
+        }
+      }}
+    >
+      {label}
+    </a>
+  );
+}
+
+export function InkHeader({ current, go, account }: { current: Route; go: Navigate; account?: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const btn = useRef<HTMLButtonElement>(null);
+  const header = useRef<HTMLElement>(null);
+  useEffect(() => { setOpen(false); }, [current]);
+  useEffect(() => {
+    if (!open) return;
+    const outside = (e: Event) => {
+      if (!header.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { setOpen(false); btn.current?.focus(); }
+    };
+    const desktop = matchMedia("(min-width: 791px)");
+    const resize = () => { if (desktop.matches) setOpen(false); };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("focusin", outside);
+    document.addEventListener("keydown", esc);
+    desktop.addEventListener("change", resize);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("focusin", outside);
+      document.removeEventListener("keydown", esc);
+      desktop.removeEventListener("change", resize);
+    };
+  }, [open ]);
+  const visit: Navigate = (to, f) => { setOpen(false); go(to, f); };
+  const onScanner = current === "scanner";
+  return (
+    <header ref={header} className="is-header">
+      <a
+        href="#overview"
+        aria-label="InkSentinel home"
+        onClick={(e) => {
+          if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+            e.preventDefault();
+            visit("overview");
+          }
+        }}
+      >
+        <Brand />
+      </a>
+      <nav id="is-links" aria-label="Main" data-open={open}>
+        {nav.map(([to, label]) => (
+          <Link key={to} to={to} label={label} go={visit} current={current} />
+        ))}
+      </nav>
+      <div className="is-actions">
+      {account}
+      <ThemeToggle />
+      {onScanner ? (
+        <span className="is-network">Ink <small>57073</small></span>
+      ) : (
+        <a
+          href="#scanner"
+          className="is-solid"
+          onClick={(e) => {
+            if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+              e.preventDefault();
+              visit("scanner");
+            }
+          }}
+        >
+          Open scanner
+          <svg className="is-arrow" aria-hidden="true" viewBox="0 0 24 24">
+            <path d="M3 12h17m-7-7 7 7-7 7" stroke="currentColor" strokeWidth="1.8" fill="none" />
+          </svg>
+        </a>
+      )}
+      <button
+        ref={btn}
+        type="button"
+        className="is-menu"
+        aria-label={open ? "Close menu" : "Open menu"}
+        aria-expanded={open}
+        aria-controls="is-links"
+        onClick={() => setOpen(!open)}
+      >
+        <svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" stroke="currentColor" strokeWidth="1.8" fill="none">
+          <path d={open ? "M5 5L19 19M5 19L19 5" : "M3 7H21M3 12H21M3 17H21"} />
+        </svg>
+      </button>
+      </div>
+    </header>
+  );
+}
+
+const HEALTH_LABEL = {
+  operational: "Snapshot inputs current",
+  delayed: "Refresh delayed",
+  stale: "Data stale",
+  unavailable: "Service unavailable",
+  unknown: "Status unknown",
+} as const;
+
+/** Footer health strip: the same server-derived summary as the System
+ *  Status page (one query, shared cache), linking to #status. Public
+ *  aggregate evidence only — no private records. */
+function HealthStrip({ go }: { go: Navigate }) {
+  const health = useHealthSummary();
+  const h = health.data;
+  const stamp = !h
+    ? (health.isPending ? "Checking recorded health evidence…" : "Current health could not be verified.")
+    : `Ink ${h.chainId} · hourly snapshots · ${
+        h.lastCapturedAt
+          ? `last success ${new Date(h.lastCapturedAt * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC`
+          : "no successful snapshot yet"
+      } · scoring v${h.scoringVersion}`;
+  return (
+    <a
+      href="#status"
+      className="is-strip"
+      aria-label="Open System Status"
+      onClick={(e) => {
+        if (e.button === 0 && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+          e.preventDefault();
+          go("status");
+        }
+      }}
+    >
+      <span className="is-strip-state">
+        <span aria-hidden className="is-health-dot" data-state={h?.overall ?? "unknown"} />
+        {h ? HEALTH_LABEL[h.overall] : health.isPending ? "Checking status…" : "Status unknown"}
+      </span>
+      <span className="is-strip-stamp">{stamp}</span>
+      <span className="is-strip-link">System status →</span>
+    </a>
+  );
+}
+
+type FooterLink =
+  | { label: string; to: Route; filter?: "all" | "new" | "watchlist" }
+  | { label: string; href: string };
+
+function FooterGroup({
+  title, links, go, mobile,
+}: {
+  title: string;
+  links: FooterLink[];
+  go: Navigate;
+  mobile: boolean;
+}) {
+  const items = links.map((link) => "href" in link ? (
+    <a key={link.label} href={link.href} target="_blank" rel="noreferrer">
+      {link.label} <External />
+    </a>
+  ) : (
+    <Link key={link.label} to={link.to} label={link.label} go={go} filter={link.filter} />
+  ));
+  if (mobile) {
+    return (
+      <details className="is-group">
+        <summary>{title}</summary>
+        <div className="is-group-links">{items}</div>
+      </details>
+    );
+  }
+  return (
+    <section className="is-group" aria-label={title}>
+      <h3>{title}</h3>
+      <div className="is-group-links">{items}</div>
+    </section>
+  );
+}
+
+export function InkFooter({
+  go, showWatchlist = false,
+}: {
+  go: Navigate;
+  scanner?: boolean;
+  showWatchlist?: boolean;
+}) {
+  const [mobile, setMobile] = useState(
+    () => typeof matchMedia !== "undefined" && matchMedia("(max-width: 680px)").matches,
+  );
+  const [paused, setPaused] = useState(() => {
+    try { return localStorage.getItem("inksentinel-waves-paused") === "1"; }
+    catch { return false; }
+  });
+  const [suspended, setSuspended] = useState(false);
+  const artRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const mq = matchMedia("(max-width: 680px)");
+    const onChange = () => setMobile(mq.matches);
+    onChange();
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  // Suspend the wave drift offscreen or in a hidden tab; an explicit
+  // pause survives scrolling and route changes (footer stays mounted,
+  // and the choice persists in local storage).
+  useEffect(() => {
+    const el = artRef.current;
+    if (!el) return;
+    let visible = true;
+    const sync = () => setSuspended(!visible || document.hidden);
+    const observer = new IntersectionObserver(([entry]) => {
+      visible = entry?.isIntersecting ?? true;
+      sync();
+    });
+    observer.observe(el);
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      observer.disconnect();
+      document.removeEventListener("visibilitychange", sync);
+    };
+  }, []);
+
+  const toggleWaves = () => {
+    setPaused((prev) => {
+      try { localStorage.setItem("inksentinel-waves-paused", prev ? "0" : "1"); }
+      catch { /* private mode */ }
+      return !prev;
+    });
+  };
+
+  const groups: { title: string; links: FooterLink[] }[] = [
+    {
+      title: "Product",
+      links: [
+        { label: "Launch scanner", to: "scanner" },
+        { label: "New in 24h", to: "scanner", filter: "new" },
+        ...(showWatchlist
+          ? [{ label: "Watchlist", to: "scanner", filter: "watchlist" } as FooterLink]
+          : []),
+        { label: "Token & pricing", to: "token" },
+      ],
+    },
+    {
+      title: "Intelligence",
+      links: [
+        { label: "Hook Monitor", to: "alerts" },
+        { label: "Sentinel Alerts", to: "alerts" },
+        { label: "Risk Timeline — pick a launch", to: "scanner" },
+      ],
+    },
+    {
+      title: "Resources",
+      links: [
+        { label: "Methodology & weights", to: "methodology" },
+        { label: "System status", to: "status" },
+        { label: "Hookit docs", href: "https://www.hookit.fun/docs" },
+        { label: "Ink explorer", href: "https://explorer.inkonchain.com/" },
+      ],
+    },
+    {
+      title: "Company",
+      links: [
+        { label: "Overview", to: "overview" },
+        { label: "Privacy policy", to: "privacy" },
+        { label: "Terms of use", to: "terms" },
+      ],
+    },
+  ];
+
+  return (
+    <footer className="is-footer">
+      <div className="is-footinner">
+        <HealthStrip go={go} />
+        <div className="is-links">
+          <div className="is-footbrand">
+            <Brand />
+            <p>Independent risk intelligence for Hookit launches on Ink.</p>
+            <p className="is-footnote">Published weights. No paid scores.</p>
+          </div>
+          <div className="is-groups">
+            {groups.map((group) => (
+              <FooterGroup key={group.title} {...group} go={go} mobile={mobile} />
+            ))}
+          </div>
+        </div>
+        <div className="is-end">
+          <span>
+            © {new Date().getFullYear()} InkSentinel · Data from{" "}
+            <a href="https://www.hookit.fun/docs" target="_blank" rel="noreferrer">Hookit</a>
+            {" "}· Scores are a descriptive index, not financial advice
+          </span>
+          <button
+            type="button"
+            className="is-top"
+            onClick={() => window.scrollTo({
+              top: 0,
+              behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+            })}
+          >
+            Back to top ↑
+          </button>
+        </div>
+      </div>
+      {/* Artwork layer sits outside the padded text grid and is clipped
+          only by the footer panel, so contours fill the full width with
+          no hard cutoff at any point in the loop (Status kit). */}
+      <div
+        ref={artRef}
+        className="is-art"
+        data-paused={paused || suspended || undefined}
+        aria-hidden="true"
+      >
+        <FooterArt />
+      </div>
+      <button
+        type="button"
+        className="is-motion"
+        aria-pressed={paused}
+        onClick={toggleWaves}
+      >
+        {paused ? "Play waves" : "Pause waves"}
+      </button>
+    </footer>
+  );
+}
