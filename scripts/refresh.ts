@@ -34,7 +34,8 @@ async function fetchJson(url: string, init: RequestInit = {}): Promise<unknown> 
     const body = await res.text().catch(() => "");
     throw new Error(`${url} answered ${res.status}: ${body.slice(0, 300)}`);
   }
-  return res.json();
+  const text = await res.text();
+  return text ? JSON.parse(text) : null;
 }
 
 interface SupabaseEnv { url: string; serviceKey: string }
@@ -158,12 +159,32 @@ async function main(): Promise<void> {
 
   if (dryRun) return;
   if (!env) throw new Error("Supabase env missing for publish.");
-  const result = await fetchJson(`${env.url}/rest/v1/rpc/publish_snapshot`, {
-    method: "POST",
-    headers: restHeaders(env),
-    body: JSON.stringify({ payload }),
+  // Publish in small batches: one 8MB+ RPC body is rejected by PostgREST.
+  const upsert = async (table: string, rows: Record<string, unknown>[], conflict: string) => {
+    for (let i = 0; i < rows.length; i += 200) {
+      await fetchJson(`${env!.url}/rest/v1/${table}?on_conflict=${conflict}`, {
+        method: "POST",
+        headers: { ...restHeaders(env!), prefer: "resolution=merge-duplicates,return=minimal" },
+        body: JSON.stringify(rows.slice(i, i + 200)),
+      });
+    }
+  };
+  await upsert("launches", payload.launches, "address");
+  await upsert("launch_snapshots", payload.snapshots, "address,hour_bucket");
+  await upsert("meta", Object.entries(payload.meta).map(([key, value]) => ({ key, value })), "key");
+  const keep = new Set(payload.launches.map((r) => String(r.address)));
+  const stale = (await selectAll(env, "launches", "select=address"))
+    .map((r) => String(r.address)).filter((a) => !keep.has(a));
+  for (let i = 0; i < stale.length; i += 100) {
+    const list = stale.slice(i, i + 100).map((a) => `"${a}"`).join(",");
+    await fetchJson(`${env.url}/rest/v1/launches?address=in.(${list})`, {
+      method: "DELETE", headers: { ...restHeaders(env), prefer: "return=minimal" },
+    });
+  }
+  await fetchJson(`${env.url}/rest/v1/launch_snapshots?hour_bucket=lt.${payload.bucket - 24 * 14 + 1}`, {
+    method: "DELETE", headers: { ...restHeaders(env), prefer: "return=minimal" },
   });
-  console.log("published", JSON.stringify(result));
+  console.log("published", JSON.stringify({ published: payload.summary.published, bucket: payload.bucket }));
 }
 
 main().catch((error) => {
