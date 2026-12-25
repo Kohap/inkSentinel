@@ -1,0 +1,61 @@
+{
+  "ethUsd": 3000,
+  "pools": [
+    {
+      "change24h": 2.5,
+      "contractAddress": "0xcf010ba185fd6ee6027b141e2c32614d673f8258",
+      "creator": "0x1111111111111111111111111111111111111111",
+      "evolve": false,
+      "gatedBuy": false,
+      "hookTaxBps": 100,
+      "hooks": {
+        "antiSnipe": true,
+        "backedFloor": false,
+        "antiMev": true,
+        "maxTx": false,
+        "dynamicFees": false,
+        "buybackVesting": false,
+        "autoBurn": false,
+        "deepenLps": false,
+        "holderAirdrop": false,
+        "hookToCreator": false,
+        "creatorShareToHook": false,
+        "customHook": false
+      },
+      "launchedAt": 1766000000,
+      "liquidity": 958700,
+      "marketCap": 900000,
+      "name": "HOOKIT",
+      "quoteAsset": "ETH",
+      "ticker": "HKT",
+      "trades24h": 400,
+      "velocityFee": false,
+      "volume24h": 50000,
+      "rail": "master"
+    },
+    {
+      "change24h": -1.2,
+      "contractAddress": "0x2222222222222222222222222222222222222222",
+      "creator": "0x3333333333333333333333333333333333333333",
+      "evolve": false,
+      "gatedBuy": false,
+      "hookTaxBps": 50,
+      "hooks": {},
+      "launchedAt": 1766100000,
+      "liquidity": 40000,
+      "marketCap": 120000,
+      "name": "Fixture Two",
+      "quoteAsset": "ETH",
+      "ticker": "FIX2",
+      "trades24h": 90,
+      "velocityFee": false,
+      "volume24h": 8000
+    },
+    {
+      "contractAddress": "not-an-address",
+      "liquidity": 1,
+      "name": "Malformed fixture row",
+      "ticker": "BAD"
+    }
+  ]
+}
