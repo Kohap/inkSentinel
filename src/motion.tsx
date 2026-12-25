@@ -133,9 +133,9 @@ export function HeroMotion({ pulseKey, focused = false }: { pulseKey: number; fo
     const still = () => reducedMq.matches || pausedRef.current;
 
     const paint = () => {
-      const phase = still() ? 0 : t;
+      const phase = t; // freeze at current frame, resume in place
       const age = t - start;
-      const pulse = still() ? 0 : Math.max(0, 1 - age / 1.1);
+      const pulse = Math.max(0, 1 - age / 1.1);
       pupilRef.current?.setAttribute("transform",
         `translate(${x} ${y}) translate(160 224) scale(${(1 - 0.19 * pulse) * (focusedRef.current ? 0.82 : 1)}) translate(-160 -224)`);
       eye.style.transform =
@@ -225,7 +225,6 @@ export function HeroMotion({ pulseKey, focused = false }: { pulseKey: number; fo
       cancelAnimationFrame(frame);
       last = 0;
       setReduced(reducedMq.matches);
-      if (still()) { x = y = dx = dy = 0; start = -10; }
       paint();
       if (!still() && visible && !document.hidden) frame = requestAnimationFrame(tick);
     };
@@ -305,11 +304,17 @@ export function HeroMotion({ pulseKey, focused = false }: { pulseKey: number; fo
           <GlassEye pupilRef={pupilRef} glintRef={glintRef} />
         </div>
       </div>
-      <button type="button" className="mk-pause" onClick={togglePaused}
+      <button type="button" className="mk-pause anim-toggle" onClick={togglePaused}
         disabled={reduced} aria-pressed={paused}
+        title={reduced ? "Reduced motion is on" : paused ? "Play hero motion" : "Pause hero motion"}
+        data-tooltip={reduced ? "Reduced motion is on" : paused ? "Play hero motion" : "Pause hero motion"}
         aria-label={reduced ? "Hero motion reduced by system setting"
           : paused ? "Play hero motion" : "Pause hero motion"}>
-        {reduced ? "Reduced motion" : paused ? "Play motion" : "Pause motion"}
+        <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          {paused || reduced
+            ? <path d="M8 5.5v13l11-6.5z" fill="currentColor" />
+            : <><rect x="6" y="5" width="4" height="14" rx="1" fill="currentColor" /><rect x="14" y="5" width="4" height="14" rx="1" fill="currentColor" /></>}
+        </svg>
       </button>
     </div>
   );
