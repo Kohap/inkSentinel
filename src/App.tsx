@@ -1990,6 +1990,22 @@ const PAGE_TITLES: Record<Page, string> = {
   notfound: "Not found · InkSentinel",
 };
 
+const PAGE_DESCRIPTIONS: Record<Page, string> = {
+  overview: "Check a Hookit launch on Ink: liquidity, effective fees, reported hook settings, creator history and assessment coverage. Published weights, no paid scores.",
+  scanner: "Compare Hookit launches on Ink by liquidity, fees, creator history and risk score. Published weights, no paid scores.",
+  alerts: "Watch Hookit launches on Ink for risk, liquidity, fee and hook-setting changes between hourly snapshots.",
+  monitor: "Track Hookit hook settings, fee changes and launch activity on Ink with Sentinel Radar.",
+  methodology: "How InkSentinel scores Hookit launches on Ink: published weights, coverage rules and what the score cannot prove.",
+  token: "InkSentinel token status and pricing. No token has launched, and no contract address exists yet.",
+  privacy: "InkSentinel privacy policy: what account, watchlist, alert and report data is stored, and how to export or delete it.",
+  terms: "InkSentinel terms of use for the Hookit launch risk scanner on Ink.",
+  notfound: "That page does not exist on InkSentinel. Check a Hookit launch on Ink from the overview or scanner.",
+};
+
+function setMeta(selector: string, content: string) {
+  document.querySelector<HTMLMetaElement>(selector)?.setAttribute("content", content);
+}
+
 export function App() {
   const queryClient = useQueryClient();
   const [route, setRoute] = useState<RouteState>(() => parseRoute());
@@ -2058,9 +2074,20 @@ export function App() {
   }, [route]);
 
   useEffect(() => {
-    document.title = route.token
+    const title = route.token
       ? `Launch ${shortAddr(route.token)} · InkSentinel`
       : PAGE_TITLES[route.page];
+    const description = route.token
+      ? "Hookit launch risk report on Ink: liquidity, effective fees, reported hook settings, creator history and assessment coverage."
+      : PAGE_DESCRIPTIONS[route.page];
+    document.title = title;
+    setMeta('meta[name="description"]', description);
+    setMeta('meta[property="og:title"]', title);
+    setMeta('meta[property="og:description"]', description);
+    setMeta('meta[name="twitter:title"]', title);
+    setMeta('meta[name="twitter:description"]', description);
+    // Hash routes share the canonical root; they are views, not
+    // separately indexable URLs, so canonical and og:url stay fixed.
   }, [route.page, route.token]);
 
   const boardParams = route.page === "scanner"

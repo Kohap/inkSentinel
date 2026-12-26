@@ -45,7 +45,7 @@
 .is-footer a:hover{color:#cfb5ff}
 .is-links{display:grid;grid-template-columns:28% 1fr;gap:4%;padding:42px 0 30px;align-items:start}
 .is-groups{display:grid;grid-template-columns:repeat(4,1fr);gap:16px}
-.is-group h3,.is-group summary{font:500 15px var(--font-sans);letter-spacing:0;color:#fff;margin:0 0 10px}
+.is-group h2,.is-group summary{font:500 15px var(--font-sans);letter-spacing:0;color:#fff;margin:0 0 10px}
 .is-group-links{display:grid;gap:2px}
 .is-group-links a{display:inline-flex;align-items:center;gap:5px;min-height:36px;color:#c4bed1;font-size:15px}
 .is-group-links a:hover{color:#fff;text-decoration:underline}

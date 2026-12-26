@@ -132,6 +132,8 @@ export function TokenLogo({ address, ticker, size = 36, className = "" }: {
         <img
           src={url}
           alt=""
+          width={size}
+          height={size}
           loading="lazy"
           decoding="async"
           referrerPolicy="no-referrer"
