@@ -1,7 +1,7 @@
 // Token logos, loaded safely: the server resolves each launch's
 // creator-supplied IPFS logo into this Space's own blob storage
 // (see server/src/logos.ts), so the browser only ever loads an
-// own-origin image — never Hookit, IPFS gateways or creator URLs.
+// own-origin image, never Hookit, IPFS gateways or creator URLs.
 // Until a logo resolves (or when a launch has none), the deterministic
 // monogram tile shows, so rows never shift or flash empty.
 //

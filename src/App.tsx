@@ -123,7 +123,7 @@ function BandPill({ band, score, compact = false }: { band: Band; score?: number
 }
 
 /* Board auto-refreshes past 15 minutes and the cron runs hourly, so a
-   snapshot still showing at 35 minutes merits an early warning —
+   snapshot still showing at 35 minutes merits an early warning,
    with ~965 new launches a day, 75 minutes was too forgiving. */
 const STALE_MINUTES = 35;
 function isStale(fetchedAt: number): boolean {
@@ -308,7 +308,7 @@ function RiskDistributionChart({ stats, band, onPick }: {
       </figure>
       <p aria-live="polite" className="mt-2 border-t border-[var(--border)] pt-3 text-xs leading-relaxed text-[var(--faint)]">
         {selected
-          ? <>Filtering by <span className="font-medium text-[var(--text)]">{selected.label}</span> — {selected.count.toLocaleString()} launches ({selected.pct.toFixed(1)}%). Select it again to clear.</>
+          ? <>Filtering by <span className="font-medium text-[var(--text)]">{selected.label}</span>, {selected.count.toLocaleString()} launches ({selected.pct.toFixed(1)}%). Select it again to clear.</>
           : "Linear from zero; labels carry the exact count and share. The index is descriptive, not a probability of loss."}
       </p>
     </div>
@@ -442,11 +442,11 @@ const REPAIR: Record<string, string> = {
   "24h volume": "sustained organic volume over days, not one spike.",
   "24h trades": "higher observed trade count. Distinct trader count is unknown.",
   Age: "time survived without a liquidity pull or creator exit.",
-  "Hook protections": "protective modules are set at launch on standard rails — only a relaunch with anti-snipe, anti-MEV, max-tx or a backed floor repairs this.",
+  "Hook protections": "protective modules are set at launch on standard rails, only a relaunch with anti-snipe, anti-MEV, max-tx or a backed floor repairs this.",
   "Effective fee": "a lower effective fee; on Evolve coins the decider can cut it immediately, on standard rails only a relaunch changes it.",
   "Fee alignment": "fee routing that stops feeding the creator; set at launch on standard rails.",
   "Creator history": "a track record of launches that did not strand holders; nothing else substitutes.",
-  "Public footprint": "a real, accountable public presence — links alone do not verify identity.",
+  "Public footprint": "a real, accountable public presence, links alone do not verify identity.",
   Volatility: "price settling into a range liquidity can actually support.",
   "Quote asset": "a liquid ETH or stablecoin pair instead of an exotic quote.",
   "Bonding phase": "graduating off the bonding curve into a full pool.",
@@ -844,7 +844,7 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
               {ratio != null && ratio >= 20 && (
                 <p className="mt-3 flex items-start gap-2 rounded-lg border border-[var(--border)] bg-[var(--bg-2)] px-3.5 py-2.5 text-[13px] leading-relaxed text-[var(--dim)]">
                   <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-[var(--amber)]" aria-hidden />
-                  <span>Market cap is {ratio >= 100 ? Math.round(ratio).toLocaleString() : ratio.toFixed(0)}× {launch.liquidityUnstable ? "last stable liquidity" : "reported liquidity"} — the headline value cannot be realised by sellers at anywhere near this price.</span>
+                  <span>Market cap is {ratio >= 100 ? Math.round(ratio).toLocaleString() : ratio.toFixed(0)}× {launch.liquidityUnstable ? "last stable liquidity" : "reported liquidity"}, the headline value cannot be realised by sellers at anywhere near this price.</span>
                 </p>
               )}
               <dl className="mt-5 grid grid-cols-2 gap-x-6 gap-y-3 text-sm sm:grid-cols-3">
@@ -966,11 +966,11 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
                   <p>
                     <span className="font-semibold text-[var(--text)]">Failure case:</span>{" "}
                     {launch.unknowns.some(k => ["market cap", "liquidity", "24h volume"].includes(k)) ? "Key market evidence is missing." : launch.liquidity < 3000
-                      ? `exit liquidity is only ${displayAmount(launch, "liquidity")} — even a small sell moves the price hard, and a creator or whale exit can strand everyone else.`
+                      ? `exit liquidity is only ${displayAmount(launch, "liquidity")}, even a small sell moves the price hard, and a creator or whale exit can strand everyone else.`
                       : launch.marketCap / Math.max(1, launch.liquidity) > 20
-                        ? `market cap is ${(launch.marketCap / Math.max(1, launch.liquidity)).toFixed(0)}x the ${displayAmount(launch, "liquidity")} of liquidity — the headline value cannot be realised by sellers at anywhere near this price.`
+                        ? `market cap is ${(launch.marketCap / Math.max(1, launch.liquidity)).toFixed(0)}x the ${displayAmount(launch, "liquidity")} of liquidity, the headline value cannot be realised by sellers at anywhere near this price.`
                         : launch.volume24h === 0
-                          ? "no trades in 24h — this snapshot shows no demonstrated exit at any price."
+                          ? "no trades in 24h, this snapshot shows no demonstrated exit at any price."
                           : `a volatility or creator-exit shock against ${displayAmount(launch, "liquidity")} of liquidity; check the depth comparison below at your own position size before trusting depth.`}
                   </p>
                   {repair.length > 0 ? (
@@ -1007,7 +1007,7 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
               <div key={`hooks-${address}`} role="tabpanel" id="detail-panel-hooks"
                 aria-labelledby="detail-tab-hooks" className="detail-panel">
               <SheetSection title="Hookit-reported settings"
-                description="Settings as Hookit reported them in the latest snapshot — not a verified launch-transaction decode. Standard modules are set at launch; Evolve, dynamic-fee and DAO-controlled settings can change, and pending changes are not shown here.">
+                description="Settings as Hookit reported them in the latest snapshot, not a verified launch-transaction decode. Standard modules are set at launch; Evolve, dynamic-fee and DAO-controlled settings can change, and pending changes are not shown here.">
                 <div className="flex flex-wrap gap-2">
                   {HOOK_LABELS.map(([key, label]) => {
                     const on = Boolean(launch.hooks[key]);
@@ -1017,7 +1017,7 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
                         style={on
                           ? { color: "var(--purple-deep)", borderColor: "var(--purple-line)", background: "var(--purple-soft)" }
                           : { color: "var(--faint)", borderColor: "var(--border-strong)" }}>
-                        {on ? "✓" : launch.hooks[key] === false ? "—" : "?"} {label}
+                        {on ? "✓" : launch.hooks[key] === false ? "-" : "?"} {label}
                       </span>
                     );
                   })}
@@ -1040,10 +1040,10 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
                     </li>
                   ))}
                   {launch.evolve && (
-                    <li><span className="font-semibold text-[var(--text)]">Evolve:</span> the decider{launch.evolveDao ? " (DAO-controlled)" : ""} can change the fee split and fee — cuts immediately, raises after notice — and plug or unplug hooks. Current effective fee is shown above; pending changes are unknown here.</li>
+                    <li><span className="font-semibold text-[var(--text)]">Evolve:</span> the decider{launch.evolveDao ? " (DAO-controlled)" : ""} can change the fee split and fee, cuts immediately, raises after notice, and plug or unplug hooks. Current effective fee is shown above; pending changes are unknown here.</li>
                   )}
                   {HOOK_LABELS.every(([key]) => launch.hooks[key] === false) && !launch.evolve && (
-                    <li>No hook modules reported — a bare pool with no protections.</li>
+                    <li>No hook modules reported, a bare pool with no protections.</li>
                   )}
                 </ul>
                 {(moduleFacts.length > 0 || launch.factory || launch.poolId) && (
@@ -1071,7 +1071,7 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
                 <ul className="space-y-1.5 text-sm leading-relaxed text-[var(--dim)]">
                   <li>· Holder concentration is not included in the score until its data and methodology are validated.</li>
                   <li>· Project description and social links are self-reported; linked accounts are not identity-verified.</li>
-                  <li>· The logo is creator-supplied artwork, shown as reported. A familiar logo or ticker does not verify a project — copycats reuse both; the contract address is the identity.</li>
+                  <li>· The logo is creator-supplied artwork, shown as reported. A familiar logo or ticker does not verify a project, copycats reuse both; the contract address is the identity.</li>
                   <li>· Pending Evolve or DAO setting changes, and the real outcome of a sale, need separate checks.</li>
                   {launch.hooks.customHook && <li>· Custom hook code is present; its behaviour beyond the standard modules is unaudited here.</li>}
                 </ul>
@@ -1297,10 +1297,10 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
   const examples = (data?.launches ?? []).slice(0, 3);
   const tryLaunch = data?.launches.find((l) => l.ticker.toUpperCase() === "HKT") ?? top;
   const statStrip: [string, string, string][] = [
-    ["Launches tracked", stats?.fetchedAt ? stats.pools.toLocaleString() : "—", "Unique Hookit launches on Ink in the latest snapshot."],
-    ["24h volume", stats?.fetchedAt ? usd(stats.volume24h) : "—", "Dollars traded across tracked launches in 24h."],
-    ["New in 24h", stats?.fetchedAt ? stats.new24h.toLocaleString() : "—", "Launched in the last day — the least proven cohort."],
-    ["Extreme band", stats?.fetchedAt ? stats.bandCounts.extreme.toLocaleString() : "—", "Scoring 80+ in this snapshot. Review risk factors."],
+    ["Launches tracked", stats?.fetchedAt ? stats.pools.toLocaleString() : "-", "Unique Hookit launches on Ink in the latest snapshot."],
+    ["24h volume", stats?.fetchedAt ? usd(stats.volume24h) : "-", "Dollars traded across tracked launches in 24h."],
+    ["New in 24h", stats?.fetchedAt ? stats.new24h.toLocaleString() : "-", "Launched in the last day, the least proven cohort."],
+    ["Extreme band", stats?.fetchedAt ? stats.bandCounts.extreme.toLocaleString() : "-", "Scoring 80+ in this snapshot. Review risk factors."],
   ];
   return (
     <div>
@@ -1492,7 +1492,7 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
           </button>
         </div>
         <Panel>
-          <PanelHeader title={top ? `Reported settings — $${top.ticker}` : "Reported settings"}
+          <PanelHeader title={top ? `Reported settings: $${top.ticker}` : "Reported settings"}
             description={top ? `${top.name} · ${shortAddr(top.address)} · as reported in the latest snapshot.` : "Launch data unavailable."} />
           <div className="flex flex-wrap gap-2 px-5 pb-5 pt-3">
             {HOOK_LABELS.map(([key, label]) => {
@@ -1503,7 +1503,7 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
                   style={on
                     ? { color: "var(--purple-deep)", borderColor: "var(--purple-line)", background: "var(--purple-soft)" }
                     : { color: "var(--faint)", borderColor: "var(--border-strong)" }}>
-                  {on ? "✓" : top?.hooks[key] === false ? "—" : "?"} {label}
+                  {on ? "✓" : top?.hooks[key] === false ? "-" : "?"} {label}
                 </span>
               );
             })}
@@ -1526,7 +1526,7 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
           </h2>
           <p className="mt-3 max-w-lg text-[15px] leading-relaxed text-[var(--dim)]">
             {top?.liquidityUnstable
-              ? "Compare a position size with last stable liquidity — the reported figure is unstable/unverified. Actual trade costs and execution are unknown."
+              ? "Compare a position size with last stable liquidity, the reported figure is unstable/unverified. Actual trade costs and execution are unknown."
               : "Compare a position size with reported liquidity. Actual trade costs and execution are unknown."}
           </p>
           <Panel className="mt-5">
@@ -1542,7 +1542,7 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
             Creator history.
           </h2>
           <p className="mt-3 max-w-lg text-[15px] leading-relaxed text-[var(--dim)]">
-            One wallet launching coin after coin — that pattern is visible
+            One wallet launching coin after coin, that pattern is visible
             before you buy the next one. Counts are over unique launches.
             Select a wallet for its creator passport.
           </p>
@@ -1609,7 +1609,7 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
             <p className="mt-2 text-[15px] leading-relaxed text-[var(--dim)]">
               The scanner is in preview and free. A token is planned at product launch
               as a utility key for Pro and API credits. It is not launched yet
-              and has no contract address — anyone selling one today is not us.
+              and has no contract address, anyone selling one today is not us.
             </p>
           </div>
           <button type="button" onClick={() => onNavigate("token")} className={btnOutline}>
@@ -1639,7 +1639,7 @@ function TokenPage({ onScan }: { onScan: () => void }) {
       ],
     },
     {
-      name: "Pro — hold to unlock", price: "Hold to unlock",
+      name: "Pro: hold to unlock", price: "Hold to unlock",
       terms: "Threshold published before launch. Sell and Pro locks again; no subscription.",
       points: [
         "New-launch alerts as coins hit Hookit",
@@ -1649,12 +1649,12 @@ function TokenPage({ onScan }: { onScan: () => void }) {
       ],
     },
     {
-      name: "API credits — pay per scan", price: "Pay per scan",
+      name: "API credits: pay per scan", price: "Pay per scan",
       terms: "Credits bought with the token. Burned credits are gone from supply and non-refundable.",
       points: [
         "Programmatic scans for bots, agents and dashboards",
         "Creator history and reported-settings endpoints",
-        "Burned credits are gone from supply — usage deflates the token",
+        "Burned credits are gone from supply, usage deflates the token",
         "Free tier rate limits apply without credits",
       ],
     },
@@ -1674,7 +1674,7 @@ function TokenPage({ onScan }: { onScan: () => void }) {
           Token &amp; pricing
         </h1>
         <p className="mt-3 text-[15px] leading-relaxed text-[var(--dim)]">
-          InkSentinel plans its own token on Hookit when the product is live —
+          InkSentinel plans its own token on Hookit when the product is live,
           the scanner first, the token at launch, creator fees funding the
           service. The token is a utility key, not a promise. Thresholds and
           credit prices will be published here before anyone pays anything.
@@ -1685,7 +1685,7 @@ function TokenPage({ onScan }: { onScan: () => void }) {
           <BadgeCheck className="h-5 w-5" aria-hidden /> No paid scores. Ever.
         </p>
         <p className="mt-2 max-w-3xl text-sm leading-relaxed text-[var(--dim)]">
-          Nobody can pay to raise a score, remove a flag, or hide a launch — not
+          Nobody can pay to raise a score, remove a flag, or hide a launch, not
           projects, not badge holders, not us. The weights are published, the
           inputs are Hookit's public data, and every coin is scored by the same code.
         </p>
@@ -1715,7 +1715,7 @@ function TokenPage({ onScan }: { onScan: () => void }) {
         </button>
         <p className="text-xs text-[var(--dim)]">
           <span className="font-medium text-[var(--text)]">Free today.</span>{" "}
-          Token not launched yet — no contract address exists.
+          Token not launched yet, no contract address exists.
         </p>
       </div>
       <Panel>
@@ -1761,7 +1761,7 @@ function WeightsPage({ onScan, onToken, version }: {
           How scores work
         </h1>
         <p className="mt-3 text-[15px] leading-relaxed text-[var(--dim)]">
-          Scoring version {version}. The index groups observations into four bands —
+          Scoring version {version}. The index groups observations into four bands,
           lower under 35, caution 35–59, high 60–79, extreme 80+. It does not
           estimate the probability of losing money. Every coin starts at the
           baseline; each factor adds or subtracts the points below, and the
@@ -1774,10 +1774,10 @@ function WeightsPage({ onScan, onToken, version }: {
           description="Shown beside every score, separate from the number itself." />
         <div className="px-5 pb-5 pt-3 text-sm leading-relaxed text-[var(--dim)]">
           <ul className="space-y-2">
-            <li><span className="font-semibold text-[var(--text)]">All scored fields present</span> — every scored field was reported.</li>
-            <li><span className="font-semibold text-[var(--text)]">Partial assessment</span> — some non-critical fields are missing and listed.</li>
-            <li><span className="font-semibold text-[var(--text)]">Insufficient data</span> — market cap, liquidity, hook settings or the effective fee could not be established. The index is floored at 60 so missing evidence never looks calm.</li>
-            <li><span className="font-semibold text-[var(--text)]">Unverified liquidity moves</span> — if reported liquidity halves or doubles between snapshots while market cap and 24h activity stay broadly stable, the move is labelled unverified in the timeline and its collapse alert and index jump are held until following snapshots confirm the new level. When recent snapshots already flip-flopped between levels — or the prior level itself held for 3 or more snapshots — a new level needs 3 consecutive snapshots within tolerance, with no return to the prior level in between, before it is accepted; two inflated prints never supersede a stable run. While liquidity is unstable, board, detail, score breakdown and reports show and score the last stable verified level (or the conservative lower recent level), flag the reported figure as unverified, and exclude unverified points from the timeline chart and report ranges while keeping them listed as evidence. A level that holds for the required run with a stable market is treated as a data correction, not an exit; a level that holds while the market falls with it still alerts as a collapse.</li>
+            <li><span className="font-semibold text-[var(--text)]">All scored fields present</span>, every scored field was reported.</li>
+            <li><span className="font-semibold text-[var(--text)]">Partial assessment</span>, some non-critical fields are missing and listed.</li>
+            <li><span className="font-semibold text-[var(--text)]">Insufficient data</span>, market cap, liquidity, hook settings or the effective fee could not be established. The index is floored at 60 so missing evidence never looks calm.</li>
+            <li><span className="font-semibold text-[var(--text)]">Unverified liquidity moves</span>, if reported liquidity halves or doubles between snapshots while market cap and 24h activity stay broadly stable, the move is labelled unverified in the timeline and its collapse alert and index jump are held until following snapshots confirm the new level. When recent snapshots already flip-flopped between levels, or the prior level itself held for 3 or more snapshots, a new level needs 3 consecutive snapshots within tolerance, with no return to the prior level in between, before it is accepted; two inflated prints never supersede a stable run. While liquidity is unstable, board, detail, score breakdown and reports show and score the last stable verified level (or the conservative lower recent level), flag the reported figure as unverified, and exclude unverified points from the timeline chart and report ranges while keeping them listed as evidence. A level that holds for the required run with a stable market is treated as a data correction, not an exit; a level that holds while the market falls with it still alerts as a collapse.</li>
           </ul>
         </div>
       </Panel>
@@ -1877,7 +1877,7 @@ function LegalPage({ kind, onScan }: { kind: "privacy" | "terms"; onScan: () => 
   const sections: [string, string][] = kind === "privacy" ? [
     ["What we store", "Your watchlist (contract addresses you star), the private notes you write on them, your alert thresholds and per-token alert rules (including their edit history, so past alerts keep their meaning), which alerts you have read, and any reports you save. Removing a star keeps the note until you clear it. Hourly snapshots of public Hookit launch data are kept for 14 days to power timelines, alerts and the hook monitor. Sign-in uses Privy (external wallet or email code); we store only an opaque account identifier to scope your private data. No payment details are stored, and signing in never requests a transaction or approval."],
     ["Where launch data comes from", "Hookit's public launches API (hookit.fun) for Ink chain 57073. Creator wallets, pool figures and hook settings shown here are public launchpad data. Token logos are creator-supplied IPFS images that InkSentinel caches on its own server and serves from there, so your browser never contacts Hookit, IPFS gateways or creator websites to display them. Search filters appear in your browser history as part of the page link; note content never does."],
-    ["Cookies and analytics", "No advertising cookies, no analytics, no third-party trackers. Browser storage holds your light/dark mode choice, a flag remembering you dismissed the cookie notice, and — only while you are signed in — your session token, which signing out revokes on the server. Fonts are served with the app itself."],
+    ["Cookies and analytics", "No advertising cookies, no analytics, no third-party trackers. Browser storage holds your light/dark mode choice, a flag remembering you dismissed the cookie notice, and, only while you are signed in, your session token, which signing out revokes on the server. Fonts are served with the app itself."],
     ["Accounts and sharing", "Anyone can sign in free with a wallet or email code through Privy; the scanner itself needs no account and stays read-only for guests. Every account's watchlist, notes, alert settings, read state and saved reports are scoped to that account on the server; no other visitor can read them. Your private records are never sold or sent anywhere; reports leave only when you copy or download and share them yourself. Outbound links (Hookit, Ink explorer, X, project websites) take you to those sites under their own policies."],
     ["Your control", "Remove a launch from your watchlist or clear its note at any time in the scanner, and delete saved reports on the Alerts page; deletion is immediate. From the account menu you can export everything stored for your account as JSON, change your password, sign out, or delete your account and all its data at once."],
   ] : [
@@ -1979,7 +1979,7 @@ function routeHash(state: RouteState): string {
 }
 
 const PAGE_TITLES: Record<Page, string> = {
-  overview: "InkSentinel — Check a Hookit launch on Ink",
+  overview: "InkSentinel: Check a Hookit launch on Ink",
   scanner: "Launch board · InkSentinel",
   alerts: "Sentinel alerts · InkSentinel",
   monitor: "Hook Monitor & Sentinel Radar · InkSentinel",
@@ -2149,8 +2149,8 @@ export function App() {
   const refresh = useMutation({
     mutationFn: () => api.refreshLaunches({}),
     onSuccess: (r) => {
-      if (r.outcome === "updated") showToast(`Board updated — ${r.count.toLocaleString()} launches rescored.`);
-      else if (r.outcome === "already-current") showToast("Already current — the last update was under a minute ago.");
+      if (r.outcome === "updated") showToast(`Board updated: ${r.count.toLocaleString()} launches rescored.`);
+      else if (r.outcome === "already-current") showToast("Already current: the last update was under a minute ago.");
       else showToast("Refresh failed.");
     },
     onError: () => showToast("Refresh failed."),
@@ -2278,10 +2278,10 @@ export function App() {
     navigate({ page: "scanner", view, pageIndex: 0 }, { replace: route.page === "scanner" });
 
   const kpis = [
-    { label: "Launches tracked", value: stats ? stats.pools.toLocaleString() : "—", def: "Unique Hookit launches on Ink in the latest snapshot." },
-    { label: "24h volume", value: stats ? usd(stats.volume24h) : "—", def: "Dollars traded across tracked launches in 24 hours." },
-    { label: "24h trades", value: stats ? stats.trades24h.toLocaleString() : "—", def: stats && stats.pools > 0 ? `${Math.round(stats.trades24h / stats.pools).toLocaleString()} per launch on average.` : "Trades across tracked launches in 24 hours." },
-    { label: "New in 24h", value: stats ? stats.new24h.toLocaleString() : "—", def: stats && stats.pools > 0 ? `${((stats.new24h / stats.pools) * 100).toFixed(0)}% of launches are under a day old.` : "Launched in the last day." },
+    { label: "Launches tracked", value: stats ? stats.pools.toLocaleString() : "-", def: "Unique Hookit launches on Ink in the latest snapshot." },
+    { label: "24h volume", value: stats ? usd(stats.volume24h) : "-", def: "Dollars traded across tracked launches in 24 hours." },
+    { label: "24h trades", value: stats ? stats.trades24h.toLocaleString() : "-", def: stats && stats.pools > 0 ? `${Math.round(stats.trades24h / stats.pools).toLocaleString()} per launch on average.` : "Trades across tracked launches in 24 hours." },
+    { label: "New in 24h", value: stats ? stats.new24h.toLocaleString() : "-", def: stats && stats.pools > 0 ? `${((stats.new24h / stats.pools) * 100).toFixed(0)}% of launches are under a day old.` : "Launched in the last day." },
   ];
 
   return (
@@ -2581,7 +2581,7 @@ export function App() {
                                 {BAND_LABEL[b]}
                                 <span className="font-mono text-[11px] text-[var(--faint)]">{BAND_RANGE[b]}</span>
                                 <span className="ml-auto font-mono text-xs text-[var(--faint)]">
-                                  {stats ? stats.bandCounts[b].toLocaleString() : "—"}
+                                  {stats ? stats.bandCounts[b].toLocaleString() : "-"}
                                 </span>
                               </button>
                             ))}
@@ -2624,7 +2624,7 @@ export function App() {
                           </p>
                           <p className="mt-1.5 text-[13px] leading-relaxed text-[var(--dim)]">
                             Nobody can pay to raise a score or hide a launch. Same code,
-                            same weights, every coin — the methodology is published in full.
+                            same weights, every coin, the methodology is published in full.
                           </p>
                           <button type="button" onClick={() => go("methodology")} className={`${btnOutline} mt-3`}>
                             Methodology <ArrowUpRight className="h-4 w-4" aria-hidden />

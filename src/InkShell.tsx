@@ -115,7 +115,9 @@ function Link({
       onClick={(e) => {
         if (e.button === 0 && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
           e.preventDefault();
+          const same = current === to || window.location.hash === href || (to === "overview" && (window.location.hash === "" || window.location.hash === "#"));
           go(to, filter ?? "all");
+          if (same) window.scrollTo({ top: 0, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
         }
       }}
     >
@@ -161,6 +163,7 @@ export function InkHeader({ current, go, account }: { current: Route; go: Naviga
           if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
             e.preventDefault();
             visit("overview");
+            if (current === "overview") window.scrollTo({ top: 0, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
           }
         }}
       >
@@ -316,7 +319,7 @@ export function InkFooter({
       links: [
         { label: "Hook Monitor", to: "monitor" },
         { label: "Sentinel Alerts", to: "alerts" },
-        { label: "Risk Timeline — pick a launch", to: "scanner" },
+        { label: "Risk Timeline: pick a launch", to: "scanner" },
       ],
     },
     {

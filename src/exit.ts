@@ -16,7 +16,7 @@ export function estimateExit(launch: ExitInput, position: number) {
   const notes: string[] = [launch.liquidityUnstable
     ? "This comparison uses last stable depth; the reported figure is unstable/unverified. It cannot predict proceeds or confirm a sale."
     : "This comparison uses reported depth. It cannot predict proceeds or confirm a sale."];
-  if (feeBps == null) notes.push("Reported hook tax / Evolve fee unavailable — trade cost unknown.");
+  if (feeBps == null) notes.push("Reported hook tax / Evolve fee unavailable, trade cost unknown.");
   if (launch.evolve) notes.push("Evolve fees can change.");
   if (launch.gatedBuy) notes.push("Buy restrictions are reported. Sell eligibility is unverified.");
   if (launch.velocityFee) notes.push("An additional velocity fee may apply.");

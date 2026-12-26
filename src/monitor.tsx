@@ -1,6 +1,6 @@
 // Monitoring UI: hourly-snapshot timeline, alerts, hook monitor, creator
 // passport and shareable reports. All data comes from server actions over
-// stored hourly snapshots — changes are detected between hourly captures,
+// stored hourly snapshots, changes are detected between hourly captures,
 // never presented as real-time.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -51,7 +51,7 @@ export function shortAddr(a: string): string {
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 export function fmtTime(unixSec: number): string {
-  if (!unixSec) return "—";
+  if (!unixSec) return "-";
   const d = new Date(unixSec * 1000);
   const hh = String(d.getUTCHours()).padStart(2, "0");
   const mm = String(d.getUTCMinutes()).padStart(2, "0");
@@ -85,7 +85,7 @@ export function EventList({ events, onOpen, emptyText }: {
           <span className="min-w-0 flex-1">
             <span className="block text-sm font-medium">
               {e.name} <span className="font-mono text-xs text-[var(--dim)]">${e.ticker}</span>
-              {" — "}{e.title}
+              {": "}{e.title}
             </span>
             <span className="mt-0.5 block text-[13px] leading-relaxed text-[var(--dim)]">{e.detail}</span>
           </span>
@@ -165,7 +165,7 @@ export function TimelineSection({ detail, onOpen }: {
           {last
             ? <>Only one verified capture so far ({fmtTime(last.at)}, index {last.score}, {last.coverage} coverage).</>
             : "No verified captures yet."}
-          {" "}The timeline builds as hourly snapshots accumulate — nothing is backfilled or estimated.
+          {" "}The timeline builds as hourly snapshots accumulate, nothing is backfilled or estimated.
         </p>
       )}
       {unverified.length > 0 && (
@@ -176,7 +176,7 @@ export function TimelineSection({ detail, onOpen }: {
           <ul className="mt-1 space-y-1 text-xs leading-relaxed text-[var(--dim)]">
             {unverified.map((p) => (
               <li key={p.at}>
-                {fmtTime(p.at)} — reported liquidity {usd(p.liquidity)}, index {p.score} ({p.coverage} coverage), marked unverified
+                {fmtTime(p.at)}, reported liquidity {usd(p.liquidity)}, index {p.score} ({p.coverage} coverage), marked unverified
                 {p.unverifiedReason ? <>: {UNVERIFIED_REASON_LABEL[p.unverifiedReason]}</> : ""}.
               </li>
             ))}
@@ -225,7 +225,7 @@ export function ReportButtons({ address, ticker, canSave, onToast, menu = false 
       try {
         await navigator.clipboard.writeText(r.markdown);
         setError("");
-        onToast("Report copied — paste it anywhere.");
+        onToast("Report copied: paste it anywhere.");
       } catch {
         setError("Copy was blocked here. Use Download instead.");
       }
@@ -585,7 +585,7 @@ function PrefsForm({ prefs }: { prefs: Alerts["prefs"] }) {
       <p className="mt-0.5 text-[13px] leading-relaxed text-[var(--dim)]">
         Applied to watched launches without their own rule, between hourly
         snapshots. Thresholds are inclusive: a 30% liquidity rule fires at
-        exactly −30%. Alerts appear here only — InkSentinel sends no email
+        exactly −30%. Alerts appear here only, InkSentinel sends no email
         or push notifications. A liquidity move that contradicts a stable
         market is held unverified instead of alerting until following
         snapshots confirm the new level (3 consecutive when liquidity
@@ -659,7 +659,7 @@ function SavedReports({ onOpen, onToast }: {
       } else {
         try {
           await navigator.clipboard.writeText(r.markdown);
-          onToast("Report copied — paste it anywhere.");
+          onToast("Report copied: paste it anywhere.");
         } catch {
           setError("Copy was blocked here. Use Download instead.");
         }
@@ -796,7 +796,7 @@ function GroupedEventList({ events, onEvidence, empty }: {
 }
 
 /** Right-side sheet (full-height on mobile) with focus trap, Escape and
- *  focus return — shared by evidence, rule editor, test and delete. */
+ *  focus return, shared by evidence, rule editor, test and delete. */
 function AlertSheet({ title, onClose, children, footer }: {
   title: string;
   onClose: () => void;
@@ -946,7 +946,7 @@ function RuleEditor({ target, onClose, onSaved }: {
         <p className="text-sm leading-relaxed text-[var(--dim)]">
           {target.name} · <span className="font-mono text-xs">{shortAddr(target.address)}</span>.
           Each rule compares consecutive hourly snapshots. Changes apply to
-          future checks only — earlier events keep the rule that produced them.
+          future checks only, earlier events keep the rule that produced them.
         </p>
         <label className="block text-sm font-medium">
           Preset
@@ -1164,7 +1164,7 @@ export function AlertsPage({ onOpen, onScan, onToast }: {
               Sign in for your alerts
             </h2>
             <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
-              Create a free account — or sign in — from the account button
+              Create a free account, or sign in, from the account button
               at the top, and your watchlist, alert rules, thresholds,
               read state and saved reports stay private to you. The hook
               monitor below is public network data.
@@ -1241,7 +1241,7 @@ export function AlertsPage({ onOpen, onScan, onToast }: {
                   <p className="mt-2 text-[13px] leading-relaxed text-[var(--dim)]">
                     {d.watchCount === 0
                       ? "Nothing watched yet."
-                      : `Grouped alerts from hourly snapshots, newest first. Priority is alert urgency — Critical: band worsened or liquidity fell ≥60%; High: other warnings; Notice: information. It is not the risk index. A quiet feed cannot establish safety. Missing hours and insufficient evidence can suppress comparisons.`}
+                      : `Grouped alerts from hourly snapshots, newest first. Priority is alert urgency, Critical: band worsened or liquidity fell ≥60%; High: other warnings; Notice: information. It is not the risk index. A quiet feed cannot establish safety. Missing hours and insufficient evidence can suppress comparisons.`}
                   </p>
                   <div className="mt-3">
                     <GroupedEventList events={feed} onEvidence={openEvidence}
@@ -1250,7 +1250,7 @@ export function AlertsPage({ onOpen, onScan, onToast }: {
                           <h3 className="text-[15px] font-semibold">Choose a launch to watch</h3>
                           <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
                             Star one in the scanner. Its first alert can appear
-                            after the next hourly snapshot is compared — nothing
+                            after the next hourly snapshot is compared, nothing
                             is backfilled.
                           </p>
                           <button type="button" onClick={onScan} className={`${btnDark} mt-4`}>
@@ -1314,9 +1314,9 @@ export function AlertsPage({ onOpen, onScan, onToast }: {
                       <>
                         <p className="mt-1 text-[13px] leading-relaxed text-[var(--dim)]">
                           {hookWatched.comparison.state === "compared"
-                            ? <>Last relevant pair · {fmtTime(hookWatched.comparison.fromAt)} → {fmtTime(hookWatched.comparison.toAt)}. Unknown stays unknown — an unreported setting is never shown as off. Pending Evolve decisions are not reported by the Hookit feed, so no pending state is shown.</>
+                            ? <>Last relevant pair · {fmtTime(hookWatched.comparison.fromAt)} → {fmtTime(hookWatched.comparison.toAt)}. Unknown stays unknown, an unreported setting is never shown as off. Pending Evolve decisions are not reported by the Hookit feed, so no pending state is shown.</>
                             : hookWatched.comparison.state === "baseline"
-                              ? <>Only one comparable observation ({fmtTime(hookWatched.comparison.toAt)}). Waiting for the next hourly snapshot — this capture is the baseline.</>
+                              ? <>Only one comparable observation ({fmtTime(hookWatched.comparison.toAt)}). Waiting for the next hourly snapshot, this capture is the baseline.</>
                               : "Missing hook settings: this launch has no snapshot in retention, so comparison is unavailable."}
                         </p>
                         {hookWatched.comparison.state === "compared" && (
@@ -1358,7 +1358,7 @@ export function AlertsPage({ onOpen, onScan, onToast }: {
                         <p className="text-sm leading-relaxed text-[var(--dim)]">
                           {d.watchCount === 0
                             ? "No watched launches yet. Star one in the scanner, then give it a rule here."
-                            : "No per-token rules yet — every watched launch uses the global thresholds below. Set an alert from the watched list to override one."}
+                            : "No per-token rules yet, every watched launch uses the global thresholds below. Set an alert from the watched list to override one."}
                         </p>
                       </div>
                     ) : (
@@ -1623,15 +1623,15 @@ export function AlertsPage({ onOpen, onScan, onToast }: {
                 )}
                 <h3 className="text-base font-semibold">
                   {testRule.data.paused
-                    ? "Rule paused — delivery suppressed"
+                    ? "Rule paused, delivery suppressed"
                     : testRule.data.state === "matched"
                       ? "One grouped alert would fire"
                       : testRule.data.state === "held"
-                        ? "Held unverified — no alert yet"
+                        ? "Held unverified, no alert yet"
                         : testRule.data.state === "baseline"
-                          ? "Baseline only — waiting for the next snapshot"
+                          ? "Baseline only, waiting for the next snapshot"
                           : testRule.data.state === "missing"
-                            ? "No snapshot in retention — comparison unavailable"
+                            ? "No snapshot in retention, comparison unavailable"
                             : "No matching conditions"}
                 </h3>
                 {testRule.data.delayed && (
@@ -1654,7 +1654,7 @@ export function AlertsPage({ onOpen, onScan, onToast }: {
                     <h4 className="text-sm font-medium">Matching conditions in this test</h4>
                     <ul className="mt-1.5 space-y-1 text-sm text-[var(--dim)]">
                       {testRule.data.matched.map((m, i) => (
-                        <li key={`${m.kind}-${i}`}>✓ {m.title} — {m.detail}</li>
+                        <li key={`${m.kind}-${i}`}>✓ {m.title}, {m.detail}</li>
                       ))}
                     </ul>
                   </div>
@@ -1721,7 +1721,7 @@ export function RadarPage({ onOpen }: { onOpen: (address: string) => void }) {
                   onClick={() => setSelected(s.id)} onKeyDown={(e) => e.key === "Enter" && setSelected(s.id)} style={{ cursor: "pointer" }} />;
               })}
             </svg>
-            {signals.length === 0 && <p className="text-center text-sm text-[var(--dim)]">Quiet radar — no genuine events in this view.</p>}
+            {signals.length === 0 && <p className="text-center text-sm text-[var(--dim)]">Quiet radar, no genuine events in this view.</p>}
             {sel && (
               <div className="mt-4 rounded-lg bg-[var(--surface-2)] p-4 text-sm">
                 <p className="font-medium">{sel.title}</p>

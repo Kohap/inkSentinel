@@ -435,7 +435,7 @@ export function SignInDialog({ open, onClose, onToast }: {
     <DialogShell title="Sign in" onClose={onClose}>
       <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
         Save a private watchlist with notes, alert rules and reports.
-        The scanner stays free to browse without an account — no token,
+        The scanner stays free to browse without an account, no token,
         no card, and signing in never asks for a transaction.
       </p>
       <div className="mt-4 grid gap-2">

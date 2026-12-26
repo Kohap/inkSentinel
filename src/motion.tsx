@@ -14,7 +14,7 @@ const PAUSE_KEY = "inksentinel-motion-paused";
 
 /** Glass eye artwork from the kit, with per-instance gradient ids.
  *  Pupil/glint/float transforms are driven by HeroMotion; with no JS
- *  motion the eye simply rests centred — the static fallback. */
+ *  motion the eye simply rests centred, the static fallback. */
 function GlassEye({ pupilRef, glintRef }: {
   pupilRef: React.RefObject<SVGGElement | null>;
   glintRef: React.RefObject<SVGGElement | null>;
