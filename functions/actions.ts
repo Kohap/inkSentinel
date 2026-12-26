@@ -1,6 +1,6 @@
 // Cloudflare Pages Function: POST /actions
 // Same wire contract as the Muse Space: { action, args } in,
-// { result } or { error } out. Same-origin only by design — no CORS
+// { result } or { error } out. Same-origin only by design, no CORS
 // headers are emitted, so other sites cannot call this from a
 // browser. Secrets live in Pages environment secrets (see DEPLOY.md).
 
