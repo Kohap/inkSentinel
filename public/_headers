@@ -11,3 +11,18 @@
 
 /actions
   Cache-Control: no-store
+
+/og.png
+  Cache-Control: public, max-age=604800, stale-while-revalidate=86400
+
+/robots.txt
+  Cache-Control: public, max-age=3600
+
+/sitemap.xml
+  Cache-Control: public, max-age=3600
+
+/site.webmanifest
+  Cache-Control: public, max-age=86400
+
+/icon.svg
+  Cache-Control: public, max-age=604800, stale-while-revalidate=86400
