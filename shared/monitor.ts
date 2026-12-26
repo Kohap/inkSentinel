@@ -650,6 +650,12 @@ function consecutive(a: SnapshotPoint, b: SnapshotPoint): boolean {
   return a.address === b.address && b.hourBucket === a.hourBucket + 1
     && b.capturedAt > a.capturedAt;
 }
+// Sparse scheduled refresh can leave multi-hour gaps; guard must still
+// compare latest against prior level within 6h, else inflated prints pass.
+function nearConsecutive(a: SnapshotPoint, b: SnapshotPoint): boolean {
+  const gap=b.hourBucket-a.hourBucket;
+  return a.address===b.address && gap>=1 && gap<=6 && b.capturedAt>a.capturedAt;
+}
 
 /* Level tolerances. A prior level is a contiguous run within
  * 0.67–1.5x of its last point. A candidate new level must hold
@@ -686,7 +692,7 @@ function analyzeEpisodes(points: SnapshotPoint[]): DiscontinuityEpisode[] {
   while (i < points.length) {
     const prev = points[i - 1];
     const curr = points[i];
-    if (!prev || !curr || !consecutive(prev, curr)
+    if (!prev || !curr || !nearConsecutive(prev, curr)
         || !liquidityDiscontinuity(prev, curr)) {
       i++;
       continue;
@@ -697,7 +703,7 @@ function analyzeEpisodes(points: SnapshotPoint[]): DiscontinuityEpisode[] {
     while (priorStart > 0) {
       const older = points[priorStart - 1];
       const newer = points[priorStart];
-      if (!older || !newer || !consecutive(older, newer)
+      if (!older || !newer || !nearConsecutive(older, newer)
           || older.coverage === "insufficient"
           || !withinLevel(older.liquidity, prev.liquidity, 0.67, 1.5)) break;
       priorStart--;
@@ -708,7 +714,7 @@ function analyzeEpisodes(points: SnapshotPoint[]): DiscontinuityEpisode[] {
     while (candidateEnd + 1 < points.length) {
       const last = points[candidateEnd];
       const next = points[candidateEnd + 1];
-      if (!last || !next || !consecutive(last, next)
+      if (!last || !next || !nearConsecutive(last, next)
           || next.coverage === "insufficient"
           || !withinLevel(next.liquidity, curr.liquidity, 0.7, 1.43)
           || !withinLevel(next.liquidity, last.liquidity, 0.7, 1.43)) break;
@@ -721,14 +727,14 @@ function analyzeEpisodes(points: SnapshotPoint[]): DiscontinuityEpisode[] {
     for (let k = i - 1; k >= Math.max(1, i - 8); k--) {
       const a = points[k - 1];
       const b = points[k];
-      if (!a || !b || !consecutive(a, b)) break;
+      if (!a || !b || !nearConsecutive(a, b)) break;
       if (liquidityDiscontinuity(a, b)) { oscillation = true; break; }
     }
     const required = oscillation || priorRun >= 3 ? 3 : 2;
     // Return to the prior level right after the candidate run.
     const after = points[candidateEnd + 1];
     const lastCandidate = points[candidateEnd];
-    const rebound = after && lastCandidate && consecutive(lastCandidate, after)
+    const rebound = after && lastCandidate && nearConsecutive(lastCandidate, after)
         && after.coverage !== "insufficient"
         && withinLevel(after.liquidity, prev.liquidity, 0.7, 1.43)
       ? candidateEnd + 1
