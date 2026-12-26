@@ -1694,7 +1694,6 @@ async function exportMyData(ctx: Ctx) {
   return {
     json: JSON.stringify({
       exportedAt: new Date().toISOString(),
-      account: { email: user.email },
       watchlist: watches.map((w) => ({
         address: String(w.address), watched: w.watched === true,
         note: String(w.note ?? ""), addedAtMs: num(w.added_at_ms),
