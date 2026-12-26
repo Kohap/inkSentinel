@@ -245,7 +245,7 @@ export function buildPublishPayload(
         flags = scored.flags;
       }
       const note = ` Reported liquidity ${usd(reportedLiquidity)} is unstable/unverified`
-        + ` (${stability.candidateRun} of ${stability.required} consecutive snapshots at the new level);`
+        + ` (${stability.candidateRun} candidate snapshot${stability.candidateRun === 1 ? "" : "s"} at the new level; acceptance needs ${stability.required} in-tolerance snapshots at dense cadence);`
         + ` scored on ${usd(stability.effectiveLiquidity)}, the last stable verified / conservative level.`;
       factors = factors.map((f) => f.label === "Liquidity depth"
         ? { ...f, detail: f.detail + note }
