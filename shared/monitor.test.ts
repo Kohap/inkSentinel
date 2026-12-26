@@ -201,12 +201,20 @@ describe("liquidity discontinuity guard", () => {
     expect(ev[0]?.detail).toContain("4 → 16");
   });
 
-  test("next snapshot holding the new level with a stable market resolves as correction", () => {
+  test("dense triple holding the new level with a stable market resolves as correction", () => {
     const confirm = hkt({
       hourBucket: 102, capturedAt: 367_200, score: 17,
       marketCap: 1_920_000, liquidity: 283_000, volume24h: 760_000, trades24h: 3_550,
     });
-    const ev = seriesEvents([hkt(), hktNext, confirm], DEFAULT_PREFS);
+    const confirm2 = hkt({
+      hourBucket: 103, capturedAt: 370_800, score: 17,
+      marketCap: 1_910_000, liquidity: 290_000, volume24h: 750_000, trades24h: 3_520,
+    });
+    // Two dense candidate prints are not acceptance any more.
+    expect(classifyTimelinePoints([hkt(), hktNext, confirm])
+      .map((c) => c.verification))
+      .toEqual(["verified", "unverified", "unverified"]);
+    const ev = seriesEvents([hkt(), hktNext, confirm, confirm2], DEFAULT_PREFS);
     expect(ev).toHaveLength(1);
     expect(ev[0]?.kind).toBe("unverified");
     expect(ev[0]?.title).toContain("data correction");
@@ -468,21 +476,23 @@ describe("timeline verification: unverified points excluded, evidence kept", () 
   });
 
   test("confirmed level shift (correction): superseded $1.71M / index-4 point excluded, held level charted", () => {
-    // 2026-12-24: $1,705,920 (index 4) → $296,115 → $283,000 held,
-    // market stable, the earlier figure was inflated aggregation.
+    // 2026-12-24: $1,705,920 (index 4) → $296,115 → $283,000 →
+    // $290,000 held at dense cadence, market stable, the earlier
+    // figure was inflated aggregation.
     const points = [
       hkt({ hourBucket: 100, capturedAt: 360_000, score: 4, liquidity: 1_705_920 }),
       hkt({ hourBucket: 101, capturedAt: 363_600, score: 16, liquidity: 296_115, marketCap: 1_950_000 }),
       hkt({ hourBucket: 102, capturedAt: 367_200, score: 17, liquidity: 283_000, marketCap: 1_920_000 }),
+      hkt({ hourBucket: 103, capturedAt: 370_800, score: 17, liquidity: 290_000, marketCap: 1_910_000 }),
     ];
     const classified = classifyTimelinePoints(points);
     expect(classified.map((c) => c.verification))
-      .toEqual(["unverified", "verified", "verified"]);
+      .toEqual(["unverified", "verified", "verified", "verified"]);
     expect(classified[0]?.unverifiedReason).toBe("superseded-by-correction");
     const md = reportFor(points);
-    expect(md).toContain("2 verified hourly snapshots");
+    expect(md).toContain("3 verified hourly snapshots");
     expect(md).toContain("Index 16 (complete coverage) → 17 (complete coverage)");
-    expect(md).toContain("Liquidity $296.1k → $283.0k");
+    expect(md).toContain("Liquidity $296.1k → $290.0k");
     expect(md).not.toContain("Index 4 (complete coverage) →");
     expect(md).toContain("reported liquidity $1.71M, index 4 (complete coverage), marked unverified");
     expect(md).toContain("data correction");
@@ -494,9 +504,10 @@ describe("timeline verification: unverified points excluded, evidence kept", () 
       hkt({ hourBucket: 100, capturedAt: 360_000, score: 4, liquidity: 1_705_920 }),
       hkt({ hourBucket: 101, capturedAt: 363_600, score: 16, liquidity: 296_115, marketCap: 1_950_000 }),
       hkt({ hourBucket: 102, capturedAt: 367_200, score: 17, liquidity: 283_000, marketCap: 1_920_000 }),
+      hkt({ hourBucket: 103, capturedAt: 370_800, score: 17, liquidity: 290_000, marketCap: 1_910_000 }),
     ];
     expect(classifyTimelinePoints(points).map((c) => c.verification))
-      .toEqual(["unverified", "unverified", "verified", "verified"]);
+      .toEqual(["unverified", "unverified", "verified", "verified", "verified"]);
     expect(reportFor(points)).toContain("2 unverified discontinuity snapshots excluded");
   });
 
@@ -541,11 +552,12 @@ describe("timeline verification: unverified points excluded, evidence kept", () 
       hkt({ hourBucket: 100, capturedAt: 360_000, score: 4, liquidity: 1_705_920 }),
       hkt({ hourBucket: 101, capturedAt: 363_600, score: 16, liquidity: 296_115, marketCap: 1_950_000 }),
       hkt({ hourBucket: 102, capturedAt: 367_200, score: 13, liquidity: 294_500, marketCap: 1_940_000 }),
-      hkt({ hourBucket: 103, capturedAt: 370_800, score: 2, liquidity: 1_540_000, marketCap: 1_945_000 }),
-      hkt({ hourBucket: 104, capturedAt: 374_400, score: 13, liquidity: 298_000, marketCap: 1_950_000 }),
+      hkt({ hourBucket: 103, capturedAt: 370_800, score: 13, liquidity: 297_000, marketCap: 1_942_000 }),
+      hkt({ hourBucket: 104, capturedAt: 374_400, score: 2, liquidity: 1_540_000, marketCap: 1_945_000 }),
+      hkt({ hourBucket: 105, capturedAt: 378_000, score: 13, liquidity: 298_000, marketCap: 1_950_000 }),
     ];
     expect(classifyTimelinePoints(points).map((c) => c.verification))
-      .toEqual(["unverified", "verified", "verified", "unverified", "verified"]);
+      .toEqual(["unverified", "verified", "verified", "verified", "unverified", "verified"]);
     const md = reportFor(points);
     expect(md).toContain("Index 16 (complete coverage) → 13 (complete coverage)");
     expect(md).not.toContain("Index 4 → 13");
@@ -608,7 +620,8 @@ describe("liquidity oscillation guard (HOOKIT 2026-12-25 cycle 3)", () => {
     expect(unverified[0]?.detail).toContain("$732.8k");
     expect(unverified[1]?.title).toContain("oscillating");
     expect(unverified[1]?.detail).toContain("$1.25M");
-    expect(unverified[1]?.detail).toContain("2 of 3 consecutive");
+    expect(unverified[1]?.detail).toContain("2 candidate snapshots");
+    expect(unverified[1]?.detail).toContain("dense cadence");
     expect(unverified.every((e) => e.severity === "info")).toBe(true);
     // No collapse/index/band alert from either episode, including the
     // internal $1.25M → $958.7k step.
@@ -729,5 +742,86 @@ describe("liquidity oscillation guard (HOOKIT 2026-12-25 cycle 3)", () => {
     expect(liq?.title).toContain("67%");
     expect(ev.some((e) => e.kind === "unverified")).toBe(false);
     expect(liquidityStability(points).unstable).toBe(false);
+  });
+});
+
+describe("liquidity guard sparse cadence (HOOKIT 2026-12-26 regression)", () => {
+  // Domain board: score 7 on $547.8k, no unstable flag. Denser
+  // series: score 13 on $264.2k. Sparse refresh aliasing inflated
+  // prints must hold the stable level, never accept on count alone.
+  const hkt = (over: Partial<SnapshotPoint> = {}): SnapshotPoint => point({
+    name: "HOOKIT", ticker: "HKT", band: "lower",
+    marketCap: 1_950_000, volume24h: 800_000, trades24h: 3_650, ...over,
+  });
+  const at = (bucket: number, liquidity: number, score: number,
+    capturedAt = bucket * 3600): SnapshotPoint =>
+    hkt({ hourBucket: bucket, capturedAt, liquidity, score });
+
+  test("three sparse inflated prints do not accept; stable level held", () => {
+    const points = [
+      at(100, 264_200, 13), at(101, 270_000, 13),
+      at(106, 547_800, 7), at(112, 552_000, 7), at(120, 547_800, 7),
+    ];
+    expect(classifyTimelinePoints(points).map((c) => c.verification))
+      .toEqual(["verified", "verified", "unverified", "unverified", "unverified"]);
+    const stability = liquidityStability(points);
+    expect(stability.unstable).toBe(true);
+    expect(stability.reportedLiquidity).toBe(547_800);
+    expect(stability.effectiveLiquidity).toBe(270_000);
+    expect(stability.candidateRun).toBe(3);
+    expect(stability.required).toBe(3);
+  });
+
+  test("inflated print after a gap over 6h still opens an episode", () => {
+    const points = [at(100, 264_200, 13), at(109, 547_800, 7), at(118, 550_000, 7)];
+    expect(classifyTimelinePoints(points).map((c) => c.verification))
+      .toEqual(["verified", "unverified", "unverified"]);
+    expect(liquidityStability(points).unstable).toBe(true);
+    expect(liquidityStability(points).effectiveLiquidity).toBe(264_200);
+  });
+
+  test("sparse inflated prints then a return resolve as glitch, not correction", () => {
+    const points = [
+      at(100, 264_200, 13),
+      at(105, 547_800, 7), at(111, 552_000, 7), at(117, 549_000, 7),
+      at(123, 266_000, 13),
+    ];
+    const classified = classifyTimelinePoints(points);
+    expect(classified.map((c) => c.verification))
+      .toEqual(["verified", "unverified", "unverified", "unverified", "verified"]);
+    expect(classified[1]?.unverifiedReason).toBe("reversed-glitch");
+    expect(liquidityStability(points).unstable).toBe(false);
+  });
+
+  test("sparse prints followed by a dense triple accept the level", () => {
+    const points = [
+      at(100, 264_200, 13),
+      at(106, 547_800, 7), at(112, 552_000, 7),
+      at(113, 549_000, 7), at(114, 551_000, 7), at(115, 548_000, 7),
+    ];
+    expect(classifyTimelinePoints(points).map((c) => c.verification))
+      .toEqual(["unverified", "verified", "verified", "verified", "verified", "verified"]);
+    expect(liquidityStability(points).unstable).toBe(false);
+  });
+
+  test("one missed hourly refresh (bucket gap 2) is still dense", () => {
+    const points = [
+      at(100, 264_200, 13),
+      at(101, 547_800, 7), at(103, 549_000, 7), at(104, 551_000, 7),
+    ];
+    expect(liquidityStability(points).unstable).toBe(false);
+  });
+
+  test("three rapid prints spanning under 90 minutes do not accept", () => {
+    const base = 101 * 3600;
+    const points = [
+      at(100, 264_200, 13),
+      at(101, 547_800, 7, base + 3500),
+      at(102, 549_000, 7, base + 3700),
+      at(103, 551_000, 7, base + 7300),
+    ];
+    // Span 3800s < 90min despite bucket gaps of 1.
+    expect(liquidityStability(points).unstable).toBe(true);
+    expect(liquidityStability(points).effectiveLiquidity).toBe(264_200);
   });
 });

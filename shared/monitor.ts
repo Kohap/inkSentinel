@@ -284,17 +284,22 @@ export function activityCollapse(
  * flip-flopped $300.9k → $732.8k (reversed glitch) → $290.5k →
  * $296.9k → $303.0k → $1.25M → $958.7k. Two inflated snapshots were
  * accepted as a correction and the three stable points were marked
- * superseded, improving the index 13 → 7. Now a new level needs
- * 3 consecutive snapshots within tolerance, with no return to the
- * prior level in between, whenever the recent window already shows
- * a discontinuity/oscillation or the prior level itself held for
- * 3+ snapshots; a run of 3+ stable points is never retroactively
- * marked unverified on a shorter conflicting run. Until a level is
- * accepted, the candidate points stay unverified evidence and
- * scoring/display use the last stable verified level (or the
- * conservative lower recent level). A sustained level that meets
- * the threshold is accepted as a correction, and a level that holds
- * while the market moves with it is a confirmed collapse/surge.
+ * superseded, improving the index 13 → 7.
+ *
+ * Sparse-cadence tightening (2026-12-26, HOOKIT/HKT regression):
+ * the domain board showed score 7 on $547.8k with no unstable flag
+ * while a denser series held score 13 on $264.2k. Sparse scheduled
+ * refresh aliasing a flip-flopping series can land repeatedly on
+ * inflated prints, and a gap over 6h dropped the episode entirely,
+ * so the next inflated print read as verified. Acceptance now
+ * always needs 3 in-tolerance snapshots at dense cadence (bucket
+ * gaps of at most 2, captured gaps of at most 2.5h, spanning at
+ * least 90 minutes) with no return to the prior level in between;
+ * sparse candidate prints stay unverified evidence however many
+ * accumulate, and scoring/display hold the last stable verified
+ * level (or the conservative lower recent level) meanwhile. A
+ * level that holds while the market moves with it is still a
+ * confirmed collapse/surge.
  */
 export interface LiquidityDiscontinuity {
   direction: "drop" | "rise";
@@ -391,9 +396,9 @@ export function hookChanges(prev: SnapshotPoint, curr: SnapshotPoint): string[] 
  * How a liquidity discontinuity episode resolved against the
  * following snapshots. "unverified" = the new level has not met its
  * confirmation threshold yet; "oscillation" = the same, in a window
- * that already flip-flopped between levels, so 3 consecutive
- * snapshots at the new level are required; "correction" = the new
- * level held for the required run while the market stayed stable,
+ * that already flip-flopped between levels; acceptance always
+ * needs 3 in-tolerance snapshots at dense cadence; "correction" =
+ * the new level met that bar while the market stayed stable,
  * so the earlier figure was the wrong one; "glitch" = liquidity
  * bounced back to the prior level before the new level was
  * confirmed, so the move never happened; "confirmed" = the new
@@ -405,8 +410,8 @@ type DiscontinuityResolution =
   | "unverified" | "oscillation" | "correction" | "glitch" | "confirmed" | "suppress";
 
 interface EpisodeInfo {
-  candidateRun: number; // consecutive snapshots at the new level
-  required: number; // consecutive snapshots needed to accept it
+  candidateRun: number; // candidate snapshots at the new level, any cadence
+  required: number; // dense in-tolerance snapshots needed to accept it
   oscillation: boolean; // recent window already flip-flopped
 }
 
@@ -468,17 +473,17 @@ function diffResolved(
       ? ` The index move ${prev.score} → ${curr.score} is held with it.`
       : "";
     const runNote = episode
-      ? ` ${episode.candidateRun} of ${episode.required} consecutive snapshots at the new level so far.`
+      ? ` ${episode.candidateRun} candidate snapshot${episode.candidateRun === 1 ? "" : "s"} at the new level so far; acceptance needs ${episode.required} in-tolerance snapshots at dense cadence.`
       : "";
     const [title, detail] = resolution === "correction"
       ? ["Liquidity level shift confirmed, treated as a data correction",
-        `Reported liquidity moved ${move} while market cap and 24h activity stayed broadly stable, and following snapshots held the new level${episode ? ` for ${episode.candidateRun} consecutive captures` : ""}. The earlier figure looks like inflated aggregation, not an exit, so no collapse alert fired.${indexNote}`]
+        `Reported liquidity moved ${move} while market cap and 24h activity stayed broadly stable, and following snapshots held the new level${episode ? ` across ${episode.candidateRun} captures at dense cadence` : ""}. The earlier figure looks like inflated aggregation, not an exit, so no collapse alert fired.${indexNote}`]
       : resolution === "glitch"
         ? ["Liquidity move reversed, treated as a data glitch",
           `Reported liquidity moved ${move} while market cap and 24h activity stayed broadly stable, then bounced back to the prior level before the new level was confirmed. No collapse alert fired.${indexNote}`]
         : resolution === "oscillation"
           ? ["Liquidity oscillating, new level unverified",
-            `Reported liquidity moved ${move} while market cap and 24h activity stayed broadly stable, and recent snapshots already flip-flopped between levels. Held as unverified until ${episode?.required ?? 3} consecutive snapshots hold the new level with no return to the prior level; scoring and display use the last stable verified level meanwhile. No collapse alert fired.${runNote}${indexNote}`]
+            `Reported liquidity moved ${move} while market cap and 24h activity stayed broadly stable, and recent snapshots already flip-flopped between levels. Held as unverified until ${episode?.required ?? 3} in-tolerance snapshots at dense cadence hold the new level with no return to the prior level; scoring and display use the last stable verified level meanwhile. No collapse alert fired.${runNote}${indexNote}`]
           : ["Liquidity move unverified",
             `Reported liquidity moved ${move} while market cap and 24h activity stayed broadly stable. Held as unverified, no collapse alert until following snapshots confirm the new level; this may be a data correction.${runNote}${indexNote}`];
     events.push({
@@ -623,14 +628,14 @@ export function comparisonCounts(
 export type UnverifiedReason =
   | "reversed-glitch" // move bounced back to the prior level; this point never happened
   | "superseded-by-correction" // new level confirmed; this older level was wrong
-  | "oscillation-unverified" // flip-flopping window; new level needs 3 consecutive snapshots
-  | "awaiting-confirmation"; // discontinuity not yet confirmed by following snapshots
+  | "oscillation-unverified" // flip-flopping window; new level needs 3 dense in-tolerance snapshots
+  | "awaiting-confirmation"; // discontinuity not yet confirmed at dense cadence
 
 export const UNVERIFIED_REASON_LABEL: Record<UnverifiedReason, string> = {
   "reversed-glitch": "liquidity move reversed back to the prior level, treated as a data glitch",
   "superseded-by-correction": "superseded by a confirmed level shift, treated as a data correction",
-  "oscillation-unverified": "liquidity oscillating between levels, new level not yet confirmed by 3 consecutive snapshots",
-  "awaiting-confirmation": "liquidity move not yet confirmed by following snapshots",
+  "oscillation-unverified": "liquidity oscillating between levels, new level not yet confirmed by 3 in-tolerance snapshots at dense cadence",
+  "awaiting-confirmation": "liquidity move not yet confirmed by 3 in-tolerance snapshots at dense cadence",
 };
 
 export interface ClassifiedTimelinePoint {
@@ -650,11 +655,47 @@ function consecutive(a: SnapshotPoint, b: SnapshotPoint): boolean {
   return a.address === b.address && b.hourBucket === a.hourBucket + 1
     && b.capturedAt > a.capturedAt;
 }
-// Sparse scheduled refresh can leave multi-hour gaps; guard must still
-// compare latest against prior level within 6h, else inflated prints pass.
-function nearConsecutive(a: SnapshotPoint, b: SnapshotPoint): boolean {
-  const gap=b.hourBucket-a.hourBucket;
-  return a.address===b.address && gap>=1 && gap<=6 && b.capturedAt>a.capturedAt;
+// Ordered observations of one launch, however sparse. Episode
+// membership uses this, not a maximum gap: sparse scheduled refresh
+// aliasing a flip-flopping series must not drop the episode (and
+// with it the unstable flag) just because captures are hours apart.
+// Only acceptance (below) demands dense cadence.
+function orderedAfter(a: SnapshotPoint, b: SnapshotPoint): boolean {
+  return a.address === b.address && b.hourBucket > a.hourBucket
+    && b.capturedAt > a.capturedAt;
+}
+
+/* Acceptance of a candidate level: 3 in-tolerance snapshots at
+ * dense cadence. Bucket gaps of at most 2 (one missed hourly
+ * refresh) and captured gaps of at most 2.5h keep the sampling
+ * dense enough that a return to the prior level would be seen;
+ * a span of at least 90 minutes stops three rapid manual refreshes
+ * from confirming a level. Sparse prints never accept, however
+ * many accumulate: they may be aliasing a flip-flopping series. */
+const ACCEPT_RUN = 3;
+const ACCEPT_MAX_BUCKET_GAP = 2;
+const ACCEPT_MAX_GAP_SEC = 2.5 * 3600;
+const ACCEPT_MIN_SPAN_SEC = 90 * 60;
+
+function hasDenseAcceptance(
+  points: SnapshotPoint[], start: number, end: number,
+): boolean {
+  for (let s = start; s + ACCEPT_RUN - 1 <= end; s++) {
+    const a = points[s];
+    const b = points[s + 1];
+    const c = points[s + 2];
+    if (!a || !b || !c) continue;
+    const dense = (x: SnapshotPoint, y: SnapshotPoint) =>
+      y.hourBucket - x.hourBucket >= 1
+      && y.hourBucket - x.hourBucket <= ACCEPT_MAX_BUCKET_GAP
+      && y.capturedAt - x.capturedAt > 0
+      && y.capturedAt - x.capturedAt <= ACCEPT_MAX_GAP_SEC;
+    if (dense(a, b) && dense(b, c)
+        && c.capturedAt - a.capturedAt >= ACCEPT_MIN_SPAN_SEC) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /* Level tolerances. A prior level is a contiguous run within
@@ -676,15 +717,16 @@ interface DiscontinuityEpisode extends EpisodeInfo {
 
 /**
  * Analyse every liquidity-discontinuity episode in an ordered series.
- * Confirmation threshold: 3 consecutive candidate snapshots when the
- * recent window (previous 8 transitions) already contains a
- * discontinuity, flip-flopping between distinct levels, or when
- * the prior level itself held for 3+ snapshots, so a stable run is
- * never superseded by a shorter conflicting run. Otherwise 2, as
- * before (a lone inflated point corrected by a level that holds).
- * A candidate run that returns to the prior level before meeting the
- * threshold is a glitch; a run that holds while market cap moves
- * with it is a confirmed collapse/surge regardless of threshold.
+ * Acceptance always needs 3 in-tolerance candidate snapshots at
+ * dense cadence (hasDenseAcceptance), so a stable run is never
+ * superseded by a shorter or sparser conflicting run. Episode
+ * membership itself has no maximum gap: candidate prints hours
+ * apart still belong to the episode and stay unverified, and a
+ * discontinuity first seen after a long gap is still an episode.
+ * A candidate run that returns to the prior level before dense
+ * acceptance is a glitch, however many sparse prints preceded the
+ * return; a run that holds while market cap moves with it is a
+ * confirmed collapse/surge.
  */
 function analyzeEpisodes(points: SnapshotPoint[]): DiscontinuityEpisode[] {
   const episodes: DiscontinuityEpisode[] = [];
@@ -692,7 +734,7 @@ function analyzeEpisodes(points: SnapshotPoint[]): DiscontinuityEpisode[] {
   while (i < points.length) {
     const prev = points[i - 1];
     const curr = points[i];
-    if (!prev || !curr || !nearConsecutive(prev, curr)
+    if (!prev || !curr || !orderedAfter(prev, curr)
         || !liquidityDiscontinuity(prev, curr)) {
       i++;
       continue;
@@ -703,38 +745,39 @@ function analyzeEpisodes(points: SnapshotPoint[]): DiscontinuityEpisode[] {
     while (priorStart > 0) {
       const older = points[priorStart - 1];
       const newer = points[priorStart];
-      if (!older || !newer || !nearConsecutive(older, newer)
+      if (!older || !newer || !orderedAfter(older, newer)
           || older.coverage === "insufficient"
           || !withinLevel(older.liquidity, prev.liquidity, 0.67, 1.5)) break;
       priorStart--;
     }
-    const priorRun = i - priorStart;
-    // Candidate-level run starting at curr.
+    // Candidate-level run starting at curr, across gaps of any size.
     let candidateEnd = i;
     while (candidateEnd + 1 < points.length) {
       const last = points[candidateEnd];
       const next = points[candidateEnd + 1];
-      if (!last || !next || !nearConsecutive(last, next)
+      if (!last || !next || !orderedAfter(last, next)
           || next.coverage === "insufficient"
           || !withinLevel(next.liquidity, curr.liquidity, 0.7, 1.43)
           || !withinLevel(next.liquidity, last.liquidity, 0.7, 1.43)) break;
       candidateEnd++;
     }
     const candidateRun = candidateEnd - i + 1;
-    // Oscillation: an earlier discontinuity in the recent window of
-    // the same consecutive chain.
+    const accepted = hasDenseAcceptance(points, i, candidateEnd);
+    // Oscillation: an earlier discontinuity in the recent window
+    // (previous 8 transitions, within 48h of this episode).
     let oscillation = false;
     for (let k = i - 1; k >= Math.max(1, i - 8); k--) {
       const a = points[k - 1];
       const b = points[k];
-      if (!a || !b || !nearConsecutive(a, b)) break;
+      if (!a || !b || !orderedAfter(a, b)) break;
+      if (curr.capturedAt - b.capturedAt > 48 * 3600) break;
       if (liquidityDiscontinuity(a, b)) { oscillation = true; break; }
     }
-    const required = oscillation || priorRun >= 3 ? 3 : 2;
+    const required = ACCEPT_RUN;
     // Return to the prior level right after the candidate run.
     const after = points[candidateEnd + 1];
     const lastCandidate = points[candidateEnd];
-    const rebound = after && lastCandidate && nearConsecutive(lastCandidate, after)
+    const rebound = after && lastCandidate && orderedAfter(lastCandidate, after)
         && after.coverage !== "insufficient"
         && withinLevel(after.liquidity, prev.liquidity, 0.7, 1.43)
       ? candidateEnd + 1
@@ -753,12 +796,12 @@ function analyzeEpisodes(points: SnapshotPoint[]): DiscontinuityEpisode[] {
       }
     }
     const resolution: DiscontinuityEpisode["resolution"] =
-      rebound != null && candidateRun < required
-        ? "glitch"
-        : marketConfirmed && candidateRun >= 2
-          ? "confirmed"
-          : candidateRun >= required
-            ? "correction"
+      marketConfirmed && candidateRun >= 2 && (accepted || rebound == null)
+        ? "confirmed"
+        : accepted
+          ? "correction"
+          : rebound != null
+            ? "glitch"
             : oscillation
               ? "oscillation"
               : "unverified";
@@ -852,7 +895,7 @@ export function liquidityStability(points: SnapshotPoint[]): LiquidityStability 
   if (!latest) {
     return {
       unstable: false, reportedLiquidity: 0, effectiveLiquidity: 0,
-      lastStableLiquidity: null, reason: null, candidateRun: 0, required: 2,
+      lastStableLiquidity: null, reason: null, candidateRun: 0, required: ACCEPT_RUN,
     };
   }
   const classified = classifyTimelinePoints(points);
@@ -862,7 +905,7 @@ export function liquidityStability(points: SnapshotPoint[]): LiquidityStability 
       unstable: false, reportedLiquidity: latest.liquidity,
       effectiveLiquidity: latest.liquidity,
       lastStableLiquidity: latest.liquidity, reason: null,
-      candidateRun: 0, required: 2,
+      candidateRun: 0, required: ACCEPT_RUN,
     };
   }
   let lastStableLiquidity: number | null = null;
@@ -888,7 +931,7 @@ export function liquidityStability(points: SnapshotPoint[]): LiquidityStability 
     lastStableLiquidity,
     reason: latestClass.unverifiedReason,
     candidateRun: episode?.candidateRun ?? 1,
-    required: episode?.required ?? 2,
+    required: episode?.required ?? ACCEPT_RUN,
   };
 }
 
@@ -1045,7 +1088,7 @@ export function buildReport(r: ReportInput): string {
   lines.push(`| ${metric("market cap", usd(r.marketCap))} | ${metric("liquidity", usd(r.liquidity))} | ${metric("24h volume", usd(r.volume24h))} | ${metric("24h trades", r.trades24h.toLocaleString("en-US"))} | ${metric("24h change", (r.change24h >= 0 ? "+" : "") + r.change24h.toFixed(1) + "%")} | ${feeText(r.effectiveFeeBps)} |`);
   lines.push("");
   if (r.liquidityUnstable) {
-    lines.push(`Liquidity is unstable/unverified: Hookit most recently reported ${usd(r.reportedLiquidity ?? r.liquidity)}, which is not presented as verified fact and does not improve the score. The table, score breakdown and timeline ranges use ${usd(r.liquidity)} (the last stable verified level, or the conservative lower recent level) until a new level is confirmed by consecutive snapshots. Unverified points are kept as evidence in the timeline below.`);
+    lines.push(`Liquidity is unstable/unverified: Hookit most recently reported ${usd(r.reportedLiquidity ?? r.liquidity)}, which is not presented as verified fact and does not improve the score. The table, score breakdown and timeline ranges use ${usd(r.liquidity)} (the last stable verified level, or the conservative lower recent level) until a new level is confirmed by 3 in-tolerance snapshots at dense cadence. Unverified points are kept as evidence in the timeline below.`);
     lines.push("");
   }
   lines.push("Effective fee is the Hookit-reported hook tax, or the separate Evolve fee where it applies, not total trade cost.");
