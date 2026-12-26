@@ -1,0 +1,97 @@
+// SEO launch basics: one canonical, one set of social tags, valid
+// JSON-LD, robots + sitemap pointing at the canonical root, and a
+// real 1200x630 preview image. Hash routes are views, not separate
+// indexable URLs, so the sitemap lists the root only.
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const root = join(import.meta.dir, "..");
+const read = (path: string) => readFileSync(join(root, path), "utf8");
+const html = read("index.html");
+const count = (needle: string) => html.split(needle).length - 1;
+
+describe("seo head", () => {
+  test("single canonical, title and description on the apex domain", () => {
+    expect(count('rel="canonical"')).toBe(1);
+    expect(html).toContain('<link rel="canonical" href="https://inksentinel.xyz/" />');
+    expect(count("<title>")).toBe(1);
+    expect(count('name="description"')).toBe(1);
+    expect(html).toContain('name="robots" content="index,follow');
+    expect(html).not.toContain("www.inksentinel.xyz");
+  });
+
+  test("single OG and Twitter set with absolute preview image", () => {
+    for (const tag of [
+      'property="og:title"', 'property="og:description"',
+      'property="og:image"', 'property="og:url"',
+      'name="twitter:card"', 'name="twitter:title"',
+      'name="twitter:description"', 'name="twitter:image"',
+    ]) {
+      expect(count(tag)).toBe(1);
+    }
+    expect(html).toContain('name="twitter:card" content="summary_large_image"');
+    expect(html).toContain('property="og:image" content="https://inksentinel.xyz/og.png"');
+    expect(html).toContain('property="og:image:width" content="1200"');
+    expect(html).toContain('property="og:image:height" content="630"');
+    expect(html).toContain('name="twitter:site" content="@InkSentinel_"');
+    expect(html).not.toContain('content="data:image/svg+xml');
+  });
+
+  test("JSON-LD parses and describes the real site only", () => {
+    const match = html.match(
+      /<script type="application\/ld\+json">([\s\S]*?)<\/script>/,
+    );
+    expect(match).not.toBeNull();
+    const data = JSON.parse(match![1]!);
+    const types = data["@graph"].map((node: { "@type": string }) => node["@type"]);
+    expect(types).toEqual(["WebSite", "WebApplication"]);
+    expect(JSON.stringify(data)).toContain("https://inksentinel.xyz/");
+    expect(JSON.stringify(data)).not.toMatch(/aggregateRating|reviewCount|price/);
+  });
+
+  test("noscript fallback carries the heading and description", () => {
+    expect(html).toContain("<noscript>");
+    expect(html).toContain("<h1>InkSentinel: Hookit launch risk scanner on Ink</h1>");
+  });
+});
+
+describe("seo files", () => {
+  test("robots allows crawling, blocks the API, names the sitemap", () => {
+    const robots = read("public/robots.txt");
+    expect(robots).toContain("User-agent: *");
+    expect(robots).toContain("Allow: /");
+    expect(robots).toContain("Disallow: /actions");
+    expect(robots).toContain("Sitemap: https://inksentinel.xyz/sitemap.xml");
+  });
+
+  test("sitemap lists the canonical root only, no hash views", () => {
+    const sitemap = read("public/sitemap.xml");
+    expect(sitemap).toContain("<loc>https://inksentinel.xyz/</loc>");
+    expect(sitemap).not.toContain("#");
+    expect(sitemap.split("<url>").length - 1).toBe(1);
+  });
+
+  test("manifest parses and points at a shipped icon", () => {
+    const manifest = JSON.parse(read("public/site.webmanifest"));
+    expect(manifest.name).toBe("InkSentinel");
+    expect(manifest.start_url).toBe("/");
+    expect(manifest.icons[0].src).toBe("/icon.svg");
+    expect(read("public/icon.svg")).toContain("<svg");
+  });
+
+  test("og.png is a real 1200x630 PNG", () => {
+    const png = readFileSync(join(root, "public/og.png"));
+    expect(png.subarray(1, 4).toString()).toBe("PNG");
+    expect(png.readUInt32BE(16)).toBe(1200);
+    expect(png.readUInt32BE(20)).toBe(630);
+  });
+
+  test("static SEO files get cache headers, assets stay immutable", () => {
+    const headers = read("public/_headers");
+    expect(headers).toContain("/robots.txt");
+    expect(headers).toContain("/sitemap.xml");
+    expect(headers).toContain("/og.png");
+    expect(headers).toContain("max-age=31536000, immutable");
+  });
+});
