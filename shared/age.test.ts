@@ -29,7 +29,7 @@ describe("shared age formatter floors, never rounds", () => {
     expect(ageDetail(launchedAt, T0)).toBe("Launched 93d ago.");
   });
   test("unknown launch time stays unknown", () => {
-    expect(ageShort(0, T0)).toBe("—");
+    expect(ageShort(0, T0)).toBe("-");
     expect(ageLabel(0, T0)).toBe("age unknown");
   });
   test("snapshot clock, not reader clock: same inputs, same age", () => {

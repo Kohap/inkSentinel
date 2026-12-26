@@ -91,7 +91,7 @@ describe("buildReport", () => {
       ],
       events: [{ at: 1_767_225_600, title: "Risk index 40 → 42", detail: "Up 2 points." }],
     });
-    expect(md).toContain("42/100 — Caution");
+    expect(md).toContain("42/100: Caution");
     expect(md).toContain("A\\|B");
     expect(md).toContain("Thin \\| shallow");
     expect(md).toContain("not reported: 24h trades");
@@ -178,7 +178,7 @@ describe("comparisonCounts", () => {
 
 describe("liquidity discontinuity guard", () => {
   // HOOKIT/HKT, 2026-12-24: $1,705,920 then $296,115 and stable after,
-  // market broadly stable — inflated aggregation, false 83% alert,
+  // market broadly stable, inflated aggregation, false 83% alert,
   // index 4 → 16. External sources corroborated ~$273k.
   const hkt = (over: Partial<SnapshotPoint> = {}): SnapshotPoint => point({
     name: "HOOKIT", ticker: "HKT", score: 4, band: "lower",
@@ -469,7 +469,7 @@ describe("timeline verification: unverified points excluded, evidence kept", () 
 
   test("confirmed level shift (correction): superseded $1.71M / index-4 point excluded, held level charted", () => {
     // 2026-12-24: $1,705,920 (index 4) → $296,115 → $283,000 held,
-    // market stable — the earlier figure was inflated aggregation.
+    // market stable, the earlier figure was inflated aggregation.
     const points = [
       hkt({ hourBucket: 100, capturedAt: 360_000, score: 4, liquidity: 1_705_920 }),
       hkt({ hourBucket: 101, capturedAt: 363_600, score: 16, liquidity: 296_115, marketCap: 1_950_000 }),
@@ -650,7 +650,7 @@ describe("liquidity oscillation guard (HOOKIT 2026-12-25 cycle 3)", () => {
     expect(md).toContain("reported liquidity $1.25M");
     expect(md).toContain("reported liquidity $958.7k, index 7");
     expect(md).toContain("oscillating between levels");
-    expect(md).toContain("Liquidity oscillating — new level unverified");
+    expect(md).toContain("Liquidity oscillating, new level unverified");
   });
 
   test("genuine sustained shift: third consecutive inflated snapshot accepts the level", () => {

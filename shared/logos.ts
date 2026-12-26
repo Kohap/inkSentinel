@@ -22,7 +22,7 @@ export function isCid(value: string): boolean {
 /**
  * Extract a validated IPFS CID from a feed `image` value.
  * Accepts `ipfs://<cid>`, `ipfs://<cid>/<path>` (CID part only) and a
- * bare CID. Anything else — https URLs, data URIs, empty, junk — is null.
+ * bare CID. Anything else, https URLs, data URIs, empty, junk, is null.
  */
 export function extractCid(image: unknown): string | null {
   if (typeof image !== "string") return null;

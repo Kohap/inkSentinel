@@ -26,7 +26,7 @@ describe("extractCid", () => {
     expect(extractCid("ipfs://../../etc/passwd")).toBeNull();
     expect(extractCid(`ipfs://${CID_V0}@evil.example/x`)).toBeNull();
     expect(extractCid("ipfs://QmShort")).toBeNull();
-    // base58 excludes 0, O, I, l — a lookalike with those is not a CID
+    // base58 excludes 0, O, I, l, a lookalike with those is not a CID
     expect(isCid("Qm" + "0".repeat(44))).toBe(false);
   });
 });

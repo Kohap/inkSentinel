@@ -11,10 +11,10 @@ export function elapsedSec(launchedAt: number, asOfSec: number): number | null {
   return Math.max(0, Math.floor(asOfSec) - Math.floor(launchedAt));
 }
 
-/** Compact age: "59m", "23h", "93d". "—" when launch time is unknown. */
+/** Compact age: "59m", "23h", "93d". "-" when launch time is unknown. */
 export function ageShort(launchedAt: number, asOfSec: number): string {
   const sec = elapsedSec(launchedAt, asOfSec);
-  if (sec == null) return "—";
+  if (sec == null) return "-";
   if (sec < 3600) return `${Math.max(1, Math.floor(sec / 60))}m`;
   if (sec < 48 * 3600) return `${Math.floor(sec / 3600)}h`;
   return `${Math.floor(sec / 86400)}d`;
@@ -27,7 +27,7 @@ export function ageLabel(launchedAt: number, asOfSec: number): string {
   if (sec < 3600) return `${Math.max(1, Math.floor(sec / 60))}m old`;
   if (sec < 48 * 3600) {
     const h = sec / 3600;
-    // Floor to one decimal too — 9h59m must not read "10h old".
+    // Floor to one decimal too, 9h59m must not read "10h old".
     return `${sec < 10 * 3600 ? (Math.floor(h * 10) / 10).toFixed(1).replace(/\.0$/, "") : Math.floor(h)}h old`;
   }
   return `${Math.floor(sec / 86400)}d old`;
@@ -36,7 +36,7 @@ export function ageLabel(launchedAt: number, asOfSec: number): string {
 /** Score-breakdown sentence, same flooring as every other surface. */
 export function ageDetail(launchedAt: number, asOfSec: number): string {
   const sec = elapsedSec(launchedAt, asOfSec);
-  if (sec == null) return "Launch time not reported — survival cannot be credited.";
+  if (sec == null) return "Launch time not reported, survival cannot be credited.";
   if (sec < 3600) return "Launched under an hour ago.";
   if (sec < 48 * 3600) return `Launched ${Math.floor(sec / 3600)}h ago.`;
   return `Launched ${Math.floor(sec / 86400)}d ago.`;

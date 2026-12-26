@@ -69,7 +69,7 @@ export type PoolInput = {
   ticker?: string;
   description?: string;
   /** Creator-supplied logo reference (usually ipfs://<cid>). Display
-      only — never an input to scoring. */
+      only, never an input to scoring. */
   image?: string;
   twitter?: string;
   website?: string;
@@ -209,7 +209,7 @@ export function scorePool(
   // Liquidity depth (unknown takes the worst observed tier, never credit)
   if (liq == null || liq < 0) {
     unknowns.push("liquidity");
-    add("Liquidity depth", 15, "Liquidity not reported by Hookit — treated as unknown, not as deep.");
+    add("Liquidity depth", 15, "Liquidity not reported by Hookit, treated as unknown, not as deep.");
     flags.push("Liquidity not reported");
   } else {
     const liqPts = liq >= 100_000 ? -8 : liq >= 50_000 ? -6 : liq >= 20_000 ? -4
@@ -224,7 +224,7 @@ export function scorePool(
   if (mcap == null || mcap < 0 || liq == null) {
     if (mcap == null || mcap < 0) unknowns.push("market cap");
     add("Market cap / liquidity", 12,
-      "Market cap or liquidity not reported, so the mismatch cannot be checked — no credit given.");
+      "Market cap or liquidity not reported, so the mismatch cannot be checked, no credit given.");
     if (mcap == null || mcap < 0) flags.push("Market cap not reported");
   } else {
     ratio = liq > 0 ? mcap / liq : 999;
@@ -239,7 +239,7 @@ export function scorePool(
   // Activity
   if (vol == null || vol < 0) {
     unknowns.push("24h volume");
-    add("24h volume", 9, "24h volume not reported — treated as unknown, not as active.");
+    add("24h volume", 9, "24h volume not reported, treated as unknown, not as active.");
   } else {
     const volPts = vol >= 100_000 ? -6 : vol >= 25_000 ? -4 : vol >= 5_000 ? -3
       : vol >= 1_000 ? -1 : vol >= 100 ? 0 : vol > 0 ? 4 : 9;
@@ -258,7 +258,7 @@ export function scorePool(
   // Age
   if (launchedAt == null || launchedAt <= 0) {
     unknowns.push("launch time");
-    add("Age", 6, "Launch time not reported — survival cannot be credited.");
+    add("Age", 6, "Launch time not reported, survival cannot be credited.");
   } else {
     const ageH = Math.max(0, (nowSec - launchedAt) / 3600);
     const agePts = ageH < 1 ? 9 : ageH < 6 ? 6 : ageH < 24 ? 3 : ageH < 72 ? 1
@@ -330,7 +330,7 @@ export function scorePool(
   // Creator history (unknown creator never gets first-launch credit)
   if (creatorLaunches == null) {
     unknowns.push("creator wallet");
-    add("Creator history", 4, "Creator wallet not reported — history cannot be checked.");
+    add("Creator history", 4, "Creator wallet not reported, history cannot be checked.");
     flags.push("Creator not reported");
   } else {
     const serialPts = creatorLaunches <= 1 ? -2 : creatorLaunches <= 3 ? 0
