@@ -86,7 +86,7 @@ details.is-group .is-group-links a{min-height:44px}
 .is-motion:hover{border-color:#ceafff}
 .is-motion:focus-visible{outline:3px solid #8751fa;outline-offset:3px}
 @media(min-width:791px) and (max-width:980px){.is-solid{font-size:14px;gap:7px;padding:0 14px}.is-header nav{gap:20px}}
-@media(max-width:1040px){.is-header nav{gap:20px}}
+@media(max-width:1240px){.is-header nav{gap:18px}.is-solid{display:none}}
 @media(max-width:790px){
  .is-header{height:68px;padding:0 18px}
  .is-brand{font-size:20px}
