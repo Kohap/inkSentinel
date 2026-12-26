@@ -33,7 +33,7 @@ const SESSION_ACTIONS = new Set([
   "setAlertPrefs", "saveAlertRule", "setAlertRulePaused",
   "deleteAlertRule", "testAlertRule", "markAlertsRead", "saveReport",
   "listReports", "getReport", "deleteReport", "getAccount",
-  "exportMyData", "deleteMyData", "signOut", "changePassword",
+  "exportMyData", "deleteMyData", "signOut",
 ]);
 
 async function callAction(
@@ -73,7 +73,7 @@ type ActionName =
   | "deleteAlertRule" | "testAlertRule" | "markAlertsRead"
   | "getDataHealth" | "getCreator" | "reportMarkdown" | "saveReport"
   | "listReports" | "getReport" | "deleteReport"
-  | "signOut" | "privyLogin" | "changePassword" | "getAccount" | "setAccountsEnabled"
+  | "signOut" | "privyLogin" | "getAccount" | "setAccountsEnabled"
   | "exportMyData" | "deleteMyData" | "getTokenLogos";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type ActionClient = Record<ActionName, (args?: Record<string, unknown>) => Promise<any>>;

@@ -4,16 +4,12 @@
 // token (see api.ts) that sign-out revokes. Guests browse read-only.
 // The account panel below also serves existing visitor accounts.
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 import { usePrivy } from "@privy-io/react-auth";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { actionFields } from "./fieldsShim";
-import { CircleUserRound, Eye, EyeOff, X } from "lucide-react";
-import type { Actions } from "./contract";
+import { CircleUserRound, X } from "lucide-react";
 import { api, setSessionToken } from "./api";
 import type { Navigate } from "./InkShell";
-
-const FIELDS = actionFields<Actions>();
 
 function downloadJson(filename: string, text: string) {
   const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
@@ -29,11 +25,6 @@ function downloadJson(filename: string, text: string) {
 const itemCls =
   "flex min-h-11 w-full items-center rounded-lg px-3 text-left text-sm " +
   "text-[var(--text)] transition-colors duration-150 hover:bg-[var(--hover-bg)]";
-
-const inputCls =
-  "min-h-11 w-full rounded-lg border border-[var(--border-strong)] " +
-  "bg-[var(--field)] px-3 text-[15px] text-[var(--text)] " +
-  "placeholder:text-[var(--faint)]";
 
 function usePrivateCacheReset() {
   const queryClient = useQueryClient();
@@ -59,7 +50,6 @@ export function AccountMenu({ go, onToast, onSignIn }: {
   const privy = usePrivy();
   const [open, setOpen] = useState(false);
   const [confirm, setConfirm] = useState<"enable" | "disable" | "delete" | null>(null);
-  const [changingPassword, setChangingPassword] = useState(false);
   const wrapRef = useRef<HTMLSpanElement>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
 
@@ -224,10 +214,6 @@ export function AccountMenu({ go, onToast, onSignIn }: {
           {isVisitor && (
             <>
               <button type="button" role="menuitem" className={itemCls}
-                onClick={() => { setOpen(false); setChangingPassword(true); }}>
-                Change password
-              </button>
-              <button type="button" role="menuitem" className={itemCls}
                 disabled={signOut.isPending}
                 onClick={() => signOut.mutate()}>
                 {signOut.isPending ? "Signing out…" : "Sign out"}
@@ -306,12 +292,6 @@ export function AccountMenu({ go, onToast, onSignIn }: {
           )}
         </span>
       )}
-      {changingPassword && (
-        <ChangePasswordDialog
-          onClose={() => setChangingPassword(false)}
-          onToast={onToast}
-        />
-      )}
     </span>
   );
 }
@@ -353,47 +333,6 @@ function DialogShell({ title, onClose, children }: {
         </div>
         {children}
       </div>
-    </div>
-  );
-}
-
-function PasswordField({ label, value, onChange, autoComplete, fieldProps }: {
-  label: string;
-  value: string;
-  onChange: (v: string) => void;
-  autoComplete: string;
-  fieldProps: Record<string, unknown>;
-}) {
-  const [show, setShow] = useState(false);
-  const id = `pw-${label.replace(/\s+/g, "-").toLowerCase()}`;
-  return (
-    <div>
-      <label htmlFor={id} className="mb-1.5 block text-sm font-medium">
-        {label}
-      </label>
-      <span className="relative block">
-        <input
-          {...fieldProps}
-          id={id}
-          aria-label={label}
-          type={show ? "text" : "password"}
-          autoComplete={autoComplete}
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          className={`${inputCls} pr-12`}
-        />
-        <button
-          type="button"
-          aria-label={show ? "Hide password" : "Show password"}
-          aria-pressed={show}
-          onClick={() => setShow(!show)}
-          className="absolute right-1 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full text-[var(--dim)] transition-colors duration-150 hover:bg-[var(--hover-bg)]"
-        >
-          {show
-            ? <EyeOff className="h-[18px] w-[18px]" aria-hidden />
-            : <Eye className="h-[18px] w-[18px]" aria-hidden />}
-        </button>
-      </span>
     </div>
   );
 }
@@ -470,72 +409,3 @@ export function SignInDialog({ open, onClose, onToast }: {
   );
 }
 
-function ChangePasswordDialog({ onClose, onToast }: {
-  onClose: () => void;
-  onToast: (msg: string) => void;
-}) {
-  const [current, setCurrent] = useState("");
-  const [next, setNext] = useState("");
-  const [error, setError] = useState("");
-  const change = useMutation({
-    mutationFn: () => api.changePassword({
-      currentPassword: current, newPassword: next,
-    }),
-    onSuccess: () => {
-      onToast("Password changed. Your other browsers were signed out.");
-      onClose();
-    },
-    onError: (e) => setError(
-      e instanceof Error && e.message
-        ? e.message
-        : "Password change failed. Try again.",
-    ),
-  });
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    if (change.isPending) return;
-    if (!current) { setError("Enter your current password."); return; }
-    if (next.length < 10) {
-      setError("Use at least 10 characters for the new password.");
-      return;
-    }
-    setError("");
-    change.mutate();
-  };
-  return (
-    <DialogShell title="Change password" onClose={onClose}>
-      <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
-        Other browsers signed in to this account will be signed out.
-        This browser stays signed in.
-      </p>
-      <form onSubmit={submit} className="mt-4 space-y-3" noValidate>
-        <PasswordField
-          label="Current password"
-          value={current}
-          onChange={setCurrent}
-          autoComplete="current-password"
-          fieldProps={FIELDS.changePassword.currentPassword}
-        />
-        <PasswordField
-          label="New password"
-          value={next}
-          onChange={setNext}
-          autoComplete="new-password"
-          fieldProps={FIELDS.changePassword.newPassword}
-        />
-        {error && (
-          <p role="alert" className="text-sm font-medium text-[var(--red)]">
-            {error}
-          </p>
-        )}
-        <button
-          type="submit"
-          disabled={change.isPending}
-          className="min-h-11 w-full rounded-full bg-[var(--solid-bg)] px-5 text-sm font-medium text-[var(--solid-fg)] transition-colors duration-150 hover:bg-[var(--solid-hover)] disabled:opacity-60"
-        >
-          {change.isPending ? "Changing…" : "Change password"}
-        </button>
-      </form>
-    </DialogShell>
-  );
-}
