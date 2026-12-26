@@ -170,9 +170,9 @@ export function AccountMenu({ go, onToast, onSignIn }: {
   const isVisitor = a.state === "visitor";
   const hasAccount = isVisitor || a.state === "signed-in"
     || a.state === "read-only" || a.state === "legacy-owner";
-  const label = isVisitor ? a.email : a.name || "Account";
+  const label = isVisitor ? "Account" : a.name || "Account";
   const statusLine = isVisitor
-    ? `${a.email} — your watchlist, notes, alerts and reports are private to this account.`
+    ? "Your watchlist, notes, alerts and reports are private to this account."
     : a.state === "legacy-owner"
       ? "Owner of this Space. Personal accounts are off."
       : a.state === "read-only"
