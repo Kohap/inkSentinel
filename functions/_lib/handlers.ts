@@ -184,7 +184,7 @@ function overlayLaunch(row: LaunchRow, points: SnapshotPoint[]): LaunchOverlay {
   }
   const effective = stability.effectiveLiquidity;
   const note = ` Reported liquidity ${usd(reported)} is unstable/unverified`
-    + ` (${stability.candidateRun} of ${stability.required} consecutive snapshots at the new level);`
+    + ` (${stability.candidateRun} candidate snapshot${stability.candidateRun === 1 ? "" : "s"} at the new level; acceptance needs ${stability.required} in-tolerance snapshots at dense cadence);`
     + ` scored on ${usd(effective)}, the last stable verified / conservative level.`;
   const flags = base.flags.includes("Liquidity unstable (unverified)")
     ? base.flags
