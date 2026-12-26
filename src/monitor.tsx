@@ -588,8 +588,8 @@ function PrefsForm({ prefs }: { prefs: Alerts["prefs"] }) {
         exactly −30%. Alerts appear here only, InkSentinel sends no email
         or push notifications. A liquidity move that contradicts a stable
         market is held unverified instead of alerting until following
-        snapshots confirm the new level (3 consecutive when liquidity
-        has been oscillating); it is labelled in the launch timeline.
+        snapshots confirm the new level (3 in-tolerance snapshots at
+        dense cadence); it is labelled in the launch timeline.
         Editing thresholds never rewrites earlier events.
       </p>
       <div className="mt-4 grid gap-4 sm:grid-cols-2">
@@ -1645,8 +1645,8 @@ export function AlertsPage({ onOpen, onScan, onToast }: {
                     Reported liquidity moved sharply while the market stayed
                     broadly stable. InkSentinel holds this as unverified
                     until following snapshots confirm or reverse it
-                    (3 consecutive at the new level when liquidity has
-                    been oscillating).
+                    (3 in-tolerance snapshots at dense cadence at the
+                    new level).
                   </p>
                 )}
                 {testRule.data.matched.length > 0 && (

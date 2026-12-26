@@ -838,7 +838,7 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
                   {usd(launch.reportedLiquidity)}, which is not treated as verified fact
                   and does not improve the score. Showing and scoring{" "}
                   {displayAmount(launch, "liquidity")}, the last stable verified level,
-                  until a new level is confirmed by consecutive snapshots.</span>
+                  until a new level is confirmed by 3 in-tolerance snapshots at dense cadence.</span>
                 </p>
               )}
               {ratio != null && ratio >= 20 && (
@@ -1777,7 +1777,7 @@ function WeightsPage({ onScan, onToken, version }: {
             <li><span className="font-semibold text-[var(--text)]">All scored fields present</span>, every scored field was reported.</li>
             <li><span className="font-semibold text-[var(--text)]">Partial assessment</span>, some non-critical fields are missing and listed.</li>
             <li><span className="font-semibold text-[var(--text)]">Insufficient data</span>, market cap, liquidity, hook settings or the effective fee could not be established. The index is floored at 60 so missing evidence never looks calm.</li>
-            <li><span className="font-semibold text-[var(--text)]">Unverified liquidity moves</span>, if reported liquidity halves or doubles between snapshots while market cap and 24h activity stay broadly stable, the move is labelled unverified in the timeline and its collapse alert and index jump are held until following snapshots confirm the new level. When recent snapshots already flip-flopped between levels, or the prior level itself held for 3 or more snapshots, a new level needs 3 consecutive snapshots within tolerance, with no return to the prior level in between, before it is accepted; two inflated prints never supersede a stable run. While liquidity is unstable, board, detail, score breakdown and reports show and score the last stable verified level (or the conservative lower recent level), flag the reported figure as unverified, and exclude unverified points from the timeline chart and report ranges while keeping them listed as evidence. A level that holds for the required run with a stable market is treated as a data correction, not an exit; a level that holds while the market falls with it still alerts as a collapse.</li>
+            <li><span className="font-semibold text-[var(--text)]">Unverified liquidity moves</span>, if reported liquidity halves or doubles between snapshots while market cap and 24h activity stay broadly stable, the move is labelled unverified in the timeline and its collapse alert and index jump are held until following snapshots confirm the new level. A new level is accepted only after 3 in-tolerance snapshots at dense cadence (bucket gaps of at most 2, spanning at least 90 minutes), with no return to the prior level in between; sparse prints never supersede a stable run, however many accumulate. While liquidity is unstable, board, detail, score breakdown and reports show and score the last stable verified level (or the conservative lower recent level), flag the reported figure as unverified, and exclude unverified points from the timeline chart and report ranges while keeping them listed as evidence. A level that holds for the required run with a stable market is treated as a data correction, not an exit; a level that holds while the market falls with it still alerts as a collapse.</li>
           </ul>
         </div>
       </Panel>
