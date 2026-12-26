@@ -181,28 +181,6 @@ export class Db {
     return { status: res.status, data };
   }
 
-  async signUp(email: string, password: string): Promise<{
-    accessToken: string | null;
-    email: string;
-  }> {
-    const { status, data } = await this.authRequest("/signup", {
-      method: "POST",
-      body: JSON.stringify({ email, password }),
-    });
-    if (status >= 400 || !data) {
-      const msg = String(data?.msg ?? data?.message ?? "");
-      if (/already|exists|registered/i.test(msg)) {
-        throw new Error("An account with this email already exists. Sign in instead.");
-      }
-      throw new Error(msg || "Sign-up failed. Try again.");
-    }
-    const user = (data.user ?? data) as Record<string, unknown>;
-    return {
-      accessToken: typeof data.access_token === "string" ? data.access_token : null,
-      email: String(user.email ?? email),
-    };
-  }
-
   async signIn(email: string, password: string): Promise<{
     accessToken: string;
     email: string;
@@ -212,7 +190,7 @@ export class Db {
       { method: "POST", body: JSON.stringify({ email, password }) },
     );
     if (status >= 400 || !data || typeof data.access_token !== "string") {
-      throw new Error("Email or password is incorrect.");
+      throw new Error("Account setup failed.");
     }
     const user = (data.user ?? {}) as Record<string, unknown>;
     return {
@@ -240,26 +218,9 @@ export class Db {
     const res = await fetch(`${this.base}/auth/v1/admin/users/${userId}`, {method:"PUT",signal:AbortSignal.timeout(20000),headers:this.headers(),body:JSON.stringify({password})});
     if(!res.ok) throw new Error("Account setup failed.");
   }
-  async recoverPassword(email: string): Promise<void> {
-    await this.authRequest("/recover", {
-      method: "POST",
-      body: JSON.stringify({ email, redirect_to: "https://inksentinel.xyz/" }),
-    });
-  }
-
   async signOut(accessToken: string): Promise<void> {
     await this.authRequest("/logout", { method: "POST" }, accessToken)
       .catch(() => undefined);
-  }
-
-  async changePassword(accessToken: string, password: string): Promise<void> {
-    const { status, data } = await this.authRequest("/user", {
-      method: "PUT",
-      body: JSON.stringify({ password }),
-    }, accessToken);
-    if (status >= 400) {
-      throw new Error(String(data?.msg ?? data?.message ?? "Password change failed."));
-    }
   }
 
   /** Admin delete (service role): removes the Auth user; private

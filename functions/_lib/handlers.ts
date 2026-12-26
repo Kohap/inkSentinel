@@ -969,26 +969,6 @@ async function getTokenLogos(ctx: Ctx, args: Args) {
 
 // ------------------------------------------------------------ auth + account
 
-function normalizeEmail(raw: unknown): string {
-  return String(raw ?? "").trim().toLowerCase();
-}
-
-function checkEmailPassword(email: string, password: string): void {
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
-    throw new Error("Enter a valid email address.");
-  }
-  if (password.length < 10 || password.length > 128) {
-    throw new Error("Use a password of 10 to 128 characters, a short phrase you can remember works well.");
-  }
-  if (password.toLowerCase().includes(email.split("@")[0] ?? "\0")) {
-    throw new Error("Do not use your email name in your password.");
-  }
-}
-
-async function signUp() { throw new Error("Email password sign-in is retired. Use wallet or email code."); }
-async function signIn() { throw new Error("Email password sign-in is retired. Use wallet or email code."); }
-
-
 const PRIVY_APP_ID = "cmy2swlfr00wy0gjs0oxfizzs";
 function b64u(x:string){return Uint8Array.from(atob(x.replace(/-/g,"+").replace(/_/g,"/").padEnd(Math.ceil(x.length/4)*4,"=")),c=>c.charCodeAt(0));}
 async function verifyPrivy(token:string){
@@ -1018,23 +998,8 @@ async function privyLogin(ctx:Ctx,args:Args){
   const result=await ctx.db.signIn(email,password);
   return {sessionToken:result.accessToken,email:"Privy account"};
 }
-async function recoverPassword() { return { ok: true }; }
-
 async function signOut(ctx: Ctx) {
   if (ctx.sessionToken) await ctx.db.signOut(ctx.sessionToken);
-  return { ok: true };
-}
-
-async function changePassword(ctx: Ctx, args: Args) {
-  const user = requireUser(ctx);
-  void user;
-  const current = String(args.currentPassword ?? "");
-  const next = String(args.newPassword ?? "");
-  checkEmailPassword(ctx.user!.email, next);
-  // Verify the current password by signing in again; never trust the
-  // session alone for a credential change.
-  await ctx.db.signIn(ctx.user!.email, current);
-  await ctx.db.changePassword(ctx.sessionToken!, next);
   return { ok: true };
 }
 
@@ -1783,12 +1748,8 @@ const HANDLERS: Record<string, (ctx: Ctx, args: Args) => Promise<unknown>> = {
   listReports: (ctx) => listReports(ctx),
   getReport,
   deleteReport,
-  signUp,
-  signIn,
-  recoverPassword,
   privyLogin,
   signOut: (ctx) => signOut(ctx),
-  changePassword,
   getAccount: (ctx) => getAccount(ctx),
   setAccountsEnabled: () => setAccountsEnabled(),
   exportMyData: (ctx) => exportMyData(ctx),
