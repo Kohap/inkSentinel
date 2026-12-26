@@ -978,7 +978,7 @@ function checkEmailPassword(email: string, password: string): void {
     throw new Error("Enter a valid email address.");
   }
   if (password.length < 10 || password.length > 128) {
-    throw new Error("Use a password of 10 to 128 characters — a short phrase you can remember works well.");
+    throw new Error("Use a password of 10 to 128 characters, a short phrase you can remember works well.");
   }
   if (password.toLowerCase().includes(email.split("@")[0] ?? "\0")) {
     throw new Error("Do not use your email name in your password.");
@@ -1338,7 +1338,7 @@ async function getAlerts(ctx: Ctx) {
           }] : []),
           {
             label: "Latest observed risk index",
-            before: "—", after: `${launch.score} (${launch.band})`,
+            before: "-", after: `${launch.score} (${launch.band})`,
           },
         ],
       });
