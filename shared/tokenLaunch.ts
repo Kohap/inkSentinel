@@ -3,8 +3,10 @@
 // shared by client rendering, server projection and tests.
 //
 // Fail-closed rules:
-// - Starts PENDING: no launch date, countdown numbers hidden, no contract,
-//   no listing, every financial switch off (see token-staging server lane).
+// - PENDING is the fallback: no launch date, countdown numbers hidden, no
+//   contract, no listing, every financial switch off (token-staging lane).
+// - The shipped record is SCHEDULED (owner-approved 2026-12-27): countdown
+//   to Tue 2026-12-29 19:00 UTC, still no contract/listing/switches.
 // - A timestamp NEVER authorizes anything. Reaching zero only moves the
 //   display to VERIFYING. LIVE requires explicit owner approval of a
 //   verified contract, network, deployment transaction and Hookit listing
@@ -51,6 +53,21 @@ export const PENDING_LAUNCH_CONFIG: LaunchConfig = {
     additionalHookTax: "0%", network: "Ink", launchPlatform: "Hookit",
     proHold: "25,000", burnPerReport: "250", firstReportMinimum: "25,250",
   },
+};
+
+/**
+ * Shipped launch record, revision 4. Owner approved scheduling the
+ * countdown on 2026-12-27 for Tuesday 2026-12-29 19:00 UTC
+ * (20:00 WAT). Scheduling authorizes nothing financial: verifiedLive
+ * stays false, contract/listing stay null, Copy CA / Buy stay disabled,
+ * and reaching zero only enters VERIFYING (see deriveLaunchDisplay).
+ */
+export const SCHEDULED_LAUNCH_CONFIG: LaunchConfig = {
+  ...structuredClone(PENDING_LAUNCH_CONFIG),
+  revision: 4,
+  state: "scheduled",
+  launchAtUtcMs: 1_798_570_800_000, // 2026-12-29T19:00:00Z
+  countdownVisible: true,
 };
 
 const ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;

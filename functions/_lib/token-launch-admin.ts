@@ -5,7 +5,7 @@
 // persist {config, audit} atomically. A timestamp alone can never move
 // the config to live: that transition demands verified identity evidence.
 import {
-  PENDING_LAUNCH_CONFIG, launchConfigErrors,
+  PENDING_LAUNCH_CONFIG, SCHEDULED_LAUNCH_CONFIG, launchConfigErrors,
   type LaunchConfig, type LaunchState,
 } from "../../shared/tokenLaunch";
 
@@ -21,6 +21,22 @@ export interface LaunchAdminRecord {
 }
 export const PENDING_LAUNCH_RECORD: LaunchAdminRecord = {
   config: PENDING_LAUNCH_CONFIG, audit: [], previous: null,
+};
+
+/**
+ * Current shipped record: countdown scheduled by the owner on
+ * 2026-12-27 for Tue 2026-12-29 19:00 UTC. Previous pending config is
+ * kept for one-step rollback. No contract, listing or financial switch
+ * is authorized by this schedule.
+ */
+export const CURRENT_LAUNCH_RECORD: LaunchAdminRecord = {
+  config: SCHEDULED_LAUNCH_CONFIG,
+  previous: structuredClone(PENDING_LAUNCH_CONFIG),
+  audit: [{
+    revision: 4, actorId: "owner", at: 1_798_394_363_000,
+    action: "launch-change", from: "pending", to: "scheduled",
+    note: "Owner approved countdown Tue 2026-12-29 19:00 UTC; switches off, no contract.",
+  }],
 };
 
 export interface LaunchAdminCtx {

@@ -26,7 +26,7 @@ import { heartbeatStatus, liquidityProvenance, publicationIdentity } from "../..
 import { unifyRegistries, guardedTransition } from "./token-host";
 import { tokenUtilityEnabled, PRO_BENEFITS } from "./token-utility";
 import { alertOutboxEnabled, idempotencyKey, selectFreshAlertEvents } from "./alert-outbox";
-import { PENDING_LAUNCH_RECORD, publicLaunchConfig } from "./token-launch-admin";
+import { CURRENT_LAUNCH_RECORD, publicLaunchConfig } from "./token-launch-admin";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Row = Record<string, any>;
@@ -2015,11 +2015,12 @@ async function deleteMyData(ctx: Ctx) {
 
 // ------------------------------------------- pre-launch token config
 /** Public, read-only launch config + server clock for countdown sync.
- *  Staging record starts PENDING (no date/contract/listing); candidate
- *  identity never leaks through publicLaunchConfig. Core scanner reads
- *  never depend on this action. */
+ *  Current record is SCHEDULED (owner-approved countdown to Tue
+ *  2026-12-29 19:00 UTC) with no contract/listing and every financial
+ *  switch off; candidate identity never leaks through
+ *  publicLaunchConfig. Core scanner reads never depend on this action. */
 async function getTokenLaunch() {
-  return { config: publicLaunchConfig(PENDING_LAUNCH_RECORD), serverNowMs: Date.now() };
+  return { config: publicLaunchConfig(CURRENT_LAUNCH_RECORD), serverNowMs: Date.now() };
 }
 
 // ------------------------------------------------- sentinel pro (pending)

@@ -1,17 +1,20 @@
 // Pre-launch token experience: countdown states, backend time sync,
-// admin model, and placement/copy pins. Simulated timestamps only; the
-// shipped config stays PENDING with no date and no contract.
+// admin model, and placement/copy pins. Shipped config is SCHEDULED
+// (owner-approved Tue 2026-12-29 19:00 UTC) with no contract/listing
+// and every financial switch off; PENDING remains the fallback.
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  PENDING_LAUNCH_CONFIG, calendarLinks, countdownParts,
-  deriveLaunchDisplay, estimateServerNow, launchConfigErrors,
-  serverOffsetMs, type LaunchConfig,
+  PENDING_LAUNCH_CONFIG, SCHEDULED_LAUNCH_CONFIG, calendarLinks,
+  countdownParts, deriveLaunchDisplay, estimateServerNow,
+  launchConfigErrors, launchDateLabel, serverOffsetMs,
+  type LaunchConfig,
 } from "../shared/tokenLaunch";
 import {
-  PENDING_LAUNCH_RECORD, applyLaunchChange, emergencyPauseLaunch,
-  publicLaunchConfig, rollbackLaunch, type LaunchAdminCtx,
+  CURRENT_LAUNCH_RECORD, PENDING_LAUNCH_RECORD, applyLaunchChange,
+  emergencyPauseLaunch, publicLaunchConfig, rollbackLaunch,
+  type LaunchAdminCtx,
 } from "../functions/_lib/token-launch-admin";
 
 const root = join(import.meta.dir, "..");
@@ -37,6 +40,39 @@ describe("countdown states", () => {
     expect(PENDING_LAUNCH_CONFIG.launchAtUtcMs).toBeNull();
     expect(PENDING_LAUNCH_CONFIG.contract).toBeNull();
     expect(PENDING_LAUNCH_CONFIG.listingUrl).toBeNull();
+  });
+
+  test("shipped config: scheduled Tue 2026-12-29 19:00 UTC, switches off, no CA", () => {
+    const c = SCHEDULED_LAUNCH_CONFIG;
+    expect(c.revision).toBe(4);
+    expect(c.state).toBe("scheduled");
+    expect(c.launchAtUtcMs).toBe(Date.UTC(2026, 11, 29, 19, 0, 0));
+    expect(new Date(c.launchAtUtcMs!).toISOString()).toBe("2026-12-29T19:00:00.000Z");
+    expect(launchDateLabel(c.launchAtUtcMs!)).toContain("29 December 2026");
+    expect(c.countdownVisible).toBe(true);
+    expect(c.verifiedLive).toBe(false);
+    expect(c.contract).toBeNull();
+    expect(c.listingUrl).toBeNull();
+    expect(launchConfigErrors(c)).toEqual([]);
+    const before = Date.UTC(2026, 11, 27, 18, 0, 0);
+    const d = deriveLaunchDisplay(c, before);
+    expect(d.state).toBe("scheduled");
+    expect(d.parts).toEqual({ days: 2, hours: 1, minutes: 0, seconds: 0, totalSeconds: 176_400 });
+    expect(d.showCalendar).toBe(true);
+    expect(d.actionsEnabled).toBe(false);
+    expect(calendarLinks(c, before)?.ics).toContain("DTSTART:20261229T190000Z");
+    // Zero enters verifying, never live; actions stay off.
+    const atZero = deriveLaunchDisplay(c, c.launchAtUtcMs!);
+    expect(atZero.state).toBe("verifying");
+    expect(atZero.actionsEnabled).toBe(false);
+    // Public projection of the shipped record carries no identity.
+    const pub = publicLaunchConfig(CURRENT_LAUNCH_RECORD);
+    expect(pub).toMatchObject({
+      revision: 4, state: "scheduled", countdownVisible: true,
+      verifiedLive: false, contract: null, listingUrl: null,
+    });
+    expect(CURRENT_LAUNCH_RECORD.previous?.state).toBe("pending");
+    expect(CURRENT_LAUNCH_RECORD.audit).toHaveLength(1);
   });
 
   test("scheduled: parts from approved UTC instant, calendar offered", () => {
@@ -186,9 +222,9 @@ describe("placement and copy", () => {
     for (const w of ["900px", "640px", "380px"]) expect(pageCss).toContain(w);
   });
 
-  test("backend sync action is read-only pending; admin panel owner-gated", () => {
+  test("backend sync action serves scheduled record; admin panel owner-gated", () => {
     expect(handlers).toContain("getTokenLaunch");
-    expect(handlers).toContain("publicLaunchConfig(PENDING_LAUNCH_RECORD)");
+    expect(handlers).toContain("publicLaunchConfig(CURRENT_LAUNCH_RECORD)");
     expect(page).toContain("if (!isAdmin) return null;");
     expect(page).toContain("Emergency pause");
     expect(page).toContain("Report contract status");
