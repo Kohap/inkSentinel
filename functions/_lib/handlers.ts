@@ -7,7 +7,7 @@
 // modules, unchanged.
 
 import {
-  SCORING_VERSION, bandFor, isEvmAddress, scorePool,
+  HKT_DEPTH_FLAG, SCORING_VERSION, bandFor, isEvmAddress, scorePool,
   type Factor, type PoolInput,
 } from "../../shared/scoring";
 import {
@@ -25,7 +25,7 @@ import { classifySignal, OFFICIAL_TOKEN_DEFAULT } from "../../shared/radar";
 import { heartbeatStatus, liquidityProvenance, publicationIdentity } from "../../shared/provenance";
 import { unifyRegistries, guardedTransition } from "./token-host";
 import { tokenUtilityEnabled, PRO_BENEFITS } from "./token-utility";
-import { alertOutboxEnabled, idempotencyKey } from "./alert-outbox";
+import { alertOutboxEnabled, idempotencyKey, selectFreshAlertEvents } from "./alert-outbox";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Row = Record<string, any>;
@@ -169,13 +169,24 @@ function poolFromRow(row: LaunchRow, liquidity: number): PoolInput {
   };
 }
 
+// Stored rows scored before the 2026-12-27 HKT depth-scope label
+// carry the vaguer "Exotic pair (HKT)" flag (or none, if the flag
+// set predates it). Relabel on read so board, detail and reports
+// state the scope before the next refresh rewrites the row. Points
+// and score are untouched.
+function relabelFlags(row: LaunchRow, flags: string[]): string[] {
+  if (row.quoteAsset !== "HKT") return flags;
+  const out = flags.filter((f) => f !== "Exotic pair (HKT)");
+  return out.includes(HKT_DEPTH_FLAG) ? out : [...out, HKT_DEPTH_FLAG];
+}
+
 function overlayLaunch(row: LaunchRow, points: SnapshotPoint[]): LaunchOverlay {
   const base: LaunchOverlay = {
     liquidity: row.liquidity,
     reportedLiquidity: row.reportedLiquidity > 0
       ? row.reportedLiquidity : row.liquidity,
     liquidityUnstable: row.liquidityUnstable,
-    score: row.score, band: row.band, flags: row.flags,
+    score: row.score, band: row.band, flags: relabelFlags(row, row.flags),
     breakdown: row.breakdown,
   };
   if (points.length === 0) return base;
@@ -286,7 +297,7 @@ function toLaunch(row: LaunchRow, watched: Set<string>, overlay?: LaunchOverlay)
     unknowns: row.unknowns, scoringVersion: row.scoringVersion,
     hooks: row.hooks, score: overlay?.score ?? row.score,
     band: overlay?.band ?? row.band,
-    flags: overlay?.flags ?? row.flags,
+    flags: overlay?.flags ?? relabelFlags(row, row.flags),
     creatorLaunches: row.creatorLaunches,
     watched: watched.has(row.address),
     liquidityProvenance: liquidityProvenance({
@@ -1392,11 +1403,18 @@ async function getAlerts(ctx: Ctx) {
   }
 
   const grouped = groupEvents(alerts);
-  void enqueueAlertOutbox(ctx, user.id, grouped.map((g) => g.key));
   const readRows = await ctx.db.selectAll<Row>(
     "alert_reads", `select=event_key&${eq("user_id", user.id)}`,
   );
   const readKeys = new Set(readRows.map((r) => String(r.event_key)));
+  // Anti-backfill: grouped covers 14 days of history on every poll, so
+  // only fresh, still-unread events may enter the outbox. Turning the
+  // switch on (or returning after an absence) must not deliver history;
+  // older events remain visible in the feed/history below.
+  void enqueueAlertOutbox(
+    ctx, user.id,
+    selectFreshAlertEvents(grouped.filter((g) => !readKeys.has(g.key)), nowSec),
+  );
   const withRead = grouped.map((g) => ({ ...g, read: readKeys.has(g.key) }));
   const today = withRead.filter((g) => g.at >= dayStartUtc);
   const liveRules = rules.filter((r) => r.deletedAt == null);
@@ -1855,15 +1873,23 @@ async function tokenAdminTransition(ctx: Ctx, args: Args) {
 }
 
 /** Durable alert enqueue; no-op unless the outbox switch is on and
- *  the staging migration has run. In-app alerts remain the delivery. */
-async function enqueueAlertOutbox(ctx: Ctx, userId: string, eventKeys: string[]) {
-  if (!alertOutboxEnabled(ctx.env as Record<string, unknown>) || !eventKeys.length) return 0;
+ *  the staging migration has run. In-app alerts remain the delivery.
+ *  Callers must pass only fresh events (selectFreshAlertEvents): this
+ *  inserts pending rows, so replaying history here would backfill. */
+async function enqueueAlertOutbox(
+  ctx: Ctx, userId: string, events: { key: string; at: number }[],
+) {
+  if (!alertOutboxEnabled(ctx.env as Record<string, unknown>) || !events.length) return 0;
   let inserted = 0;
-  for (const eventId of eventKeys.slice(0, 200)) {
+  for (const event of events.slice(0, 200)) {
+    const eventId = event.key;
     try {
       await ctx.db.insert("alert_outbox", {
         user_id: userId, rule_version: 1, event_id: eventId, channel: "in-app",
-        payload: { idempotencyKey: idempotencyKey(userId, 1, eventId, "in-app") },
+        payload: {
+          idempotencyKey: idempotencyKey(userId, 1, eventId, "in-app"),
+          eventAtMs: event.at * 1_000,
+        },
       });
       inserted++;
     } catch { /* duplicate or migration pending: in-app record already exists */ }

@@ -310,6 +310,25 @@ export interface LiquidityDiscontinuity {
 const DISC_MIN_PREV_LIQUIDITY = 10_000; // aggregation inflation matters at scale
 const DISC_MIN_MOVE_USD = 5_000;
 const DISC_MIN_CURR_LIQUIDITY = 1_000; // a drain to ~zero is a collapse, not a correction
+const DISC_RISE_RATIO = 1.5;
+const DISC_DROP_RATIO = 0.5;
+/* Cumulative-rise guard (2026-12-27 audit residual): steps each
+ * under 1.5x (100k -> 140k -> 196k) accumulated unheld, so the
+ * path to an inflated level mattered more than the level itself.
+ * A series crossing 1.5x of an anchor level within 48h, in steps
+ * each under 1.5x, now opens the same rise episode a single 1.5x
+ * step would: candidate points unverified, scoring capped at the
+ * last verified level, acceptance only via 24h sustained dense
+ * coverage (no FDV/volume corroboration shortcut, as for rises).
+ * The 48h window matches the history callers fetch; a slower ramp
+ * is indistinguishable from sustained growth in that window. The
+ * anchor keeps the $10k floor: launch pools start ~$5k and a
+ * gradual ramp from below $10k is still caught once a >=$10k
+ * anchor exists (9k -> 12.6k -> 17.6k -> 24.7k crosses 1.5x of
+ * 12.6k). A single jump from under $10k (9k -> 40k) remains
+ * exempt, as before: no live distribution data calibrates a lower
+ * floor against genuine early growth. */
+const CUMULATIVE_RISE_WINDOW_SEC = 48 * 3600;
 
 function ratioStable(prev: number, curr: number, lo: number, hi: number): boolean {
   return prev > 0 && curr / prev >= lo && curr / prev <= hi;
@@ -327,7 +346,8 @@ export function liquidityDiscontinuity(
   // (conservative), while holding a drop suppresses a collapse
   // alert. Observed HKT scope flips include a 1.8x intermediate
   // level ($308k -> $555k, 2026-12-26) that a 2x bar verified.
-  const direction = ratio <= 0.5 ? "drop" : ratio >= 1.5 ? "rise" : null;
+  const direction = ratio <= DISC_DROP_RATIO ? "drop"
+    : ratio >= DISC_RISE_RATIO ? "rise" : null;
   if (!direction) return null;
   if (direction === "drop" && curr.liquidity < DISC_MIN_CURR_LIQUIDITY) return null;
   if (direction === "rise") {
@@ -425,10 +445,18 @@ export function hookChanges(prev: SnapshotPoint, curr: SnapshotPoint): string[] 
 type DiscontinuityResolution =
   | "unverified" | "oscillation" | "correction" | "glitch" | "confirmed" | "suppress";
 
+/** A rise that crossed 1.5x of an earlier anchor level in steps
+ *  each under 1.5x, so no single transition was a discontinuity. */
+interface CumulativeRise {
+  anchorLiquidity: number; // level the 1.5x crossing is measured from
+  ratio: number; // curr / anchor liquidity at the crossing
+}
+
 interface EpisodeInfo {
   candidateRun: number; // candidate snapshots at the new level, any cadence
   required: number; // dense in-tolerance snapshots needed to accept it
   oscillation: boolean; // recent window already flip-flopped
+  cumulative?: CumulativeRise; // set when the rise accumulated in small steps
 }
 
 /**
@@ -481,31 +509,56 @@ function diffResolved(
     ? "between hourly snapshots"
     : `between snapshots ${gapHours} hours apart`;
 
-  const disc = liquidityDiscontinuity(prev, curr);
+  // A cumulative-rise episode starts on a step that is not itself
+  // a discontinuity; the episode carries the crossing so the event
+  // is labelled and the index move held exactly as for a jump.
+  const cumulative = episode?.cumulative;
+  const disc = liquidityDiscontinuity(prev, curr)
+    ?? (cumulative
+      ? { direction: "rise" as const, ratio: cumulative.ratio,
+          movePct: (cumulative.ratio - 1) * 100 }
+      : null);
   const held = forceHeld || (disc != null && resolution !== "confirmed");
   if (disc && held && resolution !== "suppress" && labelEpisode) {
-    const move = `${usd(prev.liquidity)} → ${usd(curr.liquidity)} (${disc.movePct >= 0 ? "+" : ""}${disc.movePct.toFixed(0)}%) ${between}`;
+    const move = cumulative
+      ? `cumulatively ${usd(cumulative.anchorLiquidity)} → ${usd(curr.liquidity)} (+${disc.movePct.toFixed(0)}%) in steps each under 1.5x, crossing at ${usd(prev.liquidity)} → ${usd(curr.liquidity)} ${between}`
+      : `${usd(prev.liquidity)} → ${usd(curr.liquidity)} (${disc.movePct >= 0 ? "+" : ""}${disc.movePct.toFixed(0)}%) ${between}`;
     const indexNote = curr.score !== prev.score
       ? ` The index move ${prev.score} → ${curr.score} is held with it.`
       : "";
     const runNote = episode
       ? ` ${episode.candidateRun} candidate snapshot${episode.candidateRun === 1 ? "" : "s"} at the new level so far; acceptance needs sustained in-tolerance coverage at dense cadence (24h for a rise).`
       : "";
-    const [title, detail] = resolution === "correction"
-      ? ["Liquidity level shift confirmed, treated as a data correction",
-        `Reported liquidity moved ${move} and following snapshots held the new level${episode ? ` across ${episode.candidateRun} captures at dense cadence` : ""}. The earlier figure looks like inflated aggregation, not an exit, so no collapse alert fired.${indexNote}`]
-      : resolution === "glitch"
-        ? ["Liquidity move reversed, treated as a data glitch",
-          `Reported liquidity moved ${move} then bounced back to the prior level before the new level was confirmed. No collapse alert fired.${indexNote}`]
-        : resolution === "oscillation"
-          ? ["Liquidity oscillating, new level unverified",
-            `Reported liquidity moved ${move} and recent snapshots already flip-flopped between levels. Held as unverified until ${episode?.required ?? 3} in-tolerance snapshots at dense cadence hold the new level with no return to the prior level; scoring and display use the last stable verified level meanwhile. No collapse alert fired.${runNote}${indexNote}`]
-          : ["Liquidity move unverified",
-            `Reported liquidity moved ${move} Held as unverified, no collapse alert until following snapshots confirm the new level; this may be a data correction.${runNote}${indexNote}`];
+    const [title, detail] = cumulative && resolution === "correction"
+      ? ["Cumulative liquidity rise confirmed",
+        `Reported liquidity rose ${move} and following snapshots held the new level${episode ? ` across ${episode.candidateRun} captures at dense cadence` : ""} for 24h, so the higher level is accepted. It was held unverified, scoring capped at the last stable verified level, until then.${indexNote}`]
+      : cumulative && resolution === "glitch"
+        ? ["Cumulative liquidity rise reversed, treated as a data glitch",
+          `Reported liquidity rose ${move} then bounced back to the prior level before the new level was confirmed. No collapse alert fired.${indexNote}`]
+        : cumulative && resolution === "oscillation"
+          ? ["Liquidity oscillating, cumulative rise unverified",
+            `Reported liquidity rose ${move} and recent snapshots already flip-flopped between levels. Held as unverified until sustained in-tolerance coverage at dense cadence holds the new level for 24h with no return to the prior level; scoring and display use the last stable verified level meanwhile. No collapse alert fired.${runNote}${indexNote}`]
+          : cumulative
+            ? ["Cumulative liquidity rise unverified",
+              `Reported liquidity rose ${move}. Held as unverified, scoring capped at the last stable verified level, until 24h of sustained in-tolerance coverage at dense cadence accepts the new level; a gradual scope flip must not improve the score step by step.${runNote}${indexNote}`]
+            : resolution === "correction"
+              ? ["Liquidity level shift confirmed, treated as a data correction",
+                `Reported liquidity moved ${move} and following snapshots held the new level${episode ? ` across ${episode.candidateRun} captures at dense cadence` : ""}. The earlier figure looks like inflated aggregation, not an exit, so no collapse alert fired.${indexNote}`]
+              : resolution === "glitch"
+                ? ["Liquidity move reversed, treated as a data glitch",
+                  `Reported liquidity moved ${move} then bounced back to the prior level before the new level was confirmed. No collapse alert fired.${indexNote}`]
+                : resolution === "oscillation"
+                  ? ["Liquidity oscillating, new level unverified",
+                    `Reported liquidity moved ${move} and recent snapshots already flip-flopped between levels. Held as unverified until ${episode?.required ?? 3} in-tolerance snapshots at dense cadence hold the new level with no return to the prior level; scoring and display use the last stable verified level meanwhile. No collapse alert fired.${runNote}${indexNote}`]
+                  : ["Liquidity move unverified",
+                    `Reported liquidity moved ${move} Held as unverified, no collapse alert until following snapshots confirm the new level; this may be a data correction.${runNote}${indexNote}`];
     events.push({
       ...base, kind: "unverified", severity: "info", title, detail,
       evidence: [
         { label: "Liquidity", before: usd(prev.liquidity), after: usd(curr.liquidity) },
+        ...(cumulative
+          ? [{ label: "Liquidity (cumulative)", before: usd(cumulative.anchorLiquidity), after: usd(curr.liquidity) }]
+          : []),
         { label: "Risk index", before: String(prev.score), after: String(curr.score) },
       ],
     });
@@ -705,19 +758,29 @@ const RISE_ACCEPT_MIN_POINTS = 12;
 function hasSustainedAcceptance(
   points: SnapshotPoint[], start: number, end: number,
 ): boolean {
-  if (end - start + 1 < RISE_ACCEPT_MIN_POINTS) return false;
-  const first = points[start]; const last = points[end];
-  if (!first || !last) return false;
-  if (last.capturedAt - first.capturedAt < RISE_ACCEPT_SPAN_SEC) return false;
-  for (let k = start; k < end; k++) {
-    const a = points[k]; const b = points[k + 1];
-    if (!a || !b) return false;
-    if (b.hourBucket - a.hourBucket < 1
-        || b.hourBucket - a.hourBucket > ACCEPT_MAX_BUCKET_GAP
-        || b.capturedAt - a.capturedAt <= 0
-        || b.capturedAt - a.capturedAt > ACCEPT_MAX_GAP_SEC) return false;
+  // Any maximal dense segment of the candidate run can accept: a
+  // sparse gap before a full 24h of dense in-tolerance coverage
+  // does not poison that coverage (the run is contiguous at the
+  // new level either way, with no return to the prior level).
+  let segmentStart = start;
+  for (let k = start; k <= end; k++) {
+    const a = points[k];
+    const b = points[k + 1];
+    const denseNext = k < end && a != null && b != null
+      && b.hourBucket - a.hourBucket >= 1
+      && b.hourBucket - a.hourBucket <= ACCEPT_MAX_BUCKET_GAP
+      && b.capturedAt - a.capturedAt > 0
+      && b.capturedAt - a.capturedAt <= ACCEPT_MAX_GAP_SEC;
+    if (denseNext) continue;
+    const first = points[segmentStart];
+    if (first && a
+        && k - segmentStart + 1 >= RISE_ACCEPT_MIN_POINTS
+        && a.capturedAt - first.capturedAt >= RISE_ACCEPT_SPAN_SEC) {
+      return true;
+    }
+    segmentStart = k + 1;
   }
-  return true;
+  return false;
 }
 
 /* Drop acceptance at sparse cadence: accepting a LOWER level is
@@ -778,6 +841,64 @@ interface DiscontinuityEpisode extends EpisodeInfo {
 }
 
 /**
+ * Cumulative rise crossing at points[i]: curr reaches 1.5x of an
+ * anchor level within the last 48h while prev was still under it,
+ * every step from anchor to curr under 1.5x (a bigger step is a
+ * pairwise episode of its own) and over 0.5x (a halving breaks the
+ * ramp; anchoring across a collapse would misread a recovery).
+ * The anchor may itself be an unverified candidate point: a ramp
+ * that keeps rising past a candidate run's tolerance must chain
+ * into a new episode, or the cap would jump to the inflated level.
+ * The most recent qualifying anchor wins, so the ramp narrated is
+ * the shortest one that crosses. Coverage-insufficient points
+ * break the ramp, as they bypass the pairwise guard.
+ */
+function cumulativeRise(
+  points: SnapshotPoint[], i: number,
+): CumulativeRise | null {
+  const prev = points[i - 1];
+  const curr = points[i];
+  if (!prev || !curr || curr.liquidity <= prev.liquidity) return null;
+  if (prev.coverage === "insufficient" || curr.coverage === "insufficient") {
+    return null;
+  }
+  for (let j = i - 2; j >= 0; j--) {
+    const anchor = points[j];
+    if (!anchor || anchor.coverage === "insufficient"
+        || anchor.liquidity < DISC_MIN_PREV_LIQUIDITY
+        || curr.capturedAt - anchor.capturedAt > CUMULATIVE_RISE_WINDOW_SEC
+        || curr.liquidity < anchor.liquidity * DISC_RISE_RATIO
+        || prev.liquidity >= anchor.liquidity * DISC_RISE_RATIO
+        || curr.liquidity - anchor.liquidity < DISC_MIN_MOVE_USD) {
+      continue;
+    }
+    let intact = true;
+    for (let k = j + 1; k <= i; k++) {
+      const a = points[k - 1];
+      const b = points[k];
+      if (!a || !b || !orderedAfter(a, b)
+          || b.coverage === "insufficient"
+          || a.liquidity <= 0 || b.liquidity <= 0) {
+        intact = false;
+        break;
+      }
+      const step = b.liquidity / a.liquidity;
+      if (step >= DISC_RISE_RATIO || step <= DISC_DROP_RATIO) {
+        intact = false;
+        break;
+      }
+    }
+    if (intact) {
+      return {
+        anchorLiquidity: anchor.liquidity,
+        ratio: curr.liquidity / anchor.liquidity,
+      };
+    }
+  }
+  return null;
+}
+
+/**
  * Analyse every liquidity-discontinuity episode in an ordered series.
  * Acceptance always needs 3 in-tolerance candidate snapshots at
  * dense cadence (hasDenseAcceptance), so a stable run is never
@@ -796,12 +917,20 @@ function analyzeEpisodes(points: SnapshotPoint[]): DiscontinuityEpisode[] {
   while (i < points.length) {
     const prev = points[i - 1];
     const curr = points[i];
-    if (!prev || !curr || !orderedAfter(prev, curr)
-        || !liquidityDiscontinuity(prev, curr)) {
+    if (!prev || !curr || !orderedAfter(prev, curr)) {
       i++;
       continue;
     }
-    const disc = liquidityDiscontinuity(prev, curr)!;
+    const pairwise = liquidityDiscontinuity(prev, curr);
+    const cumulative = pairwise ? null : cumulativeRise(points, i);
+    if (!pairwise && !cumulative) {
+      i++;
+      continue;
+    }
+    const disc: LiquidityDiscontinuity = pairwise ?? {
+      direction: "rise", ratio: cumulative!.ratio,
+      movePct: (cumulative!.ratio - 1) * 100,
+    };
     // Prior-level run ending at prev.
     let priorStart = i - 1;
     while (priorStart > 0) {
@@ -837,6 +966,15 @@ function analyzeEpisodes(points: SnapshotPoint[]): DiscontinuityEpisode[] {
       if (!a || !b || !orderedAfter(a, b)) break;
       if (curr.capturedAt - b.capturedAt > 48 * 3600) break;
       if (liquidityDiscontinuity(a, b)) { oscillation = true; break; }
+    }
+    // A cumulative rise that already reversed once in the window
+    // is flip-flopping too; its crossing step is not a pairwise
+    // discontinuity, so the scan above cannot see it. A still-open
+    // prior episode chaining upward is not oscillation.
+    if (!oscillation) {
+      oscillation = episodes.some((ep) => ep.resolution === "glitch"
+        && ep.start >= i - 8
+        && curr.capturedAt - (points[ep.start]?.capturedAt ?? 0) <= 48 * 3600);
     }
     const required = disc.direction === "rise" ? RISE_ACCEPT_MIN_POINTS : ACCEPT_RUN;
     // Return to the prior level right after the candidate run.
@@ -874,6 +1012,7 @@ function analyzeEpisodes(points: SnapshotPoint[]): DiscontinuityEpisode[] {
     episodes.push({
       start: i, priorStart, candidateEnd, resolution, rebound,
       candidateRun, required, oscillation,
+      ...(cumulative ? { cumulative } : {}),
     });
     // Skip the candidate run's internal transitions. A glitch's
     // rebound leg is part of the episode; any other following
@@ -899,7 +1038,9 @@ function analyzeEpisodes(points: SnapshotPoint[]): DiscontinuityEpisode[] {
  * - correction (level confirmed, market stable): the superseded
  *   older level is unverified, the whole contiguous run at that
  *   level (HOOKIT 2026-12-24: the $1.71M / index-4 point, not the
- *   $296k level that held);
+ *   $296k level that held). An accepted cumulative rise is the
+ *   exception: the ramp was genuine growth, so prior points keep
+ *   their classification and only the candidate level is verified;
  * - confirmed (level held and the market moved with it): a real
  *   collapse/surge, every point stays verified and charted.
  * Gaps break judgement exactly as they break event derivation.
@@ -915,11 +1056,12 @@ export function classifyTimelinePoints(
     }
   };
   for (const ep of analyzeEpisodes(points)) {
-    if (ep.resolution === "correction") {
+    if (ep.resolution === "correction" && !ep.cumulative) {
       for (let j = ep.priorStart; j < ep.start; j++) {
         mark(j, "superseded-by-correction");
       }
-    } else if (ep.resolution !== "confirmed") {
+    } else if (ep.resolution !== "correction"
+        && ep.resolution !== "confirmed") {
       const reason: UnverifiedReason = ep.resolution === "glitch"
         ? "reversed-glitch"
         : ep.resolution === "oscillation"

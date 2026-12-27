@@ -17,11 +17,36 @@ export interface AlertEntry {
 export interface EnqueueInput {
   userId: string; ruleVersion: number; eventId: string; channel?: string;
   payload?: Record<string, unknown>; blockHash?: string | null; blockNumber?: number | null;
+  /** Event time (ms). When supplied, stale/future events are refused so a
+   * caller replaying history cannot backfill the outbox. Correction
+   * entries omit it: a reorg notice for an old delivered alert must send. */
+  eventAt?: number;
 }
 export interface RetryPolicy { maxAttempts: number; baseMs: number; maxMs: number; jitterRatio: number }
 export const DEFAULT_RETRY: RetryPolicy = { maxAttempts: 5, baseMs: 1_000, maxMs: 60_000, jitterRatio: 0.25 };
 export function alertOutboxEnabled(env: Record<string, unknown>): boolean {
   return env.ALERT_OUTBOX_ENABLED === "true";
+}
+/** Anti-backfill bound. getAlerts recomputes grouped events from 14 days
+ * of snapshots on every poll, so enqueueing everything it returns would
+ * spam users with history the first time the switch turns on (and again
+ * for anyone returning after a long absence). Only events this fresh may
+ * enter the outbox: two hourly snapshot cycles, so a genuinely new event
+ * seen on the next poll is covered, while anything older stays in the
+ * in-app feed/history only and is never delivered as a new alert. */
+export const ALERT_OUTBOX_MAX_EVENT_AGE_MS = 2 * 60 * 60 * 1_000;
+/** Small clock-skew allowance for snapshot timestamps slightly ahead. */
+export const ALERT_OUTBOX_MAX_FUTURE_SKEW_MS = 5 * 60 * 1_000;
+export function isFreshAlertEvent(eventAtMs: number, nowMs: number): boolean {
+  return Number.isFinite(eventAtMs) && Number.isFinite(nowMs)
+    && eventAtMs <= nowMs + ALERT_OUTBOX_MAX_FUTURE_SKEW_MS
+    && nowMs - eventAtMs <= ALERT_OUTBOX_MAX_EVENT_AGE_MS;
+}
+/** Fresh subset of grouped events (at = unix seconds), order preserved. */
+export function selectFreshAlertEvents<T extends { key: string; at: number }>(
+  events: readonly T[], nowSec: number,
+): T[] {
+  return events.filter((e) => isFreshAlertEvent(e.at * 1_000, nowSec * 1_000));
 }
 /** Idempotency key: exactly user + ruleVersion + event + channel. JSON tuple
  * encoding keeps components unambiguous (no delimiter collisions). */
@@ -29,13 +54,14 @@ export function idempotencyKey(userId: string, ruleVersion: number, eventId: str
   return JSON.stringify([userId, ruleVersion, eventId, channel]);
 }
 const boundedText = (x: unknown): x is string => typeof x === "string" && x.length > 0 && x.length <= 512;
-function validateInput(i: EnqueueInput): Required<Omit<EnqueueInput, "payload" | "blockHash" | "blockNumber">> & EnqueueInput {
+function validateInput(i: EnqueueInput): Required<Omit<EnqueueInput, "payload" | "blockHash" | "blockNumber" | "eventAt">> & EnqueueInput {
   const channel = i.channel ?? "in-app";
   if (!boundedText(i.userId) || !boundedText(i.eventId) || !ALERT_CHANNELS.has(channel) ||
     !Number.isSafeInteger(i.ruleVersion) || i.ruleVersion < 0 ||
     (i.payload !== undefined && (typeof i.payload !== "object" || i.payload === null || Array.isArray(i.payload))) ||
     (i.blockHash != null && !(typeof i.blockHash === "string" && /^0x[0-9a-f]{64}$/.test(i.blockHash))) ||
-    (i.blockNumber != null && !(Number.isSafeInteger(i.blockNumber) && i.blockNumber >= 0)))
+    (i.blockNumber != null && !(Number.isSafeInteger(i.blockNumber) && i.blockNumber >= 0)) ||
+    (i.eventAt !== undefined && !Number.isFinite(i.eventAt)))
     throw new Error("Invalid alert outbox input");
   return { ...i, channel };
 }
@@ -125,6 +151,7 @@ export interface AlertOutboxAdapters {
 }
 export type EnqueueResult =
   | { outcome: "disabled"; entry: null }
+  | { outcome: "stale"; entry: null; suppressed: true }
   | { outcome: "enqueued" | "duplicate"; entry: AlertEntry; suppressed: boolean };
 
 export function createAlertOutboxHost(adapters: AlertOutboxAdapters) {
@@ -136,6 +163,8 @@ export function createAlertOutboxHost(adapters: AlertOutboxAdapters) {
     if (!enabled) return { outcome: "disabled", entry: null };
     const i = validateInput(input);
     if (!Number.isFinite(at)) throw new Error("Invalid alert outbox input");
+    if (i.eventAt !== undefined && !isFreshAlertEvent(i.eventAt, at))
+      return { outcome: "stale", entry: null, suppressed: true };
     const key = idempotencyKey(i.userId, i.ruleVersion, i.eventId, i.channel);
     const entry: AlertEntry = {
       key, userId: i.userId, ruleVersion: i.ruleVersion, eventId: i.eventId, channel: i.channel,
@@ -176,6 +205,15 @@ export function createAlertOutboxHost(adapters: AlertOutboxAdapters) {
         summary.skipped++; summary.results.push({ key: listed.key, outcome: "skipped" }); continue;
       }
       let outcome: string, ok = true;
+      // A pending row whose event has aged out (worker down, switch off
+      // for hours) is suppressed, not delivered as a stale burst.
+      const eventAtMs = entry.payload.eventAtMs;
+      if (typeof eventAtMs === "number" && !isFreshAlertEvent(eventAtMs, at)) {
+        ok = await settle(entry, { status: "suppressed", nextAttemptAt: null, reason: "stale-event" }, at);
+        if (!ok) { summary.conflicts++; summary.results.push({ key: entry.key, outcome: "conflict" }); }
+        else { summary.suppressed++; summary.results.push({ key: entry.key, outcome: "suppressed" }); }
+        continue;
+      }
       try {
         const perm = await adapters.checkPermission(structuredClone(entry));
         const allowed = typeof perm === "boolean" ? perm : perm?.allowed === true;

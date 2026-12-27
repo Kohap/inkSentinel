@@ -876,6 +876,16 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
                   until a new level is confirmed by 3 in-tolerance snapshots at dense cadence.</span>
                 </p>
               )}
+              {launch.quoteAsset === "HKT" && (
+                <p className="mt-3 flex items-start gap-2 rounded-lg border border-[var(--border)] bg-[var(--bg-2)] px-3.5 py-2.5 text-[13px] leading-relaxed text-[var(--dim)]">
+                  <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-[var(--amber)]" aria-hidden />
+                  <span>HKT-quoted depth: liquidity, 24h volume and FDV above are denominated
+                  in HKT and converted to USD at the HKT price. A sale exits into HKT first,
+                  then HKT must be sold into its own pool, so this depth is not ETH/USD exit
+                  depth. Scoring v{launch.scoringVersion} charges +3 for the HKT quote and
+                  otherwise treats converted depth like USD depth.</span>
+                </p>
+              )}
               {ratio != null && ratio >= 20 && (
                 <p className="mt-3 flex items-start gap-2 rounded-lg border border-[var(--border)] bg-[var(--bg-2)] px-3.5 py-2.5 text-[13px] leading-relaxed text-[var(--dim)]">
                   <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-[var(--amber)]" aria-hidden />
@@ -1334,7 +1344,7 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
   const tryLaunch = data?.launches.find((l) => l.ticker.toUpperCase() === "HKT") ?? top;
   const statStrip: [string, string, string][] = [
     ["Launches tracked", stats?.fetchedAt ? stats.pools.toLocaleString() : "-", "Unique Hookit launches on Ink in the latest snapshot."],
-    ["24h volume", stats?.fetchedAt ? usd(stats.volume24h) : "-", "Dollars traded across tracked launches in 24h."],
+    ["24h volume", stats?.fetchedAt ? usd(stats.volume24h) : "-", "Quote-converted dollars traded across tracked launches in 24h; HKT-quoted volume is denominated in HKT."],
     ["New in 24h", stats?.fetchedAt ? stats.new24h.toLocaleString() : "-", "Launched in the last day, the least proven cohort."],
     ["Extreme band", stats?.fetchedAt ? stats.bandCounts.extreme.toLocaleString() : "-", "Scoring 80+ in this snapshot. Review risk factors."],
   ];
@@ -1783,10 +1793,10 @@ function WeightsPage({ onScan, onToken, version }: {
     ["Hook protections", "backed floor −6, anti-snipe −3, anti-MEV −3, max tx −2, deepen LPs −2, burn/airdrop/vesting −1 each; none of the core four +6; settings not reported +6"],
     ["Effective fee", "−1 at 0% … +4 at 3% … +12 over 5%. Evolve coins use their separate Evolve fee, not the zero hook tax. Unknown fee +2 and labelled"],
     ["Fee alignment", "fees to creator +4, dynamic fees +2, custom hook +3, creator share to hook −2"],
-    ["Creator history", "first launch −2 … +10 at 16+ launches from one wallet; unknown creator +4, no first-launch credit"],
+    ["Creator history", "first launch −2 … +10 at 16+ launches from one launching wallet (the wallet that signed the launch; the on-chain creator parameter can be a fresh address and is only a fallback); unknown creator +4, no first-launch credit"],
     ["Public footprint", "valid X + website −3, one −1, none +4, no description +2. Invalid links score as absent"],
     ["Volatility", "+12 over +1000% in 24h, +9 over +300% or under −50%, plus 6h drawdown; change not reported +2"],
-    ["Quote asset", "ETH 0, stablecoin +1, HKT +3, stock/other pairs +4"],
+    ["Quote asset", "ETH 0, stablecoin +1, HKT +3, stock/other pairs +4. HKT-quoted liquidity, volume and FDV are denominated in HKT and converted to USD; depth tiers otherwise treat converted depth like USD depth, and those pools are flagged HKT-quoted depth (exit via HKT)"],
     ["Floors & range", "dead pool (under $250 liquidity, near-zero volume) floors at 70; missing critical evidence floors at 60; final index limited to 2–98 with the adjustment shown"],
   ];
   return (
@@ -1813,7 +1823,7 @@ function WeightsPage({ onScan, onToken, version }: {
             <li><span className="font-semibold text-[var(--text)]">Partial assessment</span>, some non-critical fields are missing and listed.</li>
             <li><span className="font-semibold text-[var(--text)]">Insufficient data</span>, market cap, liquidity, hook settings or the effective fee could not be established. The index is floored at 60 so missing evidence never looks calm.</li>
             <li><span className="font-semibold text-[var(--text)]">Unverified liquidity moves</span>, if reported liquidity halves between snapshots while FDV and 24h activity stay broadly stable, or rises by half or more in one step (even during a price pump, because a scope flip can coincide with one), the move is labelled unverified in the timeline and its collapse alert and index jump are held until following snapshots confirm the new level. A lower level is accepted after 3 in-tolerance snapshots at dense cadence; a higher level needs 24 hours of sustained dense coverage with no return to the prior level, because reported liquidity scope can flip to an inflated aggregate and dense inflated prints must not confirm each other. Sparse prints never supersede a stable run, however many accumulate. While liquidity is unstable, board, detail, score breakdown and reports show and score the last stable verified level (or the conservative lower recent level), flag the reported figure as unverified, and exclude unverified points from the timeline chart and report ranges while keeping them listed as evidence. A level that holds for the required run with a stable market is treated as a data correction, not an exit; a level that holds while the market falls with it still alerts as a collapse.</li>
-            <li><span className="font-semibold text-[var(--text)]">Liquidity scope</span>, liquidity is the Hookit-reported pool figure for the canonical pool, not an aggregate across every pool or venue. External aggregators that sum all pools will differ; that difference alone is not a verified change. Reported, last stable verified, and the actual scoring input are labelled separately, and a conservative scoring input is never written back as last verified.</li>
+            <li><span className="font-semibold text-[var(--text)]">Liquidity scope</span>, liquidity is the Hookit-reported pool figure for the canonical pool, not an aggregate across every pool or venue. External aggregators that sum all pools will differ; that difference alone is not a verified change. Reported, last stable verified, and the actual scoring input are labelled separately, and a conservative scoring input is never written back as last verified. For HKT-quoted pools the figure is denominated in HKT and converted to USD at the HKT price: a sale exits into HKT first, so it is not ETH/USD exit depth, and summed HKT-quoted depth can exceed what HKT's own pool can absorb.</li>
           </ul>
         </div>
       </Panel>
@@ -2342,7 +2352,7 @@ export function App() {
 
   const kpis = [
     { label: "Launches tracked", value: stats ? stats.pools.toLocaleString() : "-", def: "Unique Hookit launches on Ink in the latest snapshot." },
-    { label: "24h volume", value: stats ? usd(stats.volume24h) : "-", def: "Dollars traded across tracked launches in 24 hours." },
+    { label: "24h volume", value: stats ? usd(stats.volume24h) : "-", def: "Quote-converted dollars traded across tracked launches in 24 hours; HKT-quoted volume is denominated in HKT." },
     { label: "24h trades", value: stats ? stats.trades24h.toLocaleString() : "-", def: stats && stats.pools > 0 ? `${Math.round(stats.trades24h / stats.pools).toLocaleString()} per launch on average.` : "Trades across tracked launches in 24 hours." },
     { label: "New in 24h", value: stats ? stats.new24h.toLocaleString() : "-", def: stats && stats.pools > 0 ? `${((stats.new24h / stats.pools) * 100).toFixed(0)}% of launches are under a day old.` : "Launched in the last day." },
   ];

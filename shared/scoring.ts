@@ -19,10 +19,20 @@
 //   unique launches.
 // - Every score is reproducible: factor points, floors and the final
 //   2-98 range adjustment sum exactly to the displayed score.
+// - 2026-12-27 audit clarification (presentation only, weights and
+//   version unchanged): HKT-quoted pools carry an explicit
+//   depth-scope flag/detail, because their liquidity, volume and FDV
+//   are denominated in HKT and converted to USD, not ETH/USD exit
+//   depth. Charging more than the published +3 quote points for that
+//   would be a weight change and needs a new scoring version.
 
 import { ageDetail } from "./age";
 
 export const SCORING_VERSION = "2.1.0";
+
+/** Flag for pools whose depth is denominated in HKT, not ETH/USD.
+ *  Shared so stored rows can be relabelled before the next refresh. */
+export const HKT_DEPTH_FLAG = "HKT-quoted depth (exit via HKT)";
 
 export type Band = "lower" | "caution" | "high" | "extreme";
 export type Coverage = "complete" | "partial" | "insufficient";
@@ -214,7 +224,13 @@ export function scorePool(
   } else {
     const liqPts = liq >= 100_000 ? -8 : liq >= 50_000 ? -6 : liq >= 20_000 ? -4
       : liq >= 10_000 ? -2 : liq >= 6_000 ? 0 : liq >= 3_000 ? 5 : liq >= 1_000 ? 10 : 15;
-    add("Liquidity depth", liqPts, `${usd(liq)} of pool liquidity.`);
+    // HKT-quoted depth is denominated in HKT and converted to USD at
+    // the HKT price; exiting means selling into HKT first, then HKT
+    // into its own pool. The points are the published v2.1.0 tiers
+    // either way; the scope must not read as ETH/USD exit depth.
+    add("Liquidity depth", liqPts, (pool.quoteAsset ?? "").trim() === "HKT"
+      ? `${usd(liq)} of HKT-denominated pool liquidity, converted to USD at the HKT price. Not ETH/USD exit depth: a sale exits into HKT first.`
+      : `${usd(liq)} of pool liquidity.`);
     if (liq < 1_000) flags.push("Thin liquidity under $1k");
     else if (liq < 3_000) flags.push("Thin liquidity");
   }
@@ -378,8 +394,11 @@ export function scorePool(
   if (!quote) unknowns.push("quote asset");
   const quotePts = !quote || quote === "ETH" ? 0 : quote === "USDG" || quote === "USDT0" ? 1
     : quote === "HKT" ? 3 : 4;
-  add("Quote asset", quotePts, quote ? `Trades against ${quote}.` : "Quote asset unreported.");
-  if (quotePts >= 3) flags.push(`Exotic pair (${quote})`);
+  add("Quote asset", quotePts, quote === "HKT"
+    ? "Trades against HKT. Liquidity, volume and FDV are denominated in HKT and converted to USD; v2.1.0 charges +3 for the quote and otherwise scores converted depth like USD depth, so this score rests on HKT-denominated depth."
+    : quote ? `Trades against ${quote}.` : "Quote asset unreported.");
+  if (quote === "HKT") flags.push(HKT_DEPTH_FLAG);
+  else if (quotePts >= 3) flags.push(`Exotic pair (${quote})`);
 
   // Bonding phase: Classic rail reports numeric 0; master reports null.
   // Only a truthy phase on a non-classic rail means "still bonding".
@@ -471,18 +490,35 @@ export function dedupePools<T extends PoolInput>(pools: T[]): T[] {
   return reconcilePools(pools).rows;
 }
 
+/**
+ * Creator identity for history counts: the launching wallet
+ * (`creatorWallet`) first, the feed `creator` only as fallback.
+ * Verified on Ink 2026-12-27 for the 39 pools where the fields
+ * differ (all older C-generation factories): feed `creator` is the
+ * TokenLaunched event's creator topic, a parameter the launcher
+ * sets, and in all 39 it is a fresh singleton that never launches
+ * again; `creatorWallet` is the launch transaction sender, which
+ * repeats across launches. Counting by the creator parameter would
+ * give every one of those repeat launchers first-launch credit, so
+ * the signing wallet is authoritative for serial-creator history.
+ * First valid address wins: an empty/invalid wallet must not mask a
+ * valid creator.
+ */
+export function creatorOf(pool: PoolInput): string {
+  for (const raw of [pool.creatorWallet, pool.creator]) {
+    const creator = (raw ?? "").trim().toLowerCase();
+    if (isEvmAddress(creator)) return creator;
+  }
+  return "";
+}
+
 /** Creator launch counts over unique launches; unknown creators excluded. */
 export function creatorCounts(pools: PoolInput[]): Map<string, number> {
   const counts = new Map<string, number>();
   for (const pool of pools) {
-    const creator = (pool.creatorWallet ?? pool.creator ?? "").trim().toLowerCase();
-    if (!isEvmAddress(creator)) continue;
+    const creator = creatorOf(pool);
+    if (!creator) continue;
     counts.set(creator, (counts.get(creator) ?? 0) + 1);
   }
   return counts;
-}
-
-export function creatorOf(pool: PoolInput): string {
-  const creator = (pool.creatorWallet ?? pool.creator ?? "").trim().toLowerCase();
-  return isEvmAddress(creator) ? creator : "";
 }

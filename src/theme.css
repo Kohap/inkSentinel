@@ -191,7 +191,7 @@
   }
   h1, h2, h3 { font-family: var(--font-display); letter-spacing: -0.02em; }
   button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
-    min-height: 2.25rem;
+    min-height: 2.75rem;
   }
   :focus-visible {
     outline: 2px solid var(--text);
@@ -281,5 +281,15 @@
   }
   @media (prefers-reduced-motion: reduce) {
     .page-enter { animation: none; }
+  }
+}
+
+/* Mobile proof fix (2026-12-27): below 640px form controls render at
+   16px so iOS Safari does not auto-zoom on focus (text-sm inputs were
+   14px). Unlayered on purpose: it must beat Tailwind's layered text-*
+   utilities. Checkboxes/radios keep their native size. */
+@media (max-width: 640px) {
+  input:not([type="checkbox"], [type="radio"]), select, textarea {
+    font-size: 16px;
   }
 }

@@ -1,7 +1,8 @@
 // Regression tests for the audit findings. Run: bun test server/src/scoring.test.ts
 import { describe, expect, test } from "bun:test";
 import {
-  EMPTY_HOOKS, bandFor, creatorCounts, dedupePools, scorePool, type PoolInput,
+  EMPTY_HOOKS, HKT_DEPTH_FLAG, bandFor, creatorCounts, creatorOf,
+  dedupePools, scorePool, type PoolInput,
 } from "./scoring";
 
 const NOW = 1798117200;
@@ -118,5 +119,63 @@ describe("FDV labelling (2026-12-27 audit)", () => {
     const noCap = scorePool({ ...base, marketCap: undefined }, 1, NOW);
     expect(noCap.unknowns).toContain("market cap");
     expect(noCap.flags).toContain("FDV not reported");
+  });
+});
+
+describe("HKT-quoted depth scope (2026-12-27 audit, weights unchanged)", () => {
+  // SIPHON-shaped pool: deep converted depth, heavy volume.
+  const deep: PoolInput = {
+    ...base, marketCap: 1_156_203, liquidity: 219_256,
+    volume24h: 939_903, trades24h: 4160, hookTaxBps: 200,
+    change24h: 500, drawdown6h: -28,
+  };
+  test("attack case: HKT pool is flagged and scoped, charged exactly +3", () => {
+    const eth = scorePool(deep, 1, NOW); // legitimate control
+    const hkt = scorePool({ ...deep, quoteAsset: "HKT" }, 1, NOW);
+    // Published v2.1.0 weights: the quote factor is the only delta.
+    expect(hkt.score - eth.score).toBe(3);
+    expect(hkt.factors.find((f) => f.label === "Liquidity depth")?.points)
+      .toBe(eth.factors.find((f) => f.label === "Liquidity depth")?.points);
+    expect(hkt.flags).toContain(HKT_DEPTH_FLAG);
+    expect(hkt.flags).not.toContain("Exotic pair (HKT)");
+    expect(hkt.factors.find((f) => f.label === "Liquidity depth")?.detail)
+      .toContain("HKT-denominated");
+    expect(hkt.factors.find((f) => f.label === "Liquidity depth")?.detail)
+      .toContain("Not ETH/USD exit depth");
+    expect(hkt.factors.find((f) => f.label === "Quote asset")?.detail)
+      .toContain("rests on HKT-denominated depth");
+    expect(total({ ...deep, quoteAsset: "HKT" })).toBe(hkt.score);
+  });
+  test("control: ETH and other exotic quotes keep prior labels", () => {
+    const eth = scorePool(deep, 1, NOW);
+    expect(eth.flags).not.toContain(HKT_DEPTH_FLAG);
+    expect(eth.factors.find((f) => f.label === "Liquidity depth")?.detail)
+      .toBe("$219.3k of pool liquidity.");
+    const stock = scorePool({ ...deep, quoteAsset: "wNVDAx" }, 1, NOW);
+    expect(stock.flags).toContain("Exotic pair (wNVDAx)");
+    expect(stock.factors.find((f) => f.label === "Quote asset")?.points).toBe(4);
+  });
+});
+
+describe("creator identity (2026-12-27 audit, 39 live mismatches)", () => {
+  const signer = "0x" + "c".repeat(40);
+  test("repeat launching wallet groups fresh creator params", () => {
+    // Live pattern: creator = TokenLaunched creator topic (fresh
+    // singleton), creatorWallet = launch tx sender (repeats).
+    const rows: PoolInput[] = ["1", "2", "3", "4"].map((d) => ({
+      contractAddress: "0x" + d.repeat(40),
+      creatorWallet: signer, creator: "0x" + d.repeat(40),
+    }));
+    expect(creatorOf(rows[0]!)).toBe(signer);
+    expect(creatorCounts(rows).get(signer)).toBe(4);
+    expect(creatorCounts(rows).size).toBe(1);
+  });
+  test("control: matched fields and fallback when wallet unusable", () => {
+    expect(creatorOf({ creatorWallet: signer, creator: signer })).toBe(signer);
+    expect(creatorOf({ creatorWallet: "", creator: signer })).toBe(signer);
+    expect(creatorOf({ creatorWallet: "junk", creator: signer })).toBe(signer);
+    expect(creatorOf({ creator: signer })).toBe(signer);
+    expect(creatorOf({ creatorWallet: "junk", creator: "" })).toBe("");
+    expect(creatorCounts([{ creatorWallet: "junk" }]).size).toBe(0);
   });
 });

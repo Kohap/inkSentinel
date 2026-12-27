@@ -18,7 +18,7 @@
 .pv-form input::placeholder{color:var(--ink-4)}
 .pv-form>svg{flex-shrink:0}
 .pv-sample{display:flex;align-items:center;flex-wrap:wrap;gap:8px;font-size:14px;margin:16px 0 0 4px;color:var(--ink-3)}
-.pv-sample button{padding:0;color:var(--purple-deep);border:0;border-bottom:1px solid var(--purple-line);background:none;cursor:pointer;font:inherit;min-height:32px;display:inline-flex;align-items:center;gap:3px}
+.pv-sample button{padding:0;color:var(--purple-deep);border:0;border-bottom:1px solid var(--purple-line);background:none;cursor:pointer;font:inherit;min-height:44px;display:inline-flex;align-items:center;gap:3px}
 .pv-sample button:hover{color:var(--purple-text)}
 .pv-note{font-size:13px;color:var(--ink-3)}
 .pv-copy>p.pv-snapline{font-size:13px;line-height:1.5;color:var(--ink-3);margin:12px 0 0;letter-spacing:-.01em}
@@ -41,7 +41,7 @@
 .pv-row .pv-index{color:var(--purple-text)}
 .pv-board{border-bottom:1px solid var(--line)}
 .pv-details{margin:16px 0;display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:center}
-.pv-details button{color:var(--purple-deep);padding:0;border:0;background:none;cursor:pointer;font:inherit;font-weight:500;min-height:36px}
+.pv-details button{color:var(--purple-deep);padding:0;border:0;background:none;cursor:pointer;font:inherit;font-weight:500;min-height:44px}
 .pv-method{display:grid;grid-template-columns:1fr 1fr;gap:40px}
 .pv-method p{margin-top:0}
 .pv-pop{animation:pv-fade .22s ease-out}
@@ -74,7 +74,7 @@
 .pv-stamp{display:flex;align-items:center;flex-wrap:wrap;gap:11px;color:var(--ink-3);font-size:13px;margin:16px 0 23px}
 .pv-stamp>span:first-child{font-weight:500;color:var(--ink-2);border-right:1px solid var(--border-strong);padding-right:12px}
 .pv-stamp .pv-stamp-right{margin-left:auto;display:inline-flex;align-items:center;gap:14px}
-.pv-stamp button{color:var(--purple-deep);font-size:14px;font-weight:500;border:0;background:none;cursor:pointer;font:inherit;display:inline-flex;align-items:center;gap:4px;min-height:36px;padding:0}
+.pv-stamp button{color:var(--purple-deep);font-size:14px;font-weight:500;border:0;background:none;cursor:pointer;font:inherit;display:inline-flex;align-items:center;gap:4px;min-height:44px;padding:0}
 .pv-bar{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:15px;flex-wrap:wrap}
 .pv-views{display:flex;align-items:center;gap:24px}
 .pv-bar .pv-viewbtn{display:inline-flex;align-items:center;gap:7px;padding:0;border:0;background:none;min-height:46px;color:var(--ink-3);font-weight:500;font-size:15px;position:relative;cursor:pointer;font:inherit}
@@ -87,7 +87,7 @@
 .pv-select{position:relative;display:flex;align-items:center}
 .pv-select>svg{position:absolute;left:14px;pointer-events:none}
 .pv-select:after{content:'';pointer-events:none;position:absolute;right:16px;width:6px;height:6px;top:16px;transform:rotate(45deg);border-right:1.6px solid;border-bottom:1.6px solid}
-.pv-select select{font:500 14px var(--font-sans);letter-spacing:-.02em;border:1px solid var(--line);color:var(--ink);border-radius:22px;appearance:none;-webkit-appearance:none;height:42px;background:var(--field);cursor:pointer;padding:0 32px 0 38px}
+.pv-select select{font:500 14px var(--font-sans);letter-spacing:-.02em;border:1px solid var(--line);color:var(--ink);border-radius:22px;appearance:none;-webkit-appearance:none;height:44px;background:var(--field);cursor:pointer;padding:0 32px 0 38px}
 .pv-select select:hover{background:var(--hover-bg)}
 .pv-scgrid{display:grid;grid-template-columns:minmax(200px,1.9fr) .54fr .9fr .88fr 1fr 1fr 1.26fr 30px;gap:10px;text-align:right;align-items:center}
 .pv-scgrid>span:first-child{text-align:left;padding-left:14px}
@@ -113,14 +113,14 @@
 .pv-badge b{font-weight:600;padding-left:7px;border-left:1px solid var(--badge-line)}
 .pv-pos{color:var(--pos)}
 .pv-neg{color:var(--neg)}
-.pv-save{position:absolute;right:0;justify-content:center;width:40px;height:44px;color:var(--ink-4);border:0;background:none;cursor:pointer;display:flex;align-items:center}
+.pv-save{position:absolute;right:0;justify-content:center;width:44px;height:44px;color:var(--ink-4);border:0;background:none;cursor:pointer;display:flex;align-items:center}
 .pv-save .pv-star{width:18px;height:18px}
 .pv-save[aria-pressed=true]{color:var(--purple-text)}
 .pv-save[aria-pressed=true] .pv-star{fill:var(--purple-text);stroke:var(--purple-text)}
 .pv-record em.pv-lab,.pv-mobileage{display:none}
 .pv-pagenav{display:flex;align-items:center;gap:10px;margin:18px 0 14px;color:var(--ink-3);font-size:14px;flex-wrap:wrap}
 .pv-pagenav>span{margin-right:auto}
-.pv-pagenav button{padding:0 15px;min-height:42px;border-radius:30px;border:1px solid var(--line-2);color:var(--ink);background:var(--field);cursor:pointer;font:inherit}
+.pv-pagenav button{padding:0 15px;min-height:44px;border-radius:30px;border:1px solid var(--line-2);color:var(--ink);background:var(--field);cursor:pointer;font:inherit}
 .pv-pagenav button:hover:not(:disabled){background:var(--hover-bg)}
 .pv-pagenav button:disabled{opacity:.44;cursor:default}
 .pv-disclaimer{font-size:13px;color:var(--ink-3)}
@@ -199,7 +199,7 @@
  .pv-scanhero p{font-size:15px;margin:10px 0 18px;max-width:235px}
  .pv-field{opacity:.54;width:49%;height:100%;right:-7%;mask-image:linear-gradient(90deg,transparent 0%,#000 90%);-webkit-mask-image:linear-gradient(90deg,transparent 0%,#000 90%)}
  .pv-scanhero .pv-form{width:100%;padding:4px 4px 4px 14px;gap:6px}
- .pv-scanhero .pv-form .pv-solid{height:42px;padding:0 17px}
+ .pv-scanhero .pv-form .pv-solid{height:44px;padding:0 17px}
  .pv-stamp{font-size:12px;gap:8px;margin-top:13px}
  .pv-stamp .pv-how{display:none}
  .pv-stamp>span:first-child{padding-right:8px}
@@ -210,7 +210,7 @@
  .pv-options{margin-top:14px;gap:8px}
  .pv-select{flex:1;min-width:0}
  .pv-select>svg{left:12px}
- .pv-select select{width:100%;padding:0 22px 0 34px;height:42px;font-size:14px}
+ .pv-select select{width:100%;padding:0 22px 0 34px;height:44px;font-size:16px}
  .pv-select:after{right:14px}
  .pv-pagenav{font-size:13px}
  .pv-pagenav button{padding:0 10px}
@@ -238,13 +238,13 @@
  .pv-token .tok-logo{--tok-size:30px}
  .pv-token{gap:6px}
  .pv-token small{font-size:11px}
- .pv-select select{padding-left:12px;font-size:13px}
+ .pv-select select{padding-left:12px;font-size:16px}
  .pv-select>svg{display:none}
  .pv-scanhero{padding:22px 14px 17px}
  .pv-sample{font-size:12px}
  .pv-record>span{font-size:15px}
  .pv-pagenav button{font-size:12px;padding:0 7px}
- .pv-form input{font-size:15px}
+ .pv-form input{font-size:16px}
 }
 @media(prefers-reduced-motion:reduce){
  .pv-pop,.pv-settle,.pv-waves{animation:none!important}
@@ -337,4 +337,16 @@
  .watch-star-icon svg{transition:none!important}
  .watch-star[data-attaching=true] .watch-star-icon svg{animation:none!important}
  .watch-star[data-attaching=true] .watch-star-icon::after{display:none}
+}
+
+/* Mobile proof fixes (2026-12-27, source audit 320/360/390/768):
+   16px form text stops iOS focus zoom; at 320-360 the scanner record's
+   nowrap risk badge plus two metric columns can exceed the row, so the
+   metric tracks may shrink and the badge track sizes to content. */
+@media(max-width:790px){
+ .pv-form input{font-size:16px}
+}
+@media(max-width:360px){
+ .pv-record{grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto}
+ .pv-record>span{min-width:0}
 }

@@ -922,3 +922,173 @@ describe("liquidity rise guard (2026-12-27 audit, HKT live series)", () => {
     )).toBeNull();
   });
 });
+
+describe("cumulative liquidity rise guard (2026-12-27 audit residual)", () => {
+  // Steps each under 1.5x used to accumulate unheld: the path to an
+  // inflated level mattered more than the level. Crossing 1.5x of
+  // an anchor within 48h now opens the same rise episode a single
+  // 1.5x step would.
+  const seq = (rows: [number, number][]): SnapshotPoint[] =>
+    rows.map(([liquidity, score], idx) => point({
+      hourBucket: 100 + idx, capturedAt: (100 + idx) * 3600,
+      liquidity, score, marketCap: 1_000_000,
+      volume24h: 100_000, trades24h: 1_000,
+    }));
+
+  test("1.4x steps crossing 1.5x cumulative are held, capped at last verified", () => {
+    const points = seq([[100_000, 40], [140_000, 38], [196_000, 20]]);
+    // No single step is a discontinuity.
+    expect(liquidityDiscontinuity(points[1]!, points[2]!)).toBeNull();
+    expect(classifyTimelinePoints(points).map((c) => c.verification))
+      .toEqual(["verified", "verified", "unverified"]);
+    expect(classifyTimelinePoints(points)[2]?.unverifiedReason)
+      .toBe("awaiting-confirmation");
+    const stability = liquidityStability(points);
+    expect(stability.unstable).toBe(true);
+    expect(stability.reportedLiquidity).toBe(196_000);
+    expect(stability.effectiveLiquidity).toBe(140_000);
+    expect(stability.candidateRun).toBe(1);
+    expect(stability.required).toBe(12);
+    const ev = seriesEvents(points, DEFAULT_PREFS);
+    expect(ev).toHaveLength(1);
+    expect(ev[0]?.kind).toBe("unverified");
+    expect(ev[0]?.title).toContain("Cumulative liquidity rise unverified");
+    expect(ev[0]?.detail).toContain("$100.0k → $196.0k (+96%)");
+    expect(ev[0]?.detail).toContain("38 → 20");
+    expect(ev[0]?.evidence).toContainEqual(
+      { label: "Liquidity (cumulative)", before: "$100.0k", after: "$196.0k" });
+  });
+
+  test("continued gradual rise chains episodes; cap stays frozen", () => {
+    const points = seq([
+      [100_000, 40], [140_000, 38], [196_000, 30],
+      [274_000, 24], [384_000, 18],
+    ]);
+    expect(classifyTimelinePoints(points).map((c) => c.verification))
+      .toEqual(["verified", "verified", "unverified", "unverified", "unverified"]);
+    const stability = liquidityStability(points);
+    expect(stability.unstable).toBe(true);
+    expect(stability.effectiveLiquidity).toBe(140_000);
+    const ev = seriesEvents(points, DEFAULT_PREFS);
+    expect(ev.filter((e) => e.kind === "unverified")).toHaveLength(2);
+    expect(ev.some((e) => e.kind === "score" || e.kind === "band"
+      || e.kind === "liquidity")).toBe(false);
+  });
+
+  test("below 1.5x cumulative stays verified; exactly 1.5x is held", () => {
+    const under = seq([[100_000, 40], [120_000, 38], [144_000, 36]]);
+    expect(classifyTimelinePoints(under).map((c) => c.verification))
+      .toEqual(["verified", "verified", "verified"]);
+    expect(liquidityStability(under).unstable).toBe(false);
+    expect(liquidityStability(under).effectiveLiquidity).toBe(144_000);
+    const atBar = seq([[100_000, 40], [125_000, 38], [150_000, 30]]);
+    expect(liquidityStability(atBar).unstable).toBe(true);
+    expect(liquidityStability(atBar).effectiveLiquidity).toBe(125_000);
+  });
+
+  test("a dip inside the ramp does not reset the anchor", () => {
+    const points = seq([
+      [100_000, 40], [140_000, 38], [120_000, 39], [165_000, 28],
+    ]);
+    expect(liquidityStability(points).unstable).toBe(true);
+    expect(liquidityStability(points).effectiveLiquidity).toBe(120_000);
+  });
+
+  test("an FDV/volume pump does not corroborate a cumulative rise", () => {
+    const points = seq([[100_000, 40], [140_000, 38], [196_000, 20]])
+      .map((pt, idx) => ({
+        ...pt, marketCap: 1_000_000 * (1 + idx * 0.5),
+        volume24h: 100_000 * (1 + idx), trades24h: 1_000 * (1 + idx),
+      }));
+    expect(liquidityStability(points).unstable).toBe(true);
+    expect(liquidityStability(points).effectiveLiquidity).toBe(140_000);
+  });
+
+  test("24h sustained dense coverage accepts a cumulative rise; ramp stays verified", () => {
+    const rows: [number, number][] = [[100_000, 40], [140_000, 38]];
+    for (let k = 0; k < 26; k++) rows.push([196_000 + (k % 3) * 2_000, 20]);
+    const points = seq(rows);
+    const stability = liquidityStability(points);
+    expect(stability.unstable).toBe(false);
+    expect(stability.effectiveLiquidity).toBe(points[points.length - 1]!.liquidity);
+    // Genuine growth: neither the ramp nor the accepted level is
+    // marked superseded/unverified.
+    expect(classifyTimelinePoints(points)
+      .every((c) => c.verification === "verified")).toBe(true);
+    const ev = seriesEvents(points, DEFAULT_PREFS);
+    expect(ev).toHaveLength(1);
+    expect(ev[0]?.title).toContain("Cumulative liquidity rise confirmed");
+  });
+
+  test("sparse crossing then 24h dense coverage still accepts", () => {
+    const at = (bucket: number, liquidity: number): SnapshotPoint => point({
+      hourBucket: bucket, capturedAt: bucket * 3600, liquidity,
+      score: 20, marketCap: 1_000_000, volume24h: 100_000, trades24h: 1_000,
+    });
+    const points = [at(100, 100_000), at(101, 140_000), at(102, 196_000),
+      at(110, 198_000)];
+    for (let b = 111; b <= 135; b++) points.push(at(b, 198_000));
+    expect(liquidityStability(points).unstable).toBe(false);
+    expect(liquidityStability(points).effectiveLiquidity).toBe(198_000);
+  });
+
+  test("return to the prior level resolves as glitch; rebound stays quiet", () => {
+    const points = seq([
+      [100_000, 40], [140_000, 38], [196_000, 20],
+      [135_000, 38], [138_000, 38],
+    ]);
+    expect(classifyTimelinePoints(points).map((c) => c.verification))
+      .toEqual(["verified", "verified", "unverified", "verified", "verified"]);
+    expect(classifyTimelinePoints(points)[2]?.unverifiedReason)
+      .toBe("reversed-glitch");
+    expect(liquidityStability(points).unstable).toBe(false);
+    const ev = seriesEvents(points, DEFAULT_PREFS);
+    expect(ev).toHaveLength(1);
+    expect(ev[0]?.title).toContain("glitch");
+  });
+
+  test("a second cumulative rise after a reversal is oscillation", () => {
+    const points = seq([
+      [100_000, 40], [140_000, 38], [196_000, 20],
+      [135_000, 38], [189_000, 22],
+    ]);
+    const classified = classifyTimelinePoints(points);
+    expect(classified.at(-1)?.verification).toBe("unverified");
+    expect(classified.at(-1)?.unverifiedReason).toBe("oscillation-unverified");
+    expect(liquidityStability(points).effectiveLiquidity).toBe(135_000);
+    const ev = seriesEvents(points, DEFAULT_PREFS);
+    expect(ev.at(-1)?.title).toContain("oscillating, cumulative rise");
+  });
+
+  test("gradual ramp from under $10k is caught via a >=$10k anchor", () => {
+    const points = seq([
+      [9_000, 60], [12_600, 55], [17_640, 50], [24_696, 42],
+    ]);
+    expect(classifyTimelinePoints(points).map((c) => c.verification))
+      .toEqual(["verified", "verified", "verified", "unverified"]);
+    expect(liquidityStability(points).effectiveLiquidity).toBe(17_640);
+    // Documented residual: a single jump from under $10k stays
+    // exempt (launch pools start ~$5k; no calibrated lower floor).
+    const jump = seq([[9_000, 60], [40_000, 35]]);
+    expect(liquidityDiscontinuity(jump[0]!, jump[1]!)).toBeNull();
+    expect(liquidityStability(jump).unstable).toBe(false);
+  });
+
+  test("anchor window is 48h: sparse ramp inside it held, older anchor ignored", () => {
+    const at = (bucket: number, liquidity: number): SnapshotPoint => point({
+      hourBucket: bucket, capturedAt: bucket * 3600, liquidity,
+      score: 30, marketCap: 1_000_000, volume24h: 100_000, trades24h: 1_000,
+    });
+    const inside = [at(100, 100_000), at(120, 140_000), at(140, 196_000)];
+    expect(liquidityStability(inside).unstable).toBe(true);
+    expect(liquidityStability(inside).effectiveLiquidity).toBe(140_000);
+    const outside = [at(100, 100_000), at(130, 140_000), at(151, 196_000)];
+    expect(liquidityStability(outside).unstable).toBe(false);
+  });
+
+  test("coverage-insufficient point breaks the ramp (known bypass, unchanged)", () => {
+    const points = seq([[100_000, 40], [140_000, 38], [196_000, 20]]);
+    points[1] = { ...points[1]!, coverage: "insufficient" };
+    expect(liquidityStability(points).unstable).toBe(false);
+  });
+});
