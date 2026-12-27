@@ -608,7 +608,7 @@ describe("liquidity oscillation guard (HOOKIT 2026-12-25 cycle 3)", () => {
     expect(stability.effectiveLiquidity).toBe(303_000);
     expect(stability.lastStableLiquidity).toBe(303_000);
     expect(stability.candidateRun).toBe(2);
-    expect(stability.required).toBe(3);
+    expect(stability.required).toBe(12);
   });
 
   test("exact HOOKIT sequence: info event per episode incl. recent shifts, no false collapse", () => {
@@ -666,37 +666,31 @@ describe("liquidity oscillation guard (HOOKIT 2026-12-25 cycle 3)", () => {
     expect(md).toContain("Liquidity oscillating, new level unverified");
   });
 
-  test("genuine sustained shift: third consecutive inflated snapshot accepts the level", () => {
-    const points = seq([...HOOKIT, [1_020_000, 7]]);
-    const classified = classifyTimelinePoints(points);
-    expect(classified.map((c) => c.verification)).toEqual([
-      "verified", "unverified", "unverified", "unverified", "unverified",
-      "verified", "verified", "verified",
-    ]);
-    expect(classified[2]?.unverifiedReason).toBe("superseded-by-correction");
+  test("dense inflated prints do not confirm each other (2026-12-27 reconciliation)", () => {
+    const points = seq([...HOOKIT, [1_020_000, 7], [1_410_000, 7], [1_380_000, 7]]);
     const stability = liquidityStability(points);
-    expect(stability.unstable).toBe(false);
-    expect(stability.effectiveLiquidity).toBe(1_020_000);
-    const ev = seriesEvents(points, TIMELINE_PREFS);
-    expect(ev.some((e) => e.kind === "unverified"
-      && e.title.includes("data correction"))).toBe(true);
-    expect(ev.some((e) => e.kind === "liquidity")).toBe(false);
+    expect(stability.unstable).toBe(true);
+    expect(stability.effectiveLiquidity).toBe(303_000);
+    expect(classifyTimelinePoints(points).at(-1)?.verification).toBe("unverified");
   });
 
-  test("genuine sustained shift without prior oscillation also needs 3 after a stable run", () => {
-    const two = seq([
-      [300_000, 13], [295_000, 13], [303_000, 13],
-      [1_250_000, 5], [1_190_000, 6],
-    ]);
-    expect(classifyTimelinePoints(two).map((c) => c.verification))
-      .toEqual(["verified", "verified", "verified", "unverified", "unverified"]);
-    const three = seq([
-      [300_000, 13], [295_000, 13], [303_000, 13],
-      [1_250_000, 5], [1_190_000, 6], [1_220_000, 6],
-    ]);
-    expect(classifyTimelinePoints(three).map((c) => c.verification))
-      .toEqual(["unverified", "unverified", "unverified",
-        "verified", "verified", "verified"]);
+  test("24h sustained dense coverage at the new level accepts a rise", () => {
+    const rows: [number, number][] = [[300_000, 13], [295_000, 13], [303_000, 13]];
+    for (let k = 0; k < 25; k++) rows.push([1_250_000 + (k % 3) * 10_000, 5]);
+    const points = seq(rows);
+    const stability = liquidityStability(points);
+    expect(stability.unstable).toBe(false);
+    expect(stability.effectiveLiquidity).toBeGreaterThan(1_200_000);
+  });
+
+  test("sustained rise with a coverage gap over 2.5h does not accept", () => {
+    const rows: [number, number][] = [[300_000, 13], [303_000, 13]];
+    for (let k = 0; k < 13; k++) rows.push([1_250_000, 5]);
+    const points = seq(rows).map((pt, idx) => idx >= 10
+      ? { ...pt, hourBucket: pt.hourBucket + 12, capturedAt: pt.capturedAt + 12 * 3600 }
+      : pt);
+    expect(liquidityStability(points).unstable).toBe(true);
+    expect(liquidityStability(points).effectiveLiquidity).toBe(303_000);
   });
 
   test("two inflated prints then a return: both glitch, rebound leg fires no collapse", () => {
@@ -769,7 +763,7 @@ describe("liquidity guard sparse cadence (HOOKIT 2026-12-26 regression)", () => 
     expect(stability.reportedLiquidity).toBe(547_800);
     expect(stability.effectiveLiquidity).toBe(270_000);
     expect(stability.candidateRun).toBe(3);
-    expect(stability.required).toBe(3);
+    expect(stability.required).toBe(12);
   });
 
   test("inflated print after a gap over 6h still opens an episode", () => {
@@ -793,23 +787,24 @@ describe("liquidity guard sparse cadence (HOOKIT 2026-12-26 regression)", () => 
     expect(liquidityStability(points).unstable).toBe(false);
   });
 
-  test("sparse prints followed by a dense triple accept the level", () => {
+  test("sparse prints followed by a dense triple still do not accept a rise", () => {
     const points = [
       at(100, 264_200, 13),
       at(106, 547_800, 7), at(112, 552_000, 7),
       at(113, 549_000, 7), at(114, 551_000, 7), at(115, 548_000, 7),
     ];
     expect(classifyTimelinePoints(points).map((c) => c.verification))
-      .toEqual(["unverified", "verified", "verified", "verified", "verified", "verified"]);
-    expect(liquidityStability(points).unstable).toBe(false);
+      .toEqual(["verified", "unverified", "unverified", "unverified", "unverified", "unverified"]);
+    expect(liquidityStability(points).unstable).toBe(true);
+    expect(liquidityStability(points).effectiveLiquidity).toBe(264_200);
   });
 
-  test("one missed hourly refresh (bucket gap 2) is still dense", () => {
+  test("one missed hourly refresh (bucket gap 2) still does not accept a rise on a triple", () => {
     const points = [
       at(100, 264_200, 13),
       at(101, 547_800, 7), at(103, 549_000, 7), at(104, 551_000, 7),
     ];
-    expect(liquidityStability(points).unstable).toBe(false);
+    expect(liquidityStability(points).unstable).toBe(true);
   });
 
   test("three rapid prints spanning under 90 minutes do not accept", () => {

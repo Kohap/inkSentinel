@@ -162,7 +162,7 @@ describe("HOOKIT oscillation through the publish payload", () => {
     expect(flags).toContain("Liquidity unstable (unverified)");
   });
 
-  test("a third consecutive print at the new level is accepted", () => {
+  test("a third consecutive inflated print does not accept; capped at last stable", () => {
     const feed = validateFeed(
       JSON.parse(read("tests/fixtures/feed.json")) as unknown,
     );
@@ -171,8 +171,9 @@ describe("HOOKIT oscillation through the publish payload", () => {
       feed, new Map([[HOOKIT, sustained]]), 107 * 3600 + 300,
     );
     const row = payload.launches.find((r) => r.address === HOOKIT);
-    expect(row!.liquidity_unstable).toBe(false);
-    expect(row!.liquidity).toBe(958_700);
+    expect(row!.liquidity_unstable).toBe(true);
+    expect(row!.liquidity).toBe(303_000);
+    expect(row!.reported_liquidity).toBe(958_700);
   });
 });
 

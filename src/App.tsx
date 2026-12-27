@@ -102,7 +102,7 @@ function shortAddr(a: string): string {
 }
 
 function displayAmount(launch: Launch, key: "marketCap" | "liquidity" | "volume24h"): string {
-  const field = { marketCap: "market cap", liquidity: "liquidity", volume24h: "24h volume" }[key];
+  const field = { marketCap: "FDV", liquidity: "liquidity", volume24h: "24h volume" }[key];
   return launch.unknowns.includes(field) ? "Unknown" : usd(launch[key]);
 }
 
@@ -831,7 +831,7 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
                 {([
                   [launch.liquidityUnstable ? "Liquidity (last stable, Hookit pool)" : "Liquidity (Hookit pool)",
                     displayAmount(launch, "liquidity")],
-                  ["Market cap", displayAmount(launch, "marketCap")],
+                  ["FDV (max supply)", displayAmount(launch, "marketCap")],
                   ["24h volume", displayAmount(launch, "volume24h")],
                 ] as [string, string][]).map(([label, value]) => (
                   <div key={label} className="bg-[var(--surface)] p-4">
@@ -860,7 +860,7 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
               {ratio != null && ratio >= 20 && (
                 <p className="mt-3 flex items-start gap-2 rounded-lg border border-[var(--border)] bg-[var(--bg-2)] px-3.5 py-2.5 text-[13px] leading-relaxed text-[var(--dim)]">
                   <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-[var(--amber)]" aria-hidden />
-                  <span>Market cap is {ratio >= 100 ? Math.round(ratio).toLocaleString() : ratio.toFixed(0)}× {launch.liquidityUnstable ? "last stable liquidity" : "reported liquidity"}, the headline value cannot be realised by sellers at anywhere near this price.</span>
+                  <span>FDV is {ratio >= 100 ? Math.round(ratio).toLocaleString() : ratio.toFixed(0)}× {launch.liquidityUnstable ? "last stable liquidity" : "reported liquidity"}, the headline value cannot be realised by sellers at anywhere near this price.</span>
                 </p>
               )}
               <dl className="mt-5 grid grid-cols-2 gap-x-6 gap-y-3 text-sm sm:grid-cols-3">
@@ -984,7 +984,7 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
                     {launch.unknowns.some(k => ["market cap", "liquidity", "24h volume"].includes(k)) ? "Key market evidence is missing." : launch.liquidity < 3000
                       ? `exit liquidity is only ${displayAmount(launch, "liquidity")}, even a small sell moves the price hard, and a creator or whale exit can strand everyone else.`
                       : launch.marketCap / Math.max(1, launch.liquidity) > 20
-                        ? `market cap is ${(launch.marketCap / Math.max(1, launch.liquidity)).toFixed(0)}x the ${displayAmount(launch, "liquidity")} of liquidity, the headline value cannot be realised by sellers at anywhere near this price.`
+                        ? `FDV is ${(launch.marketCap / Math.max(1, launch.liquidity)).toFixed(0)}x the ${displayAmount(launch, "liquidity")} of liquidity, the headline value cannot be realised by sellers at anywhere near this price.`
                         : launch.volume24h === 0
                           ? "no trades in 24h, this snapshot shows no demonstrated exit at any price."
                           : `a volatility or creator-exit shock against ${displayAmount(launch, "liquidity")} of liquidity; check the depth comparison below at your own position size before trusting depth.`}
@@ -1365,7 +1365,7 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
         </div>
         <p role="status" className="pv-sr">
           {evidence === "market"
-            ? "Showing market cap, 24h volume and 24h change."
+            ? "Showing FDV (price x max supply, not circulating market cap), 24h volume and 24h change."
             : "Showing liquidity, fee and risk index."}
         </p>
         {loading && (
@@ -1422,7 +1422,7 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
                   </span>
                 </span>
                 {evidence === "market" ? (
-                  <span key="m1" className="pv-pop"><em>Market cap</em><b>{displayAmount(launch, "marketCap")}</b></span>
+                  <span key="m1" className="pv-pop"><em>FDV</em><b>{displayAmount(launch, "marketCap")}</b></span>
                 ) : (
                   <span key="r1" className="pv-pop"><em>Liquidity</em><b>{displayAmount(launch, "liquidity")}</b></span>
                 )}
@@ -1793,7 +1793,7 @@ function WeightsPage({ onScan, onToken, version }: {
             <li><span className="font-semibold text-[var(--text)]">All scored fields present</span>, every scored field was reported.</li>
             <li><span className="font-semibold text-[var(--text)]">Partial assessment</span>, some non-critical fields are missing and listed.</li>
             <li><span className="font-semibold text-[var(--text)]">Insufficient data</span>, market cap, liquidity, hook settings or the effective fee could not be established. The index is floored at 60 so missing evidence never looks calm.</li>
-            <li><span className="font-semibold text-[var(--text)]">Unverified liquidity moves</span>, if reported liquidity halves or doubles between snapshots while market cap and 24h activity stay broadly stable, the move is labelled unverified in the timeline and its collapse alert and index jump are held until following snapshots confirm the new level. A new level is accepted only after 3 in-tolerance snapshots at dense cadence (bucket gaps of at most 2, spanning at least 90 minutes), with no return to the prior level in between; sparse prints never supersede a stable run, however many accumulate. While liquidity is unstable, board, detail, score breakdown and reports show and score the last stable verified level (or the conservative lower recent level), flag the reported figure as unverified, and exclude unverified points from the timeline chart and report ranges while keeping them listed as evidence. A level that holds for the required run with a stable market is treated as a data correction, not an exit; a level that holds while the market falls with it still alerts as a collapse.</li>
+            <li><span className="font-semibold text-[var(--text)]">Unverified liquidity moves</span>, if reported liquidity halves or doubles between snapshots while market cap and 24h activity stay broadly stable, the move is labelled unverified in the timeline and its collapse alert and index jump are held until following snapshots confirm the new level. A lower level is accepted after 3 in-tolerance snapshots at dense cadence; a higher level needs 24 hours of sustained dense coverage with no return to the prior level, because reported liquidity scope can flip to an inflated aggregate and dense inflated prints must not confirm each other. Sparse prints never supersede a stable run, however many accumulate. While liquidity is unstable, board, detail, score breakdown and reports show and score the last stable verified level (or the conservative lower recent level), flag the reported figure as unverified, and exclude unverified points from the timeline chart and report ranges while keeping them listed as evidence. A level that holds for the required run with a stable market is treated as a data correction, not an exit; a level that holds while the market falls with it still alerts as a collapse.</li>
             <li><span className="font-semibold text-[var(--text)]">Liquidity scope</span>, liquidity is the Hookit-reported pool figure for the canonical pool, not an aggregate across every pool or venue. External aggregators that sum all pools will differ; that difference alone is not a verified change. Reported, last stable verified, and the actual scoring input are labelled separately, and a conservative scoring input is never written back as last verified.</li>
           </ul>
         </div>
@@ -2456,7 +2456,7 @@ export function App() {
                         onChange={(e) => navigate({ sort: e.target.value as Sort, pageIndex: 0 }, { replace: true })}>
                         <option value="volume">24h volume</option>
                         <option value="liquidity">Liquidity</option>
-                        <option value="mcap">Market cap</option>
+                        <option value="mcap">FDV</option>
                         <option value="newest">Newest</option>
                         <option value="riskHigh">Highest risk</option>
                         <option value="riskLow">Lowest risk</option>
@@ -2495,7 +2495,7 @@ export function App() {
                 <div className="pv-columns pv-scgrid" aria-hidden="true">
                   <span>Launch</span>
                   <span className={route.sort === "newest" ? "pv-chosen" : ""}>Age</span>
-                  <span className={route.sort === "mcap" ? "pv-chosen" : ""}>Market cap</span>
+                  <span className={route.sort === "mcap" ? "pv-chosen" : ""}>FDV</span>
                   <span className={route.sort === "liquidity" ? "pv-chosen" : ""}>Liquidity</span>
                   <span className={route.sort === "volume" ? "pv-chosen" : ""}>24h volume</span>
                   <span className={route.sort === "change" ? "pv-chosen" : ""}>24h change</span>

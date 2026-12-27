@@ -473,7 +473,7 @@ function diffResolved(
       ? ` The index move ${prev.score} → ${curr.score} is held with it.`
       : "";
     const runNote = episode
-      ? ` ${episode.candidateRun} candidate snapshot${episode.candidateRun === 1 ? "" : "s"} at the new level so far; acceptance needs ${episode.required} in-tolerance snapshots at dense cadence.`
+      ? ` ${episode.candidateRun} candidate snapshot${episode.candidateRun === 1 ? "" : "s"} at the new level so far; acceptance needs sustained in-tolerance coverage at dense cadence (24h for a rise).`
       : "";
     const [title, detail] = resolution === "correction"
       ? ["Liquidity level shift confirmed, treated as a data correction",
@@ -634,8 +634,8 @@ export type UnverifiedReason =
 export const UNVERIFIED_REASON_LABEL: Record<UnverifiedReason, string> = {
   "reversed-glitch": "liquidity move reversed back to the prior level, treated as a data glitch",
   "superseded-by-correction": "superseded by a confirmed level shift, treated as a data correction",
-  "oscillation-unverified": "liquidity oscillating between levels, new level not yet confirmed by 3 in-tolerance snapshots at dense cadence",
-  "awaiting-confirmation": "liquidity move not yet confirmed by 3 in-tolerance snapshots at dense cadence",
+  "oscillation-unverified": "liquidity oscillating between levels (reported scope may be flipping), new level not confirmed; scoring caps at the last stable level until 24h of sustained dense coverage proves the scope",
+  "awaiting-confirmation": "liquidity move not yet confirmed (a rise needs 24h of sustained dense coverage); scoring caps at the last stable level meanwhile",
 };
 
 export interface ClassifiedTimelinePoint {
@@ -676,6 +676,37 @@ const ACCEPT_RUN = 3;
 const ACCEPT_MAX_BUCKET_GAP = 2;
 const ACCEPT_MAX_GAP_SEC = 2.5 * 3600;
 const ACCEPT_MIN_SPAN_SEC = 90 * 60;
+
+/* Rise acceptance (2026-12-27 reconciliation): Hookit liquidity
+ * scope flips between main-pool (~$250-350k for HKT) and an
+ * inflated aggregate (~$1.3-2.0M) and the inflated scope can
+ * persist for hours, so dense inflated prints were confirming
+ * each other and improving HKT 13 -> 7. A rise therefore never
+ * accepts on a dense triple: it needs 24h of sustained dense
+ * coverage at the new level with no return to the prior level
+ * (or market corroboration). Until then scoring caps at the
+ * last stable verified level. Drops keep the dense-triple bar:
+ * accepting a lower level is conservative. */
+const RISE_ACCEPT_SPAN_SEC = 24 * 3600;
+const RISE_ACCEPT_MIN_POINTS = 12;
+
+function hasSustainedAcceptance(
+  points: SnapshotPoint[], start: number, end: number,
+): boolean {
+  if (end - start + 1 < RISE_ACCEPT_MIN_POINTS) return false;
+  const first = points[start]; const last = points[end];
+  if (!first || !last) return false;
+  if (last.capturedAt - first.capturedAt < RISE_ACCEPT_SPAN_SEC) return false;
+  for (let k = start; k < end; k++) {
+    const a = points[k]; const b = points[k + 1];
+    if (!a || !b) return false;
+    if (b.hourBucket - a.hourBucket < 1
+        || b.hourBucket - a.hourBucket > ACCEPT_MAX_BUCKET_GAP
+        || b.capturedAt - a.capturedAt <= 0
+        || b.capturedAt - a.capturedAt > ACCEPT_MAX_GAP_SEC) return false;
+  }
+  return true;
+}
 
 function hasDenseAcceptance(
   points: SnapshotPoint[], start: number, end: number,
@@ -762,7 +793,9 @@ function analyzeEpisodes(points: SnapshotPoint[]): DiscontinuityEpisode[] {
       candidateEnd++;
     }
     const candidateRun = candidateEnd - i + 1;
-    const accepted = hasDenseAcceptance(points, i, candidateEnd);
+    const accepted = disc.direction === "rise"
+      ? hasSustainedAcceptance(points, i, candidateEnd)
+      : hasDenseAcceptance(points, i, candidateEnd);
     // Oscillation: an earlier discontinuity in the recent window
     // (previous 8 transitions, within 48h of this episode).
     let oscillation = false;
@@ -773,7 +806,7 @@ function analyzeEpisodes(points: SnapshotPoint[]): DiscontinuityEpisode[] {
       if (curr.capturedAt - b.capturedAt > 48 * 3600) break;
       if (liquidityDiscontinuity(a, b)) { oscillation = true; break; }
     }
-    const required = ACCEPT_RUN;
+    const required = disc.direction === "rise" ? RISE_ACCEPT_MIN_POINTS : ACCEPT_RUN;
     // Return to the prior level right after the candidate run.
     const after = points[candidateEnd + 1];
     const lastCandidate = points[candidateEnd];
@@ -1088,7 +1121,7 @@ export function buildReport(r: ReportInput): string {
   lines.push(`| ${metric("market cap", usd(r.marketCap))} | ${metric("liquidity", usd(r.liquidity))} | ${metric("24h volume", usd(r.volume24h))} | ${metric("24h trades", r.trades24h.toLocaleString("en-US"))} | ${metric("24h change", (r.change24h >= 0 ? "+" : "") + r.change24h.toFixed(1) + "%")} | ${feeText(r.effectiveFeeBps)} |`);
   lines.push("");
   if (r.liquidityUnstable) {
-    lines.push(`Liquidity is unstable/unverified: Hookit most recently reported ${usd(r.reportedLiquidity ?? r.liquidity)}, which is not presented as verified fact and does not improve the score. The table, score breakdown and timeline ranges use ${usd(r.liquidity)} (the last stable verified level, or the conservative lower recent level) until a new level is confirmed by 3 in-tolerance snapshots at dense cadence. Unverified points are kept as evidence in the timeline below.`);
+    lines.push(`Liquidity is unstable/unverified: Hookit most recently reported ${usd(r.reportedLiquidity ?? r.liquidity)}, which is not presented as verified fact and does not improve the score. The table, score breakdown and timeline ranges use ${usd(r.liquidity)} (the last stable verified level, or the conservative lower recent level) until a new level is confirmed by sustained dense coverage (24h for a rise). Unverified points are kept as evidence in the timeline below.`);
     lines.push("");
   }
   lines.push("Effective fee is the Hookit-reported hook tax, or the separate Evolve fee where it applies, not total trade cost.");

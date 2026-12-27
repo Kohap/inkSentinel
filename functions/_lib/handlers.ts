@@ -188,7 +188,7 @@ function overlayLaunch(row: LaunchRow, points: SnapshotPoint[]): LaunchOverlay {
   }
   const effective = stability.effectiveLiquidity;
   const note = ` Reported liquidity ${usd(reported)} is unstable/unverified`
-    + ` (${stability.candidateRun} candidate snapshot${stability.candidateRun === 1 ? "" : "s"} at the new level; acceptance needs ${stability.required} in-tolerance snapshots at dense cadence);`
+    + ` (${stability.candidateRun} candidate snapshot${stability.candidateRun === 1 ? "" : "s"} at the new level; acceptance needs sustained dense coverage, 24h for a rise; scoring caps at last stable until scope is proven);`
     + ` scored on ${usd(effective)}, the last stable verified / conservative level.`;
   const flags = base.flags.includes("Liquidity unstable (unverified)")
     ? base.flags
@@ -248,7 +248,7 @@ async function overlaysFor(
   const snapRows = await ctx.db.selectAll<Row>(
     "launch_snapshots",
     `select=*&${inList("address", rows.map((r) => r.address))}`
-      + `&hour_bucket=gte.${latestBucket - 16}&order=hour_bucket.asc`,
+      + `&hour_bucket=gte.${latestBucket - 48}&order=hour_bucket.asc`,
   );
   const byAddress = new Map<string, SnapshotPoint[]>();
   for (const r of snapRows) {

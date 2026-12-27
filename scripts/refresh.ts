@@ -122,7 +122,7 @@ async function main(): Promise<void> {
       selectAll(env, "meta", "select=key,value"),
       selectAll(
         env, "launch_snapshots",
-        `select=*&hour_bucket=gte.${bucket - 12}&hour_bucket=lt.${bucket}`
+        `select=*&hour_bucket=gte.${bucket - 48}&hour_bucket=lt.${bucket}`
           + "&order=hour_bucket.asc",
       ),
     ]);
