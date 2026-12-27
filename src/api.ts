@@ -36,19 +36,33 @@ const SESSION_ACTIONS = new Set([
   "exportMyData", "deleteMyData", "signOut", "getSentinelPro", "tokenAdminTransition",
 ]);
 
+/** Hard ceiling per action so a hung request can never leave a
+ *  button stuck on "Saving…" with the whole menu disabled. */
+export const ACTION_TIMEOUT_MS = 25_000;
+
 async function callAction(
   action: string,
   args: Record<string, unknown> = {},
 ): Promise<unknown> {
   const token = SESSION_ACTIONS.has(action) ? getSessionToken() : null;
-  const res = await fetch("./actions", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      action,
-      args: token ? { ...args, sessionToken: token } : args,
-    }),
-  });
+  let res: Response;
+  try {
+    res = await fetch("./actions", {
+      method: "POST",
+      signal: AbortSignal.timeout(ACTION_TIMEOUT_MS),
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        action,
+        args: token ? { ...args, sessionToken: token } : args,
+      }),
+    });
+  } catch (err) {
+    if (err instanceof DOMException
+      && (err.name === "TimeoutError" || err.name === "AbortError")) {
+      throw new Error("Request timed out. Check before retrying.");
+    }
+    throw new Error("Network error. Check your connection and try again.");
+  }
   const data = (await res.json().catch(() => null)) as
     | { result?: unknown; error?: string }
     | null;

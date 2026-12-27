@@ -220,23 +220,35 @@ export function ReportButtons({ address, ticker, canSave, onToast, menu = false 
   const queryClient = useQueryClient();
   const [error, setError] = useState("");
   const filename = `inksentinel-${ticker.replace(/[^a-z0-9_-]/gi, "") || "launch"}-report.md`;
+  const timedOut = (err: unknown) =>
+    err instanceof Error && err.message.includes("timed out");
   const copy = useMutation({
     mutationFn: () => api.reportMarkdown({ address }),
     onSuccess: async (r) => {
       try {
-        await navigator.clipboard.writeText(r.markdown);
+        // Clipboard writes can hang when the tab loses focus; never
+        // leave the menu pending on one.
+        await Promise.race([
+          navigator.clipboard.writeText(r.markdown),
+          new Promise((_, reject) =>
+            window.setTimeout(() => reject(new Error("clipboard timeout")), 5_000)),
+        ]);
         setError("");
         onToast("Report copied: paste it anywhere.");
       } catch {
         setError("Copy was blocked here. Use Download instead.");
       }
     },
-    onError: () => setError("Report could not be built. Try again."),
+    onError: (err) => setError(timedOut(err)
+      ? "Building the report timed out. Try again."
+      : "Report could not be built. Try again."),
   });
   const download = useMutation({
     mutationFn: () => api.reportMarkdown({ address }),
     onSuccess: (r) => { setError(""); downloadMarkdown(filename, r.markdown); },
-    onError: () => setError("Report could not be built. Try again."),
+    onError: (err) => setError(timedOut(err)
+      ? "Building the report timed out. Try again."
+      : "Report could not be built. Try again."),
   });
   const save = useMutation({
     mutationFn: () => api.saveReport({ address }),
@@ -245,7 +257,9 @@ export function ReportButtons({ address, ticker, canSave, onToast, menu = false 
       onToast("Report saved to Alerts & reports.");
       void queryClient.invalidateQueries({ queryKey: ["reports"] });
     },
-    onError: () => setError("Report could not be saved. Try again."),
+    onError: (err) => setError(timedOut(err)
+      ? "Save timed out. Check Alerts & reports before retrying, it may have saved."
+      : "Report could not be saved. Try again."),
   });
   const busy = copy.isPending || download.isPending || save.isPending;
   const item = menu
@@ -258,7 +272,7 @@ export function ReportButtons({ address, ticker, canSave, onToast, menu = false 
           <Copy className="h-4 w-4" aria-hidden /> {copy.isPending ? "Building…" : "Copy report"}
         </button>
         <button type="button" disabled={busy} onClick={() => download.mutate()} className={item} role={menu ? "menuitem" : undefined}>
-          <Download className="h-4 w-4" aria-hidden /> Download .md
+          <Download className="h-4 w-4" aria-hidden /> {download.isPending ? "Building…" : "Download .md"}
         </button>
         {canSave && (
           <button type="button" disabled={busy} onClick={() => save.mutate()} className={item} role={menu ? "menuitem" : undefined}>

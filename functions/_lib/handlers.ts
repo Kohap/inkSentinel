@@ -1701,11 +1701,13 @@ async function saveReport(ctx: Ctx, args: Args) {
     ticker: row.ticker, score, band, markdown, created_at: createdAt,
   });
   // Bound storage per account: keep the newest 200 saved reports.
-  const all = await ctx.db.selectAll<Row>(
+  // Fetch only the excess rows (offset past the keep window) instead
+  // of every saved report, so saving stays one bounded query.
+  const excessRows = await ctx.db.select<Row>(
     "saved_reports",
-    `select=id&${eq("user_id", user.id)}&order=created_at.desc,id.desc`,
+    `select=id&${eq("user_id", user.id)}&order=created_at.desc,id.desc&limit=1000&offset=200`,
   );
-  const excess = all.slice(200).map((r) => String(r.id));
+  const excess = excessRows.map((r) => String(r.id));
   if (excess.length) {
     await ctx.db.delete(
       "saved_reports",
