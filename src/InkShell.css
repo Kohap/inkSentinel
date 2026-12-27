@@ -135,3 +135,6 @@ details.is-group .is-group-links a{min-height:44px}
    scanner CTA yields so the full wordmark, account, theme and menu fit
    without truncation; Scanner stays in the menu and hero. */
 @media(max-width:640px){.is-solid{display:none}}
+.is-socials{display:flex;gap:10px;margin-top:18px}
+.is-socials a{display:inline-flex;align-items:center;justify-content:center;width:42px;height:42px;border-radius:50%;border:1px solid #ffffff30;color:#fff;background:#ffffff0d}
+.is-socials a:hover{background:#ffffff1c;color:#fff}

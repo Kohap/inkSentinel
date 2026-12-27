@@ -2,6 +2,7 @@
 // preview, adapted to the app's routes (token, privacy, terms and the
 // owner watchlist stay reachable).
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { Github, Send } from "lucide-react";
 
 import "./InkShell.css";
 import { FooterArt } from "./artwork";
@@ -348,6 +349,17 @@ export function InkFooter({
             <Brand />
             <p>Independent risk intelligence for Hookit launches on Ink.</p>
             <p className="is-footnote">Published weights. No paid scores.</p>
+            <div className="is-socials" aria-label="InkSentinel socials">
+              <a href="https://x.com/InkSentinel_" target="_blank" rel="noreferrer" aria-label="InkSentinel on X">
+                <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M18.9 2H22l-6.8 7.8L23.2 22h-6.3l-4.9-6.4L6.4 22H3.3l7.3-8.3L1.2 2h6.4l4.4 5.9L18.9 2Zm-1.1 18h1.7L7 3.8H5.2L17.8 20Z"/></svg>
+              </a>
+              <a href="https://inksentinel.xyz" aria-label="InkSentinel Telegram coming soon">
+                <Send aria-hidden size={19} />
+              </a>
+              <a href="https://github.com/Kohap/inkSentinel" target="_blank" rel="noreferrer" aria-label="InkSentinel on GitHub">
+                <Github aria-hidden size={19} />
+              </a>
+            </div>
           </div>
           <div className="is-groups">
             {groups.map((group) => (
