@@ -1,0 +1,203 @@
+// Pre-launch token experience: countdown states, backend time sync,
+// admin model, and placement/copy pins. Simulated timestamps only; the
+// shipped config stays PENDING with no date and no contract.
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  PENDING_LAUNCH_CONFIG, calendarLinks, countdownParts,
+  deriveLaunchDisplay, estimateServerNow, launchConfigErrors,
+  serverOffsetMs, type LaunchConfig,
+} from "../shared/tokenLaunch";
+import {
+  PENDING_LAUNCH_RECORD, applyLaunchChange, emergencyPauseLaunch,
+  publicLaunchConfig, rollbackLaunch, type LaunchAdminCtx,
+} from "../functions/_lib/token-launch-admin";
+
+const root = join(import.meta.dir, "..");
+const read = (path: string) => readFileSync(join(root, path), "utf8");
+const NOW = 1_800_000_000_000;
+const cfg = (patch: Partial<LaunchConfig>): LaunchConfig =>
+  ({ ...structuredClone(PENDING_LAUNCH_CONFIG), ...patch });
+const admin = (revision: number): LaunchAdminCtx => ({
+  isAuthorizedAdmin: true, actorId: "owner", expectedRevision: revision,
+  reauthenticated: true, now: NOW,
+});
+// Synthetic fixture only (EIP-55 spec example), never configuration.
+const CA = "0xde0B295669a9FD93d5F28D9Ec85E40f4cb697BAe";
+
+describe("countdown states", () => {
+  test("pending: no date, digits hidden, actions off", () => {
+    const d = deriveLaunchDisplay(PENDING_LAUNCH_CONFIG, NOW);
+    expect(d.state).toBe("pending");
+    expect(d.headline).toBe("Launch date to be announced.");
+    expect(d.parts).toBeNull();
+    expect(d.showCalendar).toBe(false);
+    expect(d.actionsEnabled).toBe(false);
+    expect(PENDING_LAUNCH_CONFIG.launchAtUtcMs).toBeNull();
+    expect(PENDING_LAUNCH_CONFIG.contract).toBeNull();
+    expect(PENDING_LAUNCH_CONFIG.listingUrl).toBeNull();
+  });
+
+  test("scheduled: parts from approved UTC instant, calendar offered", () => {
+    const c = cfg({ state: "scheduled", launchAtUtcMs: NOW + 90_061_000, countdownVisible: true });
+    const d = deriveLaunchDisplay(c, NOW);
+    expect(d.state).toBe("scheduled");
+    expect(d.parts).toEqual({ days: 1, hours: 1, minutes: 1, seconds: 1, totalSeconds: 90_061 });
+    expect(calendarLinks(c, NOW)?.google).toContain("calendar.google.com");
+    expect(calendarLinks(c, NOW)?.ics).toContain("BEGIN:VEVENT");
+  });
+
+  test("expiry goes to verifying, never auto-live; no negative parts", () => {
+    const c = cfg({ state: "scheduled", launchAtUtcMs: NOW, countdownVisible: true });
+    const d = deriveLaunchDisplay(c, NOW + 60_000);
+    expect(d.state).toBe("verifying");
+    expect(d.headline).toBe("Launch verification in progress.");
+    expect(d.actionsEnabled).toBe(false);
+    expect(countdownParts(NOW, NOW + 999_000).totalSeconds).toBe(0);
+  });
+
+  test("live only with verified identity; unverified live collapses to pending", () => {
+    const bad = cfg({ state: "live" });
+    expect(launchConfigErrors(bad)).toContain("live-without-verification");
+    expect(deriveLaunchDisplay(bad, NOW).state).toBe("pending");
+    const good = cfg({
+      state: "live", verifiedLive: true, contract: CA,
+      listingUrl: `https://www.hookit.fun/token/${CA}`,
+    });
+    const d = deriveLaunchDisplay(good, NOW);
+    expect(d.state).toBe("live");
+    expect(d.actionsEnabled).toBe(true);
+    const lookalike = cfg({ ...good, listingUrl: `https://hookit.fun.evil.example/token/${CA}` });
+    expect(deriveLaunchDisplay(lookalike, NOW).actionsEnabled).toBe(false);
+  });
+
+  test("delayed and paused show accurate status, actions off", () => {
+    const delayed = cfg({ state: "delayed", delayMessage: "Delayed for verification." });
+    expect(deriveLaunchDisplay(delayed, NOW)).toMatchObject({
+      state: "delayed", headline: "Delayed for verification.", actionsEnabled: false,
+    });
+    const paused = cfg({ state: "paused", pauseMessage: "Paused by owner." });
+    expect(deriveLaunchDisplay(paused, NOW).headline).toBe("Paused by owner.");
+    const hidden = cfg({ state: "scheduled", launchAtUtcMs: NOW + 60_000, countdownVisible: false });
+    expect(deriveLaunchDisplay(hidden, NOW).parts).toBeNull();
+    expect(calendarLinks(PENDING_LAUNCH_CONFIG, NOW)).toBeNull();
+  });
+});
+
+describe("backend time sync", () => {
+  test("offset from round trip corrects a wrong device clock", () => {
+    const sample = { serverMs: NOW, sentLocalMs: NOW - 3_600_000, receivedLocalMs: NOW - 3_599_800 };
+    expect(serverOffsetMs(sample)).toBe(3_599_900);
+    expect(estimateServerNow(sample, NOW - 3_599_000)).toBe(NOW + 900);
+  });
+  test("stale or absurd samples are not trusted", () => {
+    const sample = { serverMs: NOW, sentLocalMs: NOW, receivedLocalMs: NOW + 100 };
+    expect(estimateServerNow(sample, NOW + 10 * 60_000)).toBeNull();
+    expect(serverOffsetMs({ serverMs: NOW, sentLocalMs: NOW, receivedLocalMs: NOW + 60_000 })).toBeNull();
+    expect(estimateServerNow(null, NOW)).toBeNull();
+  });
+});
+
+describe("admin model", () => {
+  test("schedule needs admin, reauth, revision and a future date; audit grows", () => {
+    expect(() => applyLaunchChange(PENDING_LAUNCH_RECORD,
+      { state: "scheduled", launchAtUtcMs: NOW + 86_400_000, countdownVisible: true },
+      { ...admin(3), isAuthorizedAdmin: false })).toThrow();
+    expect(() => applyLaunchChange(PENDING_LAUNCH_RECORD,
+      { state: "scheduled", launchAtUtcMs: NOW - 1 }, admin(3))).toThrow();
+    const next = applyLaunchChange(PENDING_LAUNCH_RECORD,
+      { state: "scheduled", launchAtUtcMs: NOW + 86_400_000, countdownVisible: true }, admin(3));
+    expect(next.config.revision).toBe(4);
+    expect(next.audit).toHaveLength(1);
+    expect(next.audit[0]).toMatchObject({ actorId: "owner", from: "pending", to: "scheduled" });
+    const rolled = rollbackLaunch(next, admin(4));
+    expect(rolled.config.state).toBe("pending");
+    expect(rolled.config.launchAtUtcMs).toBeNull();
+  });
+
+  test("timestamp never authorizes live; verified evidence required", () => {
+    const scheduled = applyLaunchChange(PENDING_LAUNCH_RECORD,
+      { state: "scheduled", launchAtUtcMs: NOW + 1_000, countdownVisible: true }, admin(3));
+    expect(() => applyLaunchChange(scheduled, { state: "live" }, admin(4))).toThrow();
+    expect(() => applyLaunchChange(scheduled,
+      { state: "live", contract: CA, listingUrl: `https://www.hookit.fun/token/${CA}` },
+      admin(4))).toThrow(); // no evidence digest
+    const live = applyLaunchChange(scheduled, {
+      state: "live", contract: CA,
+      listingUrl: `https://www.hookit.fun/token/${CA}`,
+      verificationEvidenceDigest: "sim-evidence",
+    }, admin(4));
+    expect(live.config.verifiedLive).toBe(true);
+    const paused = emergencyPauseLaunch(live,
+      { isAuthorizedAdmin: true, actorId: "owner", expectedRevision: 5, now: NOW });
+    expect(deriveLaunchDisplay(paused.config, NOW).actionsEnabled).toBe(false);
+  });
+
+  test("public projection hides candidate contract/listing pre-live", () => {
+    const candidate = applyLaunchChange(PENDING_LAUNCH_RECORD,
+      { contract: CA, listingUrl: `https://www.hookit.fun/token/${CA}` }, admin(3));
+    const pub = publicLaunchConfig(candidate);
+    expect(pub.contract).toBeNull();
+    expect(pub.listingUrl).toBeNull();
+    expect(publicLaunchConfig(PENDING_LAUNCH_RECORD).state).toBe("pending");
+  });
+});
+
+describe("placement and copy", () => {
+  const shell = read("src/InkShell.tsx");
+  const page = read("src/tokenPage.tsx");
+  const pageCss = read("src/tokenPage.css");
+  const app = read("src/App.tsx");
+  const handlers = read("functions/_lib/handlers.ts");
+
+  test("header Token nav with Coming soon; shareable #token route kept", () => {
+    expect(shell).toContain('["token", "Token"]');
+    expect(shell).toContain("Coming soon");
+    expect(app).toContain('route.page === "token"');
+  });
+
+  test("hero, planned facts, utility, transparency per spec", () => {
+    expect(page).toContain("Hold for Pro.");
+    expect(page).toContain("Burn by choice.");
+    expect(page).toContain("The utility token powering advanced research on InkSentinel.");
+    for (const label of ["Initial supply", "Team allocation", "Developer pre-buy",
+      "Additional hook tax", "Network", "Launch platform"]) {
+      expect(page).toContain(label);
+    }
+    expect(page).toContain("Planned configuration, labelled as planned until independently");
+    for (const c of ["Zero planned team allocation", "No paid risk scores",
+      "No mandatory staking", "No automatic token spending",
+      "Independent creator fee disclosure"]) {
+      expect(page).toContain(c);
+    }
+    expect(page).toContain("never influences a project's risk score");
+    expect(page).not.toMatch(/0x[0-9a-fA-F]{40}/);
+    expect(page).not.toContain("hookit.fun/token");
+  });
+
+  test("countdown design: tabular mono, digit transition, reduced motion, sr date", () => {
+    expect(pageCss).toContain("font-variant-numeric:tabular-nums");
+    expect(pageCss).toContain("var(--font-mono)");
+    expect(pageCss).toContain("@keyframes tp-digit");
+    expect(pageCss).toContain("@media(prefers-reduced-motion:reduce)");
+    expect(page).toContain("aria-hidden=\"true\"");
+    expect(page).toContain("launchDateLabel");
+    for (const w of ["900px", "640px", "380px"]) expect(pageCss).toContain(w);
+  });
+
+  test("backend sync action is read-only pending; admin panel owner-gated", () => {
+    expect(handlers).toContain("getTokenLaunch");
+    expect(handlers).toContain("publicLaunchConfig(PENDING_LAUNCH_RECORD)");
+    expect(page).toContain("if (!isAdmin) return null;");
+    expect(page).toContain("Emergency pause");
+    expect(page).toContain("Report contract status");
+  });
+
+  test("migration authored pending/off, not run by tests", () => {
+    const sql = read("supabase/migrations/202612270011_token_launch.sql");
+    expect(sql).toContain("DO NOT RUN");
+    expect(sql).toContain("default 'pending'");
+    expect(sql).toContain("enable row level security");
+  });
+});

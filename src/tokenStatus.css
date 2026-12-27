@@ -1,0 +1,70 @@
+/* InkSentinel token staging UI (pending only). Brand tokens only. */
+.tk-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.tk-header{display:inline-flex;flex-shrink:0}
+.tk-token-btn{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 13px;border-radius:999px;border:1px solid var(--purple-line);background:var(--purple-soft);color:var(--purple-text);font:600 14px var(--font-sans);letter-spacing:-.01em;cursor:pointer;white-space:nowrap;transition:background .18s,border-color .18s}
+.tk-token-btn:hover{border-color:var(--purple)}
+.tk-token-btn:focus-visible,.tk-close:focus-visible,.tk-see:focus-visible,.tk-footer a:focus-visible{outline:3px solid #8751fa;outline-offset:3px}
+.tk-dot{width:7px;height:7px;border-radius:50%;background:#f59e0b;flex-shrink:0}
+
+.tk-backdrop{position:fixed;inset:0;z-index:70;background:rgba(10,8,16,.48);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);display:flex;align-items:flex-end;justify-content:center}
+.tk-sheet{width:min(560px,100%);max-height:min(88dvh,760px);overflow-y:auto;background:var(--field);color:var(--ink);border:1px solid var(--line);border-bottom:0;border-radius:22px 22px 0 0;padding:20px 22px calc(22px + env(safe-area-inset-bottom));box-shadow:0 -18px 56px rgba(13,13,16,.28);animation:tk-rise .2s ease-out;font-family:var(--font-sans)}
+@keyframes tk-rise{from{transform:translateY(14px);opacity:.6}to{transform:none;opacity:1}}
+@media(min-width:641px){
+ .tk-backdrop{align-items:center;padding:20px}
+ .tk-sheet{border-bottom:1px solid var(--line);border-radius:22px}
+}
+.tk-sheet-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
+.tk-sheet h2{margin:2px 0 0;font-size:22px;line-height:1.15;letter-spacing:-.025em}
+.tk-eyebrow{margin:0;font:600 12px var(--font-mono);letter-spacing:.06em;text-transform:uppercase;color:var(--purple-text)}
+.tk-close{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;flex-shrink:0;border:0;border-radius:50%;background:transparent;color:var(--ink-3);cursor:pointer}
+.tk-close:hover{background:var(--purple-soft);color:var(--purple-text)}
+.tk-status{margin:14px 0 0;font-size:15px;line-height:1.55;font-weight:550}
+.tk-pending{margin:10px 0 0;font-size:14px;line-height:1.55;color:var(--ink-3)}
+.tk-facts{display:grid;gap:8px;margin:16px 0 0;padding:14px;border:1px solid var(--line);border-radius:14px}
+.tk-facts div{display:grid;grid-template-columns:128px minmax(0,1fr);gap:12px}
+.tk-facts dt{font-size:13px;color:var(--ink-3)}
+.tk-facts dd{margin:0;font-size:14px;font-weight:550;overflow-wrap:anywhere}
+.tk-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+.tk-btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:44px;padding:0 18px;border-radius:999px;font:600 14px var(--font-sans);cursor:not-allowed;opacity:.55}
+.tk-btn-copy{border:1px solid var(--line);background:var(--field);color:var(--ink)}
+.tk-btn-buy{border:1px solid #7c3aed;background:#7c3aed;color:#fff}
+.tk-btn:disabled{cursor:not-allowed}
+.tk-note{margin:12px 0 0;font-size:13px;line-height:1.55;color:var(--ink-3)}
+.tk-utility{display:grid;gap:14px;margin-top:18px}
+.tk-utility h3{margin:0;font-size:15px;letter-spacing:-.01em}
+.tk-utility h3 span{margin-left:6px;padding:2px 8px;border-radius:999px;background:var(--purple-soft);color:var(--purple-text);font-size:11px;font-weight:600;vertical-align:2px}
+.tk-utility p{margin:5px 0 0;font-size:14px;line-height:1.55;color:var(--ink-3)}
+.tk-see{display:inline-flex;align-items:center;min-height:44px;margin-top:16px;padding:0 18px;border-radius:999px;border:1px solid var(--purple-line);background:transparent;color:var(--purple-text);font:600 14px var(--font-sans);cursor:pointer}
+.tk-see:hover{background:var(--purple-soft)}
+
+/* Footer group sits above the existing footer link columns. */
+.tk-footer{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:28px;padding:30px 0 26px;border-bottom:1px solid #ffffff25;color:#fff;font-family:var(--font-sans)}
+.tk-footer .tk-eyebrow{color:#ceafff}
+.tk-footer .tk-status{color:#fff}
+.tk-footer .tk-pending,.tk-footer .tk-note,.tk-footer .tk-utility p{color:#c4bed1}
+.tk-footer .tk-facts{border-color:#ffffff2b}
+.tk-footer .tk-facts dt{color:#a99fc0}
+.tk-footer .tk-facts dd{color:#fff}
+.tk-contract{overflow-wrap:anywhere;word-break:break-word}
+.tk-footer-links{display:flex;flex-wrap:wrap;align-items:center;gap:8px 18px;margin:14px 0 0}
+.tk-footer-links a{display:inline-flex;align-items:center;gap:5px;min-height:44px;color:#ceafff;font-size:14px;font-weight:550}
+.tk-footer-links a:hover{color:#fff;text-decoration:underline}
+.tk-see-footer{margin-top:0;border-color:#ffffff40;color:#fff}
+.tk-see-footer:hover{background:#ffffff14}
+.tk-footer .tk-btn-copy{border-color:#ffffff40;background:transparent;color:#fff}
+.tk-footer .tk-utility h3{color:#fff}
+.tk-footer .tk-utility h3 span{background:#7c3aed33;color:#ceafff}
+.tk-footer-side .tk-actions{margin-top:0}
+@media(max-width:760px){
+ .tk-footer{grid-template-columns:1fr;gap:18px}
+ .tk-facts div{grid-template-columns:104px minmax(0,1fr)}
+}
+@media(max-width:420px){
+ .tk-token-btn{padding:0 10px;font-size:13px;gap:5px}
+ .tk-sheet{padding:18px 16px calc(20px + env(safe-area-inset-bottom))}
+ .tk-actions .tk-btn{flex:1 1 132px}
+}
+@media(prefers-reduced-motion:reduce){
+ .tk-sheet{animation:none}
+ .tk-token-btn{transition:none}
+}

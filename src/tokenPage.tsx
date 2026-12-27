@@ -1,0 +1,351 @@
+// InkSentinel pre-launch token page (staging). One backend-controlled
+// launch config drives hero, countdown and footer. Starts PENDING: no
+// date, no countdown digits, no contract, no purchase link. The client
+// never invents a date and never trusts the device clock alone: it syncs
+// server time from getTokenLaunch and falls back to pending on failure.
+import { useState } from "react";
+import { CalendarPlus, Check, Copy, ExternalLink } from "lucide-react";
+
+import {
+  calendarLinks, deriveLaunchDisplay, launchDateLabel,
+  type LaunchConfig,
+} from "../shared/tokenLaunch";
+export { useLaunchSync } from "./launchSync";
+import { HeroMotion } from "./motion";
+import "./tokenPage.css";
+
+const pad = (n: number) => String(n).padStart(2, "0");
+
+/** Large tabular numerals, subtle vertical digit transition, fine
+ *  separators. Screen readers get the static date, not per-second noise. */
+export function LaunchCountdown({ config, serverNow }: {
+  config: LaunchConfig; serverNow: number | null;
+}) {
+  const display = deriveLaunchDisplay(config, serverNow ?? 0);
+  if (serverNow === null && config.state !== "pending") {
+    return <p className="tp-count-status" role="status">Launch date to be announced.</p>;
+  }
+  if (!display.parts) {
+    return (
+      <p className="tp-count-status" role="status" data-state={display.state}>
+        {display.headline}
+      </p>
+    );
+  }
+  const units: [string, number][] = [
+    ["Days", display.parts.days], ["Hours", display.parts.hours],
+    ["Minutes", display.parts.minutes], ["Seconds", display.parts.seconds],
+  ];
+  const links = calendarLinks(config, serverNow!);
+  return (
+    <div className="tp-count-wrap">
+      <p className="tp-count-eyebrow">{display.headline}</p>
+      <div className="tp-count" aria-hidden="true">
+        {units.map(([label, value], i) => (
+          <span key={label} className="tp-count-unit">
+            {i > 0 && <span className="tp-count-sep" aria-hidden />}
+            <span className="tp-count-num" key={value}>{pad(value)}</span>
+            <span className="tp-count-label">{label}</span>
+          </span>
+        ))}
+      </div>
+      <p className="tp-sr">
+        Launch scheduled for {launchDateLabel(config.launchAtUtcMs!)}.
+      </p>
+      {links && (
+        <p className="tp-cal">
+          <a href={links.google} target="_blank" rel="noopener noreferrer">
+            <CalendarPlus aria-hidden size={15} /> Add to calendar
+          </a>
+          <a href={`data:text/calendar;charset=utf-8,${encodeURIComponent(links.ics)}`}
+            download="inksentinel-token-launch.ics">
+            Download .ics
+          </a>
+        </p>
+      )}
+    </div>
+  );
+}
+
+const PLANNED_FACTS: [string, (c: LaunchConfig) => string][] = [
+  ["Initial supply", (c) => c.planned.supply],
+  ["Team allocation", (c) => c.planned.teamAllocation],
+  ["Developer pre-buy", (c) => c.planned.developerPreBuy],
+  ["Additional hook tax", (c) => c.planned.additionalHookTax],
+  ["Network", (c) => c.planned.network],
+  ["Launch platform", (c) => c.planned.launchPlatform],
+];
+
+export function TokenHero({ config, serverNow, onExplore }: {
+  config: LaunchConfig; serverNow: number | null; onExplore: () => void;
+}) {
+  const display = deriveLaunchDisplay(config, serverNow ?? 0);
+  const [copied, setCopied] = useState(false);
+  const copyCa = async () => {
+    if (!display.actionsEnabled || !config.contract) return;
+    try {
+      await navigator.clipboard.writeText(config.contract);
+      setCopied(true);
+    } catch { setCopied(false); }
+  };
+  return (
+    <section className="tp-hero" aria-label="InkSentinel token">
+      <div className="tp-hero-art" aria-hidden="true">
+        <HeroMotion pulseKey={0} />
+      </div>
+      <div className="tp-hero-copy">
+        <p className="tp-eyebrow">
+          InkSentinel token <span className="tp-soon">Coming soon</span>
+        </p>
+        <h1>Hold for Pro.<br />Burn by choice.</h1>
+        <p className="tp-sub">
+          The utility token powering advanced research on InkSentinel.
+        </p>
+        <LaunchCountdown config={config} serverNow={serverNow} />
+        <div className="tp-hero-actions">
+          <button type="button" className="tp-btn tp-btn-primary" onClick={onExplore}>
+            Explore utility
+          </button>
+          {display.actionsEnabled && config.contract && config.listingUrl ? (
+            <>
+              <button type="button" className="tp-btn" onClick={copyCa}>
+                <Copy aria-hidden size={15} /> {copied ? "Copied" : "Copy CA"}
+              </button>
+              <a className="tp-btn tp-btn-buy" href={config.listingUrl}
+                target="_blank" rel="noopener noreferrer">
+                Buy on Hookit <ExternalLink aria-hidden size={14} />
+              </a>
+            </>
+          ) : (
+            <>
+              <button type="button" className="tp-btn" disabled
+                title="Available only after the official contract is verified here">
+                <Copy aria-hidden size={15} /> Copy CA
+              </button>
+              <button type="button" className="tp-btn tp-btn-buy" disabled
+                title="Available only after the official Hookit listing is verified here">
+                Buy on Hookit
+              </button>
+            </>
+          )}
+        </div>
+        <p className="tp-hero-note">
+          0% team allocation planned · No developer pre-buy · No paid scores.
+          {display.actionsEnabled
+            ? " Verify the contract below before acting."
+            : " No official contract has been published here. Anyone selling an InkSentinel token today is not us."}
+        </p>
+        {display.actionsEnabled && config.contract && (
+          <p className="tp-ca">{config.contract}</p>
+        )}
+      </div>
+      <dl className="tp-facts" aria-label="Planned token configuration">
+        {PLANNED_FACTS.map(([label, get]) => (
+          <div key={label}><dt>{label}</dt><dd>{get(config)}</dd></div>
+        ))}
+        <p className="tp-facts-note">
+          Planned configuration, labelled as planned until independently
+          verified at launch.
+        </p>
+      </dl>
+    </section>
+  );
+}
+
+export function TokenUtilitySections({ config }: { config: LaunchConfig }) {
+  const tiers = [
+    {
+      name: "Free access", tag: "Live today",
+      body: "Existing scanner, public risk scores, published weights and " +
+        "all existing free functionality. No token, no card, no wallet " +
+        "transaction. Nothing free today moves behind a token.",
+      points: ["Full risk board and search", "Hook Monitor and Sentinel Radar",
+        "Alerts, watchlists and saved reports", "Published scoring methodology"],
+    },
+    {
+      name: "InkSentinel Pro", tag: "Planned",
+      body: `Hold ${config.planned.proHold} tokens to unlock additional ` +
+        "workspace features, advanced alerts, saved radar filters and " +
+        "expanded research tools. Tokens stay in your wallet: no lockup, " +
+        "no staking, no spending approval, no transfer.",
+      points: ["Extra lists and alert rules", "Saved radar filters",
+        "Expanded research workspace", "Read-only balance check"],
+    },
+    {
+      name: "InkSentinel Advanced Mode", tag: "Planned",
+      body: `Voluntarily burn ${config.planned.burnPerReport} tokens for one ` +
+        "advanced investigation report credit. You must retain at least " +
+        `${config.planned.proHold} tokens after burning, so the first ` +
+        `report needs ${config.planned.firstReportMinimum} at launch ` +
+        "pricing. Reopening a saved report is free. When the monthly " +
+        "fallback is enabled instead of burns, eligible Pro users get one " +
+        "included report every rolling 30 days, with no charge and no " +
+        "rollover. The two offers never run at the same time.",
+      points: ["Cross-launch investigation", "Historical liquidity, fee and hook changes",
+        "Creator comparisons with linked evidence", "Unknowns stated, never hidden"],
+    },
+  ];
+  return (
+    <section id="token-utility" aria-label="Token utility" className="tp-utility">
+      <h2>Utility</h2>
+      <p className="tp-section-sub">
+        Future functionality is planned until implemented and verified.
+        Adaptive pricing reviews may only reduce the Pro minimum and burn
+        amount, with owner approval and seven days of public notice.
+      </p>
+      <div className="tp-tiers">
+        {tiers.map((t) => (
+          <article key={t.name} className="tp-tier">
+            <p className="tp-tier-head">{t.name} <span>{t.tag}</span></p>
+            <p>{t.body}</p>
+            <ul>
+              {t.points.map((p) => (
+                <li key={p}><Check aria-hidden size={14} /> {p}</li>
+              ))}
+            </ul>
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+export function TokenTransparency() {
+  const commitments = [
+    "Zero planned team allocation",
+    "Zero developer pre-buy",
+    "Published scoring methodology",
+    "No paid risk scores",
+    "No mandatory staking",
+    "No automatic token spending",
+    "Independent creator fee disclosure",
+  ];
+  return (
+    <section aria-label="Transparency commitments" className="tp-transparency">
+      <h2>Transparency</h2>
+      <ul>
+        {commitments.map((c) => (
+          <li key={c}><Check aria-hidden size={15} /> {c}</li>
+        ))}
+      </ul>
+      <p>
+        Holding or burning tokens never influences a project's risk score,
+        position, warning or evidence. InkSentinel's own token, if launched,
+        is scored under the same published rules with affiliation disclosed.
+        Liquidity ownership and any creator fees are disclosed separately
+        before launch. No distribution percentages, valuations, holder
+        counts or burned figures are shown until they are verified.
+      </p>
+    </section>
+  );
+}
+
+/* ------------------------------------------------ owner admin panel */
+// Props-driven and display-gated: the host mounts this only for the owner
+// and must re-authorize every change server-side (token-launch-admin).
+// isAdmin here is display state, not a security boundary. Nothing in this
+// panel can enable financial functionality; a timestamp never authorizes.
+export interface LaunchAdminDraft {
+  state: LaunchConfig["state"];
+  launchAtUtc: string;
+  countdownVisible: boolean;
+  delayMessage: string;
+  pauseMessage: string;
+  contract: string;
+  listingUrl: string;
+  proMinimum: string;
+  burnAmount: string;
+  monthlyFallback: boolean;
+  reportContractStatus: string;
+  emergencyPause: boolean;
+}
+export function LaunchAdminPanel({ isAdmin, config, onSubmit }: {
+  isAdmin: boolean;
+  config: LaunchConfig;
+  onSubmit?: (draft: LaunchAdminDraft) => void;
+}) {
+  const [draft, setDraft] = useState<LaunchAdminDraft>({
+    state: config.state, launchAtUtc: "", countdownVisible: config.countdownVisible,
+    delayMessage: config.delayMessage ?? "", pauseMessage: config.pauseMessage ?? "",
+    contract: "", listingUrl: "", proMinimum: config.planned.proHold,
+    burnAmount: config.planned.burnPerReport, monthlyFallback: false,
+    reportContractStatus: "off", emergencyPause: false,
+  });
+  if (!isAdmin) return null;
+  const set = <K extends keyof LaunchAdminDraft>(k: K, v: LaunchAdminDraft[K]) =>
+    setDraft((d) => ({ ...d, [k]: v }));
+  return (
+    <section aria-label="Token launch administration" className="tp-admin">
+      <h2>Launch administration</h2>
+      <p>
+        Owner only. Revision {config.revision}. Every change is audited and
+        revision-checked on the server; activation needs explicit approval
+        of verified contract and listing evidence. Production token actions
+        stay disabled by default.
+      </p>
+      <form onSubmit={(e) => { e.preventDefault(); onSubmit?.(draft); }}>
+        <label>Launch status
+          <select value={draft.state} onChange={(e) => set("state", e.target.value as LaunchConfig["state"])}>
+            {["pending", "scheduled", "verifying", "live", "delayed", "paused"].map((s) => (
+              <option key={s} value={s}>{s}</option>
+            ))}
+          </select>
+        </label>
+        <label>Launch timestamp (UTC)
+          <input type="datetime-local" value={draft.launchAtUtc}
+            onChange={(e) => set("launchAtUtc", e.target.value)} />
+        </label>
+        <label className="tp-admin-check">
+          <input type="checkbox" checked={draft.countdownVisible}
+            onChange={(e) => set("countdownVisible", e.target.checked)} />
+          Countdown visible
+        </label>
+        <label>Delay announcement
+          <input value={draft.delayMessage} maxLength={280}
+            onChange={(e) => set("delayMessage", e.target.value)} />
+        </label>
+        <label>Pause message
+          <input value={draft.pauseMessage} maxLength={280}
+            onChange={(e) => set("pauseMessage", e.target.value)} />
+        </label>
+        <label>Official token contract (verified only)
+          <input value={draft.contract} autoComplete="off" spellCheck={false}
+            onChange={(e) => set("contract", e.target.value)} />
+        </label>
+        <label>Verified Hookit URL
+          <input value={draft.listingUrl} autoComplete="off" spellCheck={false}
+            onChange={(e) => set("listingUrl", e.target.value)} />
+        </label>
+        <label>Pro minimum balance (planned)
+          <input value={draft.proMinimum} inputMode="numeric"
+            onChange={(e) => set("proMinimum", e.target.value)} />
+        </label>
+        <label>Report burn amount (planned)
+          <input value={draft.burnAmount} inputMode="numeric"
+            onChange={(e) => set("burnAmount", e.target.value)} />
+        </label>
+        <label className="tp-admin-check">
+          <input type="checkbox" checked={draft.monthlyFallback}
+            onChange={(e) => set("monthlyFallback", e.target.checked)} />
+          Monthly fallback instead of burns
+        </label>
+        <label>Report contract status
+          <select value={draft.reportContractStatus}
+            onChange={(e) => set("reportContractStatus", e.target.value)}>
+            {["off", "paused", "hold", "fallback", "burn"].map((s) => (
+              <option key={s} value={s}>{s}</option>
+            ))}
+          </select>
+        </label>
+        <label className="tp-admin-check">
+          <input type="checkbox" checked={draft.emergencyPause}
+            onChange={(e) => set("emergencyPause", e.target.checked)} />
+          Emergency pause
+        </label>
+        <button type="submit" className="tp-btn tp-btn-primary" disabled={!onSubmit}>
+          {onSubmit ? "Submit for server approval" : "Backend wiring pending"}
+        </button>
+      </form>
+    </section>
+  );
+}

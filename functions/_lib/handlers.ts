@@ -26,6 +26,7 @@ import { heartbeatStatus, liquidityProvenance, publicationIdentity } from "../..
 import { unifyRegistries, guardedTransition } from "./token-host";
 import { tokenUtilityEnabled, PRO_BENEFITS } from "./token-utility";
 import { alertOutboxEnabled, idempotencyKey, selectFreshAlertEvents } from "./alert-outbox";
+import { PENDING_LAUNCH_RECORD, publicLaunchConfig } from "./token-launch-admin";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Row = Record<string, any>;
@@ -2012,6 +2013,15 @@ async function deleteMyData(ctx: Ctx) {
   return { deleted: true };
 }
 
+// ------------------------------------------- pre-launch token config
+/** Public, read-only launch config + server clock for countdown sync.
+ *  Staging record starts PENDING (no date/contract/listing); candidate
+ *  identity never leaks through publicLaunchConfig. Core scanner reads
+ *  never depend on this action. */
+async function getTokenLaunch() {
+  return { config: publicLaunchConfig(PENDING_LAUNCH_RECORD), serverNowMs: Date.now() };
+}
+
 // ------------------------------------------------- sentinel pro (pending)
 async function getSentinelPro(ctx: Ctx) {
   let official: Row | null = null; let utility: Row | null = null;
@@ -2129,6 +2139,7 @@ const HANDLERS = new Map<string, (ctx: Ctx, args: Args) => Promise<unknown>>(Obj
   deleteMyData: (ctx) => deleteMyData(ctx),
   getTokenLogos,
   getSentinelPro: (ctx) => getSentinelPro(ctx),
+  getTokenLaunch: () => getTokenLaunch(),
   tokenAdminTransition,
 }));
 

@@ -6,6 +6,7 @@ import { Github, Send } from "lucide-react";
 
 import "./InkShell.css";
 import { FooterArt } from "./artwork";
+import { TokenFooterGroup, TokenHeaderControl } from "./tokenStatus";
 
 
 export type Route = "overview" | "scanner" | "monitor" | "alerts" | "methodology" | "token" | "privacy" | "terms";
@@ -16,6 +17,7 @@ const nav = [
   ["scanner", "Scanner"],
   ["monitor", "Monitor"],
   ["alerts", "Alerts"],
+  ["token", "Token"],
   ["methodology", "Methodology"],
 ] as const;
 
@@ -92,7 +94,7 @@ function Brand() {
   return (
     <span className="is-brand">
       <Drop />
-      <span>InkSentinel</span>
+      <span className="is-brand-word">InkSentinel</span>
     </span>
   );
 }
@@ -171,11 +173,24 @@ export function InkHeader({ current, go, account }: { current: Route; go: Naviga
         <Brand />
       </a>
       <nav id="is-links" aria-label="Main" data-open={open}>
-        {nav.map(([to, label]) => (
+        {nav.map(([to, label]) => to === "token" ? (
+          <a key={to} href="#token" className="is-token-link"
+            aria-current={current === "token" ? "page" : undefined}
+            onClick={(e) => {
+              if (e.button === 0 && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+                e.preventDefault(); visit("token");
+              }
+            }}>
+            Token <span className="is-soon">Coming soon</span>
+          </a>
+        ) : (
           <Link key={to} to={to} label={label} go={visit} current={current} />
         ))}
       </nav>
       <div className="is-actions">
+      {/* Token status stays visible outside the mobile menu, beside
+          the account controls. Pending only: no contract or buy link. */}
+      <TokenHeaderControl onSeeUtility={() => visit("token")} />
       {account}
       <ThemeToggle />
       {onScanner ? (
@@ -330,6 +345,7 @@ export function InkFooter({
   return (
     <footer className="is-footer">
       <div className="is-footinner">
+        <TokenFooterGroup onSeeUtility={() => go("token")} />
         <div className="is-links">
           <div className="is-footbrand">
             <Brand />

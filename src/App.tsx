@@ -29,6 +29,10 @@ const LazyFallback = ({ label }: { label: string }) => (
 );
 import { TokenLogo } from "./logo";
 const SentinelProPanel = lazy(() => import("./pro").then((m) => ({ default: m.SentinelProPanel })));
+const TokenHero = lazy(() => import("./tokenPage").then((m) => ({ default: m.TokenHero })));
+const TokenUtilitySections = lazy(() => import("./tokenPage").then((m) => ({ default: m.TokenUtilitySections })));
+const TokenTransparency = lazy(() => import("./tokenPage").then((m) => ({ default: m.TokenTransparency })));
+import { useLaunchSync } from "./launchSync";
 import { AccountMenu } from "./account";
 // Privy (wallet/email auth SDK) loads only when sign-in is requested;
 // guests and session-token holders never download it. Once loaded it
@@ -1585,9 +1589,9 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
           <div className="max-w-2xl">
             <h2 className="text-[24px] font-semibold tracking-[-0.02em]">Token &amp; pricing</h2>
             <p className="mt-2 text-[15px] leading-relaxed text-[var(--dim)]">
-              The scanner is free and works without any token. The InkSentinel
-              token has not launched, has no contract address, and no utility
-              is approved. Anyone selling one today is not us.
+              InkSentinel is free to scan. No official token contract has
+              been published here. 0% team allocation planned. Anyone
+              selling an InkSentinel token today is not us.
             </p>
           </div>
           <button type="button" onClick={() => onNavigate("token")} className={btnOutline}>
@@ -1603,61 +1607,17 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
 /* ------------------------------------------------ token, methodology, legal */
 
 function TokenPage({ onScan }: { onScan: () => void }) {
-  const tiers = [
-    {
-      name: "Free scanner", price: "Free",
-      terms: "No token, no card. Wallet sign-in never asks for a transaction.",
-      points: [
-        "Full risk board, every Hookit launch, hourly refresh",
-        "Hookit-reported settings and score breakdown on every coin",
-        "Watchlist with private notes (free account)",
-        "Hourly snapshots, timeline and hook monitor",
-        "In-app alerts on watched launches and creators (free account)",
-        "Creator passports and shareable reports",
-      ],
-    },
-    {
-      name: "Possible future Pro (proposal)", price: "Not available",
-      terms: "Not launched, not approved, no threshold set. Existing free features stay free.",
-      points: [
-        "New-launch alerts as coins hit Hookit",
-        "Push delivery for watchlist and creator alerts",
-        "Longer snapshot history than the free 14 days",
-        "Depth comparisons with your own position sizes saved",
-      ],
-    },
-    {
-      name: "Possible future API (proposal)", price: "Not available",
-      terms: "No token, no credits, nothing to buy today.",
-      points: [
-        "Programmatic scans for bots, agents and dashboards",
-        "Creator history and reported-settings endpoints",
-        "Proposal only; no economics are approved",
-        "Free tier rate limits apply without credits",
-      ],
-    },
-    {
-      name: "Project badge", price: "One-time fee",
-      terms: "Identity verification only. The badge never changes the score and is revoked if disclosures are false.",
-      points: [
-        "Verified badge on your coin's InkSentinel page",
-        "Links, team wallet and disclosures shown as verified",
-      ],
-    },
-  ];
+  const { config, serverNow } = useLaunchSync();
+  const explore = () => {
+    document.getElementById("token-utility")?.scrollIntoView({
+      behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+    });
+  };
   return (
     <>
-      <div className="max-w-3xl">
-        <h1 className="text-[32px] font-semibold leading-[1.06] tracking-[-0.03em] sm:text-[44px]">
-          Token &amp; pricing
-        </h1>
-        <p className="mt-3 text-[15px] leading-relaxed text-[var(--dim)]">
-          Product first. The InkSentinel token has not launched and has no
-          contract address. Any future utility is a proposal only until the
-          exact contract is verified on Ink and explicitly approved here.
-          The scanner and existing accounts never depend on a token.
-        </p>
-      </div>
+      <Suspense fallback={<LazyFallback label="Loading token status…" />}>
+        <TokenHero config={config} serverNow={serverNow} onExplore={explore} />
+      </Suspense>
       <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-2)] p-6">
         <p className="flex items-center gap-2 font-semibold">
           <BadgeCheck className="h-5 w-5" aria-hidden /> No paid scores. Ever.
@@ -1668,32 +1628,17 @@ function TokenPage({ onScan }: { onScan: () => void }) {
           inputs are Hookit's public data, and every coin is scored by the same code.
         </p>
       </div>
-      <section aria-label="Pricing tiers"
-        className="grid overflow-hidden rounded-xl border border-[var(--border)] sm:grid-cols-2">
-        {tiers.map((t, i) => (
-          <div key={t.name}
-            className={`p-6 ${i % 2 === 1 ? "sm:border-l sm:border-[var(--border)]" : ""} ${i >= 2 ? "border-t border-[var(--border)]" : ""} ${i === 1 ? "max-sm:border-t max-sm:border-[var(--border)]" : ""}`}>
-            <p className="text-[13px] font-medium text-[var(--dim)]">{t.name}</p>
-            <h2 className="mt-2 text-xl font-semibold tracking-[-0.02em]">{t.price}</h2>
-            <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">{t.terms}</p>
-            <ul className="mt-4 space-y-2 text-sm text-[var(--dim)]">
-              {t.points.map((pt) => (
-                <li key={pt} className="flex gap-2">
-                  <Check className="mt-0.5 h-4 w-4 shrink-0 text-[var(--emerald)]" aria-hidden />
-                  <span>{pt}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        ))}
-      </section>
+      <Suspense fallback={<LazyFallback label="Loading token utility…" />}>
+        <TokenUtilitySections config={config} />
+        <TokenTransparency />
+      </Suspense>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <button type="button" onClick={onScan} className={`${btnPrimary} px-5`}>
           Use the free scanner
         </button>
         <p className="text-xs text-[var(--dim)]">
           <span className="font-medium text-[var(--text)]">Free today.</span>{" "}
-          Token not launched yet, no contract address exists.
+          No official contract published yet. Copy CA and Buy on Hookit stay disabled until verification.
         </p>
       </div>
       <Suspense fallback={<LazyFallback label="Loading Sentinel Pro…" />}><SentinelProPanel state="pending-launch" /></Suspense>
@@ -1701,10 +1646,14 @@ function TokenPage({ onScan }: { onScan: () => void }) {
         <PanelHeader title="Where the money goes" description="Three streams, none of them touching the scoring code." />
         <div className="space-y-3 px-5 pb-5 pt-3 text-sm leading-relaxed text-[var(--dim)]">
           <p>
-            No token economics are active or approved. If a token is ever
-            verified and approved, its exact contract, policy and affiliation
-            will be published here first, and it will be scored by the same
-            published rules as every other launch.
+            No token economics are active or approved. 0% team allocation
+            planned: no founder, team or controlled-wallet allocation,
+            prebuy, reserve, vesting or future team mint. Liquidity
+            ownership and any creator fees will be disclosed separately.
+            If a token is ever verified and approved, its exact contract,
+            distribution and affiliation will be published here first, and
+            it will be scored by the same published rules as every other
+            launch.
           </p>
         </div>
       </Panel>
