@@ -223,17 +223,17 @@ export function scorePool(
   let ratio: number | null = null;
   if (mcap == null || mcap < 0 || liq == null) {
     if (mcap == null || mcap < 0) unknowns.push("market cap");
-    add("Market cap / liquidity", 12,
-      "Market cap or liquidity not reported, so the mismatch cannot be checked, no credit given.");
-    if (mcap == null || mcap < 0) flags.push("Market cap not reported");
+    add("FDV / liquidity", 12,
+      "FDV or liquidity not reported, so the mismatch cannot be checked, no credit given.");
+    if (mcap == null || mcap < 0) flags.push("FDV not reported");
   } else {
     ratio = liq > 0 ? mcap / liq : 999;
     const ratioPts = ratio <= 1.2 ? -2 : ratio <= 2 ? 0 : ratio <= 5 ? 6
       : ratio <= 20 ? 12 : ratio <= 100 ? 18 : 26;
-    add("Market cap / liquidity", ratioPts,
+    add("FDV / liquidity", ratioPts,
       liq === 0 ? "Reported liquidity is zero. Ratio undefined. Maximum mismatch tier applied." :
-      `Market cap is ${ratio >= 100 ? Math.round(ratio) : ratio.toFixed(1)}x the liquidity backing it.`);
-    if (liq > 0 && ratio > 20) flags.push("Market cap far exceeds liquidity");
+      `FDV is ${ratio >= 100 ? Math.round(ratio) : ratio.toFixed(1)}x the liquidity backing it.`);
+    if (liq > 0 && ratio > 20) flags.push("FDV far exceeds liquidity");
   }
 
   // Activity
@@ -396,7 +396,7 @@ export function scorePool(
   let score = factors.reduce((sum, f) => sum + f.points, 0);
   // Hard floors: a mismatch this large cannot score as calm whatever else is true.
   if (ratio != null && ratio > 50 && score < 60) {
-    add("Mismatch floor", 60 - score, liq === 0 ? "Score floored at 60 for zero reported liquidity." : "Score floored at 60: market cap is over 50x liquidity.");
+    add("Mismatch floor", 60 - score, liq === 0 ? "Score floored at 60 for zero reported liquidity." : "Score floored at 60: FDV is over 50x liquidity.");
     score = 60;
   }
   if (liq != null && vol != null && liq < 250 && vol < 100 && score < 70) {

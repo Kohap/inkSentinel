@@ -52,10 +52,19 @@ async function main() {
   const url = process.env.SUPABASE_URL, key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) throw new Error("--write needs SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY");
   const headers = { apikey: key, authorization: `Bearer ${key}`, "content-type": "application/json", prefer: "resolution=merge-duplicates,return=minimal" };
+  // Block timestamps, so radar signal times are event times, not
+  // batch-observed times (live sample: +5 min, worse on catch-up).
+  // Bounded: one read per distinct event block in this <=900 range.
+  const blockTimes = new Map<number, string>();
+  for (const n of [...new Set(events.map((e) => e.blockNumber))]) {
+    const b = await rpc<{ timestamp: string }>("eth_getBlockByNumber", ["0x" + n.toString(16), false]);
+    blockTimes.set(n, new Date(parseInt(b.timestamp, 16) * 1000).toISOString());
+  }
   const rows = events.map((e) => ({ id: e.id, chain_id: e.chainId, factory: e.factory, factory_label: e.factoryLabel,
     generation: e.generation, event_type: e.eventType, launch_id: e.launchId, token: e.token, creator: e.creator,
     pool_id: e.poolId, hook: e.hook, market_count: e.marketCount, tx_hash: e.txHash, block_number: e.blockNumber,
-    block_hash: e.blockHash, log_index: e.logIndex, source: e.source, decoder_version: e.decoderVersion }));
+    block_hash: e.blockHash, block_timestamp: blockTimes.get(e.blockNumber) ?? null,
+    log_index: e.logIndex, source: e.source, decoder_version: e.decoderVersion }));
   if (rows.length) {
     const r = await fetch(`${url}/rest/v1/chain_events?on_conflict=id`, { method: "POST", headers, body: JSON.stringify(rows) });
     if (!r.ok) throw new Error(`chain_events write ${r.status}`);

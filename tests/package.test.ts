@@ -208,3 +208,13 @@ describe("action dispatch guards", () => {
       .rejects.toThrow(/Unknown action/);
   });
 });
+
+describe("FDV unknown display (2026-12-27 audit)", () => {
+  test("displayAmount maps marketCap to the scoring unknowns key", () => {
+    // shared/scoring.ts emits unknowns: ["market cap"]; mapping the
+    // display field to "FDV" rendered an unreported FDV as $0.
+    const app = read("src/App.tsx");
+    expect(app).toContain('marketCap: "market cap"');
+    expect(app).not.toContain('marketCap: "FDV"');
+  });
+});

@@ -807,6 +807,48 @@ describe("liquidity guard sparse cadence (HOOKIT 2026-12-26 regression)", () => 
     expect(liquidityStability(points).unstable).toBe(true);
   });
 
+  test("sparse-gap transitions still emit fee/hook/score events (live cadence)", () => {
+    // Live refresh gaps are routinely 3-5 hour buckets; requiring
+    // bucket+1 made HOOKIT's timeline show zero detected changes.
+    const points = [
+      point({ hourBucket: 100, capturedAt: 360_000 }),
+      point({
+        hourBucket: 105, capturedAt: 360_000 + 5 * 3600, score: 55,
+        effectiveFeeBps: 900, hooks: { antiSnipe: false, maxTx: true },
+      }),
+    ];
+    const ev = seriesEvents(points, DEFAULT_PREFS);
+    expect(ev.map((e) => e.kind)).toEqual(["score", "fee", "hooks"]);
+    expect(ev[0]?.detail).toContain("5 hours apart");
+  });
+
+  test("sparse-gap discontinuity episode emits its info event", () => {
+    const points = [
+      at(100, 300_900, 13), at(104, 1_250_000, 5), at(109, 958_700, 7),
+    ];
+    const ev = seriesEvents(points, {
+      scoreMove: 8, liquidityDropPct: 25, bandChange: true,
+      feeChange: true, hookChange: true, newCreatorLaunch: false,
+    });
+    expect(ev.filter((e) => e.kind === "unverified")).toHaveLength(1);
+    expect(ev.some((e) => e.kind === "liquidity")).toBe(false);
+  });
+
+  test("sustained sparse drop accepts as correction; inflated prior superseded", () => {
+    // Live HOOKIT 2026-12-25: $2.37M then $303k/$306k/$308k over
+    // 12.7h sparse. Dense-only acceptance left the stable level
+    // unverified and the inflated point verified.
+    const points = [
+      at(100, 2_378_073, 2), at(103, 303_467, 13),
+      at(107, 306_684, 13), at(112, 308_416, 13),
+    ];
+    const classified = classifyTimelinePoints(points);
+    expect(classified.map((c) => c.verification))
+      .toEqual(["unverified", "verified", "verified", "verified"]);
+    expect(classified[0]?.unverifiedReason).toBe("superseded-by-correction");
+    expect(liquidityStability(points).unstable).toBe(false);
+  });
+
   test("three rapid prints spanning under 90 minutes do not accept", () => {
     const base = 101 * 3600;
     const points = [
@@ -818,5 +860,65 @@ describe("liquidity guard sparse cadence (HOOKIT 2026-12-26 regression)", () => 
     // Span 3800s < 90min despite bucket gaps of 1.
     expect(liquidityStability(points).unstable).toBe(true);
     expect(liquidityStability(points).effectiveLiquidity).toBe(264_200);
+  });
+});
+
+describe("liquidity rise guard (2026-12-27 audit, HKT live series)", () => {
+  // Live board timeline: $251k (score 13) -> $2.02M (score 2) while
+  // FDV rose $5.10M -> $7.91M (+55%). The market-stability gate hid
+  // the inflated print and it classified verified. External main
+  // pool liquidity was ~$350k throughout.
+  const hkt = (over: Partial<SnapshotPoint> = {}): SnapshotPoint => point({
+    name: "HOOKIT", ticker: "HKT", band: "lower",
+    volume24h: 271_441, trades24h: 6_000, ...over,
+  });
+  const at = (bucket: number, liquidity: number, marketCap: number,
+    score: number): SnapshotPoint => hkt({
+      hourBucket: bucket, capturedAt: bucket * 3600,
+      liquidity, marketCap, score,
+    });
+
+  test("inflated rise during an FDV pump is held, scoring capped at last stable", () => {
+    const points = [
+      at(100, 251_443, 5_104_395, 13),
+      at(101, 2_023_219, 7_912_596, 2),
+    ];
+    expect(liquidityDiscontinuity(points[0]!, points[1]!)?.direction).toBe("rise");
+    const stability = liquidityStability(points);
+    expect(stability.unstable).toBe(true);
+    expect(stability.effectiveLiquidity).toBe(251_443);
+    expect(classifyTimelinePoints(points).map((c) => c.verification))
+      .toEqual(["verified", "unverified"]);
+  });
+
+  test("a second inflated print during the pump does not confirm the rise", () => {
+    const points = [
+      at(100, 251_443, 5_104_395, 13),
+      at(101, 2_023_219, 7_912_596, 2),
+      at(102, 1_900_000, 9_000_000, 2),
+      at(103, 1_950_000, 9_400_000, 2),
+    ];
+    const stability = liquidityStability(points);
+    expect(stability.unstable).toBe(true);
+    expect(stability.effectiveLiquidity).toBe(251_443);
+  });
+
+  test("1.8x intermediate scope level is held (2026-12-26 $308k -> $555k)", () => {
+    const points = [
+      at(100, 308_416, 7_642_903, 13),
+      at(101, 555_801, 6_272_539, 7),
+    ];
+    expect(liquidityDiscontinuity(points[0]!, points[1]!)?.direction).toBe("rise");
+    expect(liquidityStability(points).effectiveLiquidity).toBe(308_416);
+  });
+
+  test("rise under 1.5x and halving-with-crash behaviour are unchanged", () => {
+    expect(liquidityDiscontinuity(
+      at(100, 300_000, 5_000_000, 13), at(101, 440_000, 5_100_000, 12),
+    )).toBeNull();
+    // Drop with FDV crash still alerts as collapse, not held.
+    expect(liquidityDiscontinuity(
+      at(100, 300_000, 5_000_000, 13), at(101, 100_000, 2_000_000, 48),
+    )).toBeNull();
   });
 });

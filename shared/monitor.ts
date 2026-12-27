@@ -270,9 +270,9 @@ export function activityCollapse(
  * inflated aggregation in the first snapshot, not an exit. It still
  * fired a false "Liquidity down 83%" alert and a 4 → 16 index jump.
  *
- * A halving (or doubling) of reported liquidity between snapshots
- * while market cap (the price proxy), 24h volume and 24h trades stay
- * broadly stable is not evidence of a collapse: a real pull that
+ * A halving of reported liquidity between snapshots while market
+ * cap (the price proxy), 24h volume and 24h trades stay broadly
+ * stable is not evidence of a collapse: a real pull that
  * size moves price or activity with it, or shows up in following
  * snapshots. Such a move is marked unverified, its collapse alert and
  * index jump are held, and seriesEvents resolves it as an episode
@@ -322,12 +322,28 @@ export function liquidityDiscontinuity(
   if (prev.liquidity < DISC_MIN_PREV_LIQUIDITY) return null;
   if (Math.abs(curr.liquidity - prev.liquidity) < DISC_MIN_MOVE_USD) return null;
   const ratio = curr.liquidity / prev.liquidity;
-  const direction = ratio <= 0.5 ? "drop" : ratio >= 2 ? "rise" : null;
+  // Rises are held at 1.5x, drops at 0.5x. Asymmetry is deliberate:
+  // holding a rise only caps the score at the last stable level
+  // (conservative), while holding a drop suppresses a collapse
+  // alert. Observed HKT scope flips include a 1.8x intermediate
+  // level ($308k -> $555k, 2026-12-26) that a 2x bar verified.
+  const direction = ratio <= 0.5 ? "drop" : ratio >= 1.5 ? "rise" : null;
   if (!direction) return null;
   if (direction === "drop" && curr.liquidity < DISC_MIN_CURR_LIQUIDITY) return null;
-  // Market broadly stable: price (market cap) within ~±40%, rolling
-  // 24h volume/trades within a wide band (they decay slowly by
-  // construction, so a real exit that also kills activity breaks it).
+  if (direction === "rise") {
+    // No market-stability gate for rises (2026-12-27 audit): HKT
+    // reported $251k -> $2.02M (score 2, verified) while FDV rose
+    // 55% with it, so the stability gate hid exactly the inflated
+    // print it exists to catch. A scope flip can coincide with a
+    // pump; a genuine LP add is simply held unverified, scoring
+    // capped at the last stable level, until sustained coverage
+    // accepts it. Instability must never improve the score.
+    return { direction, ratio, movePct: (ratio - 1) * 100 };
+  }
+  // Drops: market broadly stable, price (market cap) within ~±40%,
+  // rolling 24h volume/trades within a wide band (they decay slowly
+  // by construction, so a real exit that also kills activity
+  // breaks it and still alerts as a collapse).
   if (!ratioStable(prev.marketCap, curr.marketCap, 0.7, 1.43)) return null;
   if (prev.volume24h >= 1_000 && !ratioStable(prev.volume24h, curr.volume24h, 0.4, 2.5)) return null;
   if ((prev.trades24h ?? 0) >= 20 && !ratioStable(prev.trades24h ?? 0, curr.trades24h ?? 0, 0.4, 2.5)) return null;
@@ -477,15 +493,15 @@ function diffResolved(
       : "";
     const [title, detail] = resolution === "correction"
       ? ["Liquidity level shift confirmed, treated as a data correction",
-        `Reported liquidity moved ${move} while market cap and 24h activity stayed broadly stable, and following snapshots held the new level${episode ? ` across ${episode.candidateRun} captures at dense cadence` : ""}. The earlier figure looks like inflated aggregation, not an exit, so no collapse alert fired.${indexNote}`]
+        `Reported liquidity moved ${move} and following snapshots held the new level${episode ? ` across ${episode.candidateRun} captures at dense cadence` : ""}. The earlier figure looks like inflated aggregation, not an exit, so no collapse alert fired.${indexNote}`]
       : resolution === "glitch"
         ? ["Liquidity move reversed, treated as a data glitch",
-          `Reported liquidity moved ${move} while market cap and 24h activity stayed broadly stable, then bounced back to the prior level before the new level was confirmed. No collapse alert fired.${indexNote}`]
+          `Reported liquidity moved ${move} then bounced back to the prior level before the new level was confirmed. No collapse alert fired.${indexNote}`]
         : resolution === "oscillation"
           ? ["Liquidity oscillating, new level unverified",
-            `Reported liquidity moved ${move} while market cap and 24h activity stayed broadly stable, and recent snapshots already flip-flopped between levels. Held as unverified until ${episode?.required ?? 3} in-tolerance snapshots at dense cadence hold the new level with no return to the prior level; scoring and display use the last stable verified level meanwhile. No collapse alert fired.${runNote}${indexNote}`]
+            `Reported liquidity moved ${move} and recent snapshots already flip-flopped between levels. Held as unverified until ${episode?.required ?? 3} in-tolerance snapshots at dense cadence hold the new level with no return to the prior level; scoring and display use the last stable verified level meanwhile. No collapse alert fired.${runNote}${indexNote}`]
           : ["Liquidity move unverified",
-            `Reported liquidity moved ${move} while market cap and 24h activity stayed broadly stable. Held as unverified, no collapse alert until following snapshots confirm the new level; this may be a data correction.${runNote}${indexNote}`];
+            `Reported liquidity moved ${move} Held as unverified, no collapse alert until following snapshots confirm the new level; this may be a data correction.${runNote}${indexNote}`];
     events.push({
       ...base, kind: "unverified", severity: "info", title, detail,
       evidence: [
@@ -651,10 +667,6 @@ const REASON_RANK: Record<UnverifiedReason, number> = {
   "reversed-glitch": 4,
 };
 
-function consecutive(a: SnapshotPoint, b: SnapshotPoint): boolean {
-  return a.address === b.address && b.hourBucket === a.hourBucket + 1
-    && b.capturedAt > a.capturedAt;
-}
 // Ordered observations of one launch, however sparse. Episode
 // membership uses this, not a maximum gap: sparse scheduled refresh
 // aliasing a flip-flopping series must not drop the episode (and
@@ -706,6 +718,25 @@ function hasSustainedAcceptance(
         || b.capturedAt - a.capturedAt > ACCEPT_MAX_GAP_SEC) return false;
   }
   return true;
+}
+
+/* Drop acceptance at sparse cadence: accepting a LOWER level is
+ * conservative (scoring already caps at it while unverified), and
+ * live HOOKIT showed the failure mode of dense-only acceptance:
+ * $2.37M, then $303k/$306k/$308k over 12.7h at sparse cadence stayed
+ * "awaiting-confirmation" while the inflated first point stayed
+ * verified and anchored the timeline range. Three in-tolerance
+ * candidate snapshots spanning at least 6h accept a drop as a
+ * correction. Rises keep the strict 24h dense bar above: accepting
+ * a higher level is the direction that can flatter a score. */
+const DROP_ACCEPT_MIN_SPAN_SEC = 6 * 3600;
+function hasSustainedDropAcceptance(
+  points: SnapshotPoint[], start: number, end: number,
+): boolean {
+  if (end - start + 1 < ACCEPT_RUN) return false;
+  const first = points[start]; const last = points[end];
+  return Boolean(first && last
+    && last.capturedAt - first.capturedAt >= DROP_ACCEPT_MIN_SPAN_SEC);
 }
 
 function hasDenseAcceptance(
@@ -795,7 +826,8 @@ function analyzeEpisodes(points: SnapshotPoint[]): DiscontinuityEpisode[] {
     const candidateRun = candidateEnd - i + 1;
     const accepted = disc.direction === "rise"
       ? hasSustainedAcceptance(points, i, candidateEnd)
-      : hasDenseAcceptance(points, i, candidateEnd);
+      : hasDenseAcceptance(points, i, candidateEnd)
+        || hasSustainedDropAcceptance(points, i, candidateEnd);
     // Oscillation: an earlier discontinuity in the recent window
     // (previous 8 transitions, within 48h of this episode).
     let oscillation = false;
@@ -816,15 +848,16 @@ function analyzeEpisodes(points: SnapshotPoint[]): DiscontinuityEpisode[] {
       ? candidateEnd + 1
       : null;
     // Market corroboration on a following candidate snapshot: the
-    // level held and market cap moved with it, a real move.
+    // level held and market cap fell with it, a real collapse.
+    // Rises get no such shortcut (2026-12-27 audit): an FDV pump
+    // does not corroborate liquidity scope, and two inflated
+    // prints during a pump confirmed each other. A rise confirms
+    // only via sustained dense acceptance above.
     let marketConfirmed = false;
     for (let k = i + 1; k <= candidateEnd; k++) {
       const p = points[k];
       if (!p) continue;
       if (disc.direction === "drop" && p.marketCap <= prev.marketCap * 0.6) {
-        marketConfirmed = true;
-      }
-      if (disc.direction === "rise" && p.marketCap >= prev.marketCap * 1.67) {
         marketConfirmed = true;
       }
     }
@@ -1005,7 +1038,13 @@ export function seriesEventsResolved(
   for (let i = 1; i < points.length; i++) {
     const prev = points[i - 1];
     const curr = points[i];
-    if (!prev || !curr || !consecutive(prev, curr)) continue;
+    // Sparse refresh (gaps of several hour buckets are the live norm)
+    // must not silently drop fee/hook/band/index/liquidity changes or
+    // discontinuity-episode events: diffResolved already labels the
+    // actual gap ("between snapshots N hours apart"). Episode
+    // membership above uses the same orderedAfter rule, so chart,
+    // timeline events and alerts agree.
+    if (!prev || !curr || !orderedAfter(prev, curr)) continue;
     const prefs = resolve(curr.capturedAt);
     if (!prefs) continue;
     const ep = byStart.get(i);
@@ -1115,7 +1154,7 @@ export function buildReport(r: ReportInput): string {
   lines.push("");
   lines.push("## Market (Hookit-reported)");
   lines.push("");
-  lines.push(`| Market cap | Liquidity | 24h volume | 24h trades | 24h change | Effective fee |`);
+  lines.push(`| FDV | Liquidity | 24h volume | 24h trades | 24h change | Effective fee |`);
   lines.push(`| --- | --- | --- | --- | --- | --- |`);
   const metric = (key: string, text: string) => r.unknowns.includes(key) ? "Unknown" : text;
   lines.push(`| ${metric("market cap", usd(r.marketCap))} | ${metric("liquidity", usd(r.liquidity))} | ${metric("24h volume", usd(r.volume24h))} | ${metric("24h trades", r.trades24h.toLocaleString("en-US"))} | ${metric("24h change", (r.change24h >= 0 ? "+" : "") + r.change24h.toFixed(1) + "%")} | ${feeText(r.effectiveFeeBps)} |`);
@@ -1124,7 +1163,7 @@ export function buildReport(r: ReportInput): string {
     lines.push(`Liquidity is unstable/unverified: Hookit most recently reported ${usd(r.reportedLiquidity ?? r.liquidity)}, which is not presented as verified fact and does not improve the score. The table, score breakdown and timeline ranges use ${usd(r.liquidity)} (the last stable verified level, or the conservative lower recent level) until a new level is confirmed by sustained dense coverage (24h for a rise). Unverified points are kept as evidence in the timeline below.`);
     lines.push("");
   }
-  lines.push("Effective fee is the Hookit-reported hook tax, or the separate Evolve fee where it applies, not total trade cost.");
+  lines.push("FDV is Hookit-reported on a launch/max-supply basis, not circulating market cap. Effective fee is the Hookit-reported hook tax, or the separate Evolve fee where it applies, not total trade cost.");
   if (r.flags.length) {
     lines.push("");
     lines.push("## Flags");

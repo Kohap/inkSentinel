@@ -215,8 +215,11 @@ function overlayLaunch(row: LaunchRow, points: SnapshotPoint[]): LaunchOverlay {
     const patched = base.breakdown
       .filter((f) => !["Mismatch floor", "Dead pool floor", "Score range adjustment"].includes(f.label))
       .map((f) => {
-        const replacement = effectiveScored.factors.find((e) => e.label === f.label);
-        return replacement && ["Liquidity depth", "Market cap / liquidity"].includes(f.label)
+        // Stored breakdowns may carry the pre-rename factor label.
+        const wanted = f.label === "Market cap / liquidity"
+          ? "FDV / liquidity" : f.label;
+        const replacement = effectiveScored.factors.find((e) => e.label === wanted);
+        return replacement && ["Liquidity depth", "FDV / liquidity", "Market cap / liquidity"].includes(f.label)
           ? replacement
           : f;
       });
@@ -230,7 +233,8 @@ function overlayLaunch(row: LaunchRow, points: SnapshotPoint[]): LaunchOverlay {
         }]);
   }
   const liquidityFlags = effectiveScored.flags.filter((f) =>
-    f.startsWith("Thin liquidity") || f === "Market cap far exceeds liquidity");
+    f.startsWith("Thin liquidity") || f === "FDV far exceeds liquidity"
+    || f === "Market cap far exceeds liquidity");
   return {
     liquidity: effective, reportedLiquidity: reported,
     liquidityUnstable: true, score, band: bandFor(score),
@@ -529,7 +533,12 @@ async function getMonitor(ctx: Ctx) {
   let comparison = { matched: 0, newInLatest: 0, missingFromLatest: 0, feeUnknown: 0 };
   let capturedFrom = 0;
   let capturedTo = 0;
-  if (latest && prev && latest === prev + 1) {
+  // Compare the two most recent buckets whatever the gap: sparse
+  // scheduled refresh routinely leaves multi-hour bucket gaps, and
+  // requiring prev+1 silently reported "no changes" (comparedFrom/To
+  // 0) for exactly the fee/hook changes this monitor exists to show.
+  // diffSnapshots labels the real gap in each event detail.
+  if (latest && prev && latest > prev) {
     const rows = await ctx.db.selectAll<Row>(
       "launch_snapshots",
       `select=*&hour_bucket=in.(${prev},${latest})&order=hour_bucket.asc`,
@@ -570,11 +579,18 @@ async function getMonitor(ctx: Ctx) {
     "launches", "select=hooks,evolve,gated_buy,velocity_fee",
   );
   const counts = new Map<string, number>();
+  const reported = new Map<string, number>();
   let evolveCount = 0, gatedCount = 0, velocityCount = 0;
   for (const l of launches) {
     const hooks = (l.hooks ?? {}) as Record<string, boolean>;
     for (const key of Object.keys(HOOK_LABELS)) {
-      if (hooks[key]) counts.set(key, (counts.get(key) ?? 0) + 1);
+      // Denominator is launches where the setting was reported:
+      // Classic rail reports only 4 of 12 hooks, and counting the
+      // other 8 as "off" understates every master-only module.
+      if (typeof hooks[key] === "boolean") {
+        reported.set(key, (reported.get(key) ?? 0) + 1);
+        if (hooks[key]) counts.set(key, (counts.get(key) ?? 0) + 1);
+      }
     }
     if (l.evolve === true) evolveCount++;
     if (l.gated_buy === true) gatedCount++;
@@ -588,7 +604,7 @@ async function getMonitor(ctx: Ctx) {
     changes,
     totalChanges,
     distribution: Object.entries(HOOK_LABELS).map(([key, label]) => ({
-      key, label, on: counts.get(key) ?? 0, total: launches.length,
+      key, label, on: counts.get(key) ?? 0, total: reported.get(key) ?? 0,
     })).sort((a, b) => b.on - a.on),
     evolveCount, gatedCount, velocityCount,
     totalLaunches: launches.length,
@@ -599,30 +615,45 @@ async function getMonitor(ctx: Ctx) {
 async function getRadar(ctx: Ctx) {
   const monitor = await getMonitor(ctx);
   let chainEvents: Row[] = []; let checkpoint: Row | null = null; let token: Row | null = null;
-  try { chainEvents = await ctx.db.select<Row>("chain_events", "select=*&order=block_number.desc,log_index.desc&limit=100"); } catch { /* migration pending */ }
+  // Launch events only: MarketLaunched rows are stored for evidence
+  // but never shown, and fetching them halved the launch window
+  // (live: 100 rows -> 50 signals, chainEventCount read as a total).
+  try { chainEvents = await ctx.db.select<Row>("chain_events", "select=*&event_type=eq.launch&order=block_number.desc,log_index.desc&limit=100"); } catch { /* migration pending */ }
   try { checkpoint = (await ctx.db.select<Row>("indexer_checkpoints", "select=*&name=eq.hookit-launches"))[0] ?? null; } catch { /* pending */ }
   try { token = (await ctx.db.select<Row>("official_token_registry", "select=*&id=eq.1"))[0] ?? null; } catch { /* pending */ }
   let utility: Row | null = null;
   try { utility = (await ctx.db.select<Row>("token_utility_registry", "select=*&id=eq.1"))[0] ?? null; } catch { /* staging migration not run */ }
   const unified = unifyRegistries(token, utility, { env: ctx.env as Record<string, unknown> });
   const recent = await ctx.db.select<Row>("launches", "select=address,name,ticker,creator,launched_at,score,band&order=launched_at.desc&limit=50").catch(() => []);
-  const signals = [
-    ...chainEvents.filter((e) => e.event_type === "launch").map((e) => ({
-      id: String(e.id), category: "launch", kind: "launch", address: String(e.token ?? ""), name: "On-chain launch", ticker: "",
-      at: e.block_timestamp ? Math.floor(Date.parse(e.block_timestamp) / 1000) : Math.floor(Date.parse(e.observed_at) / 1000),
-      title: `Launch #${e.launch_id} via ${e.factory_label}`, detail: "Confirmed TokenLaunched log on Ink.",
-      source: "ink-rpc", txHash: e.tx_hash, blockNumber: num(e.block_number), factory: e.factory, creator: e.creator, evidence: [],
-    })),
-    ...monitor.changes.map((e) => ({ id: `snap:${e.address}:${e.bucket}:${e.kind}`, category: classifySignal(e), ...e, source: "hourly-snapshot", txHash: null, blockNumber: null })),
-    ...(chainEvents.length ? [] : recent.map((r) => ({
+  const chainSignals = chainEvents.map((e) => ({
+    id: String(e.id), category: "launch", kind: "launch", address: String(e.token ?? ""), name: "On-chain launch", ticker: "",
+    at: e.block_timestamp ? Math.floor(Date.parse(e.block_timestamp) / 1000) : Math.floor(Date.parse(e.observed_at) / 1000),
+    title: `Launch #${e.launch_id} via ${e.factory_label}`, detail: "Confirmed TokenLaunched log on Ink.",
+    source: "ink-rpc", txHash: e.tx_hash, blockNumber: num(e.block_number), factory: e.factory, creator: e.creator, evidence: [],
+  }));
+  // Merge Hookit-reported recents the indexer has not reached yet
+  // (deduped by token address) instead of suppressing them whenever
+  // any chain row exists: a lagging/stalled indexer otherwise hides
+  // the newest launches behind stale on-chain signals.
+  const onChain = new Set(chainSignals.map((s) => s.address.toLowerCase()));
+  const apiSignals = recent
+    .filter((r) => !onChain.has(String(r.address).toLowerCase()))
+    .map((r) => ({
       id: `api:${r.address}`, category: "launch", kind: "launch", address: String(r.address), name: String(r.name ?? ""), ticker: String(r.ticker ?? ""),
-      at: num(r.launched_at), title: `New launch $${r.ticker ?? ""}`, detail: "Hookit-reported launch; chain indexer not yet publishing.",
+      at: num(r.launched_at), title: `New launch $${r.ticker ?? ""}`, detail: "Hookit-reported launch; on-chain confirmation not yet indexed.",
       source: "hookit-api", txHash: null, blockNumber: null, creator: r.creator, evidence: [],
-    }))),
+    }));
+  const signals = [
+    ...chainSignals,
+    ...monitor.changes.map((e) => ({ id: `snap:${e.address}:${e.bucket}:${e.kind}`, category: classifySignal(e), ...e, source: "hourly-snapshot", txHash: null, blockNumber: null })),
+    ...apiSignals,
   ].sort((a, b) => b.at - a.at).slice(0, 100);
+  const checkpointAgeMs = checkpoint?.updated_at
+    ? Date.now() - Date.parse(checkpoint.updated_at) : Infinity;
   return { snapshot: monitor.snapshot, signals, chainEventCount: chainEvents.length,
     checkpoint: checkpoint ? { blockNumber: num(checkpoint.block_number), updatedAt: checkpoint.updated_at } : null,
-    indexerStatus: chainEvents.length ? "publishing" : "initializing",
+    indexerStatus: !chainEvents.length ? "initializing"
+      : checkpointAgeMs > 30 * 60_000 ? "stale" : "publishing",
     officialToken: {
       state: unified.mode === "pending" ? "not_launched" : unified.mode,
       chainId: unified.chain, contract: unified.contract, symbol: unified.symbol,
@@ -641,6 +672,7 @@ async function getCreator(ctx: Ctx, args: Args) {
   const overlays = await overlaysFor(ctx, rows);
   const bandCounts = { lower: 0, caution: 0, high: 0, extreme: 0 };
   const hookCounts = new Map<string, number>();
+  const hookReported = new Map<string, number>();
   const fees: number[] = [];
   const quotes = new Set<string>();
   let volume = 0, liquidity = 0, scoreSum = 0, evolveCount = 0;
@@ -654,7 +686,10 @@ async function getCreator(ctx: Ctx, args: Args) {
     if (r.quoteAsset) quotes.add(r.quoteAsset);
     if (r.evolve) evolveCount++;
     for (const key of Object.keys(HOOK_LABELS)) {
-      if (r.hooks[key]) hookCounts.set(key, (hookCounts.get(key) ?? 0) + 1);
+      if (typeof r.hooks[key] === "boolean") {
+        hookReported.set(key, (hookReported.get(key) ?? 0) + 1);
+        if (r.hooks[key]) hookCounts.set(key, (hookCounts.get(key) ?? 0) + 1);
+      }
     }
   }
   fees.sort((a, b) => a - b);
@@ -679,7 +714,8 @@ async function getCreator(ctx: Ctx, args: Args) {
       quoteAssets: [...quotes].sort(),
     },
     hookUsage: Object.entries(HOOK_LABELS).map(([key, label]) => ({
-      key, label, on: hookCounts.get(key) ?? 0, total: rows.length,
+      key, label, on: hookCounts.get(key) ?? 0,
+      total: hookReported.get(key) ?? 0,
     })).sort((a, b) => b.on - a.on),
     launches: rows.slice(0, 100).map((r) => {
       const o = overlays.get(r.address);

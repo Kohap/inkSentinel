@@ -107,3 +107,16 @@ describe("age display (predeploy review)", () => {
     expect(r.factors.find((f) => f.label === "Age")?.detail).toBe("Launched 93d ago.");
   });
 });
+
+describe("FDV labelling (2026-12-27 audit)", () => {
+  test("mismatch factor and flag say FDV, unknowns key stays stable", () => {
+    const scored = scorePool({ ...base, marketCap: 600_000, liquidity: 10_000 }, 1, NOW);
+    expect(scored.factors.map((f) => f.label)).toContain("FDV / liquidity");
+    expect(scored.factors.find((f) => f.label === "FDV / liquidity")?.detail)
+      .toContain("FDV is 60.0x");
+    expect(scored.flags).toContain("FDV far exceeds liquidity");
+    const noCap = scorePool({ ...base, marketCap: undefined }, 1, NOW);
+    expect(noCap.unknowns).toContain("market cap");
+    expect(noCap.flags).toContain("FDV not reported");
+  });
+});

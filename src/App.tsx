@@ -102,7 +102,9 @@ function shortAddr(a: string): string {
 }
 
 function displayAmount(launch: Launch, key: "marketCap" | "liquidity" | "volume24h"): string {
-  const field = { marketCap: "FDV", liquidity: "liquidity", volume24h: "24h volume" }[key];
+  // Unknowns keys come from shared/scoring.ts ("market cap"), not the
+  // FDV display label; mapping to "FDV" rendered unknown FDV as $0.
+  const field = { marketCap: "market cap", liquidity: "liquidity", volume24h: "24h volume" }[key];
   return launch.unknowns.includes(field) ? "Unknown" : usd(launch[key]);
 }
 
@@ -451,7 +453,9 @@ function SheetSection({ title, description, children }: {
 
 const REPAIR: Record<string, string> = {
   "Liquidity depth": "deeper, sustained pool liquidity would cut exit risk directly.",
-  "Market cap / liquidity": "liquidity growing toward market cap, or market cap cooling to what liquidity can support.",
+  "FDV / liquidity": "liquidity growing toward FDV, or FDV cooling to what liquidity can support.",
+  // Stored breakdowns from before the FDV rename keep the old label.
+  "Market cap / liquidity": "liquidity growing toward FDV, or FDV cooling to what liquidity can support.",
   "24h volume": "sustained organic volume over days, not one spike.",
   "24h trades": "higher observed trade count. Distinct trader count is unknown.",
   Age: "time survived without a liquidity pull or creator exit.",
@@ -638,11 +642,26 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
   }, [d]);
   const modules = d?.modules ?? {};
   const moduleFacts: [string, string][] = [];
-  if (typeof modules.antiSnipeDuration === "number" && modules.antiSnipeDuration > 0) {
+  // Module parameters are only facts when the module is on: Hookit
+  // reports defaults (e.g. hookToCreatorPct 100, anti-snipe tax)
+  // for modules that are off.
+  if (launch?.hooks.antiSnipe
+      && typeof modules.antiSnipeDuration === "number" && modules.antiSnipeDuration > 0) {
     moduleFacts.push(["Anti-snipe duration", `${modules.antiSnipeDuration}s`]);
   }
-  if (typeof modules.maxTxBps === "number" && modules.maxTxBps > 0) {
+  if (launch?.hooks.antiSnipe
+      && typeof modules.antiSnipeInitialTax === "number" && modules.antiSnipeInitialTax > 0) {
+    moduleFacts.push(["Anti-snipe initial tax", `${modules.antiSnipeInitialTax}% decaying over the anti-snipe window`]);
+  }
+  if (launch?.hooks.maxTx
+      && typeof modules.maxTxBps === "number" && modules.maxTxBps > 0) {
     moduleFacts.push(["Max tx", `${(modules.maxTxBps / 100).toFixed(2)}% of supply`]);
+  }
+  if (launch?.hooks.dynamicFees
+      && typeof modules.dynamicFeeMinBps === "number"
+      && typeof modules.dynamicFeeMaxBps === "number") {
+    moduleFacts.push(["Dynamic fee range",
+      `${(modules.dynamicFeeMinBps / 100).toFixed(2)}% to ${(modules.dynamicFeeMaxBps / 100).toFixed(2)}% (headline hook tax is the current setting, not the cap)`]);
   }
   if (typeof modules.hookToCreatorPct === "number" && launch?.hooks.hookToCreator) {
     moduleFacts.push(["Fees to creator", `${modules.hookToCreatorPct}% of hook fees`]);
@@ -1605,7 +1624,7 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
         <div className="divide-y divide-[var(--border)] border-y border-[var(--border)]">
           {([
             ["Baseline", "+30 for every coin, the same published starting point"],
-            ["Liquidity & mismatch", "thin pools and market cap ≫ liquidity dominate; over 50x floors at 60"],
+            ["Liquidity & mismatch", "thin pools and FDV ≫ liquidity dominate; over 50x floors at 60"],
             ["Hook protections", "backed floor, anti-snipe, anti-MEV, max tx calm the index; none of the core four adds risk"],
             ["Effective fee", "hook tax, or the separate Evolve fee where it applies; unknown fees are labelled"],
             ["Creator history", "first launch −2 … +10 at 16+ launches; unknown creator earns no credit"],
@@ -1757,7 +1776,7 @@ function WeightsPage({ onScan, onToken, version }: {
   const weights: [string, string][] = [
     ["Launchpad baseline", "+30 for every coin, the same published starting point"],
     ["Liquidity depth", "−8 at $100k+ … 0 at $6k … +15 under $1k; not reported +15 and flagged unknown"],
-    ["Market cap / liquidity", "−2 at ≤1.2x … +12 over 5x … +26 over 100x; over 50x floors at 60; missing cap +12, never calm"],
+    ["FDV / liquidity", "−2 at ≤1.2x … +12 over 5x … +26 over 100x; over 50x floors at 60; missing FDV +12, never calm. FDV is Hookit-reported on a launch/max-supply basis, not circulating market cap"],
     ["24h volume", "−6 at $100k+ … +9 at zero or not reported"],
     ["24h trades", "−3 at 500+ … +4 under 5 or not reported"],
     ["Age", "+9 under 1h … −3 over a week; launch time unknown +6"],
@@ -1793,7 +1812,7 @@ function WeightsPage({ onScan, onToken, version }: {
             <li><span className="font-semibold text-[var(--text)]">All scored fields present</span>, every scored field was reported.</li>
             <li><span className="font-semibold text-[var(--text)]">Partial assessment</span>, some non-critical fields are missing and listed.</li>
             <li><span className="font-semibold text-[var(--text)]">Insufficient data</span>, market cap, liquidity, hook settings or the effective fee could not be established. The index is floored at 60 so missing evidence never looks calm.</li>
-            <li><span className="font-semibold text-[var(--text)]">Unverified liquidity moves</span>, if reported liquidity halves or doubles between snapshots while market cap and 24h activity stay broadly stable, the move is labelled unverified in the timeline and its collapse alert and index jump are held until following snapshots confirm the new level. A lower level is accepted after 3 in-tolerance snapshots at dense cadence; a higher level needs 24 hours of sustained dense coverage with no return to the prior level, because reported liquidity scope can flip to an inflated aggregate and dense inflated prints must not confirm each other. Sparse prints never supersede a stable run, however many accumulate. While liquidity is unstable, board, detail, score breakdown and reports show and score the last stable verified level (or the conservative lower recent level), flag the reported figure as unverified, and exclude unverified points from the timeline chart and report ranges while keeping them listed as evidence. A level that holds for the required run with a stable market is treated as a data correction, not an exit; a level that holds while the market falls with it still alerts as a collapse.</li>
+            <li><span className="font-semibold text-[var(--text)]">Unverified liquidity moves</span>, if reported liquidity halves between snapshots while FDV and 24h activity stay broadly stable, or rises by half or more in one step (even during a price pump, because a scope flip can coincide with one), the move is labelled unverified in the timeline and its collapse alert and index jump are held until following snapshots confirm the new level. A lower level is accepted after 3 in-tolerance snapshots at dense cadence; a higher level needs 24 hours of sustained dense coverage with no return to the prior level, because reported liquidity scope can flip to an inflated aggregate and dense inflated prints must not confirm each other. Sparse prints never supersede a stable run, however many accumulate. While liquidity is unstable, board, detail, score breakdown and reports show and score the last stable verified level (or the conservative lower recent level), flag the reported figure as unverified, and exclude unverified points from the timeline chart and report ranges while keeping them listed as evidence. A level that holds for the required run with a stable market is treated as a data correction, not an exit; a level that holds while the market falls with it still alerts as a collapse.</li>
             <li><span className="font-semibold text-[var(--text)]">Liquidity scope</span>, liquidity is the Hookit-reported pool figure for the canonical pool, not an aggregate across every pool or venue. External aggregators that sum all pools will differ; that difference alone is not a verified change. Reported, last stable verified, and the actual scoring input are labelled separately, and a conservative scoring input is never written back as last verified.</li>
           </ul>
         </div>
@@ -2642,7 +2661,7 @@ export function App() {
                             ))}
                           </div>
                           <p className="mt-2.5 text-xs leading-relaxed text-[var(--dim)]">
-                            Market cap over 50x liquidity floors the index at 60; missing
+                            FDV over 50x liquidity floors the index at 60; missing
                             critical evidence does too.
                           </p>
                         </div>
