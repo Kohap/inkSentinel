@@ -12,10 +12,50 @@ import { useEffect, useState, type CSSProperties } from "react";
 import { api } from "./api";
 
 const cache = new Map<string, string | null>();
+const decoded = new Set<string>();
+const SESSION_KEY = "inksentinel-token-logos-v1";
+const SESSION_MAX_BYTES = 1_500_000;
+const DATA_URL_RE = /^data:image\/(webp|png|jpeg|gif);base64,[A-Za-z0-9+/=]+$/;
+
+// Hydrate from the previous page in this tab so returning to the
+// scanner paints logos immediately instead of refetching data URLs.
+try {
+  const raw = sessionStorage.getItem(SESSION_KEY);
+  if (raw && raw.length <= SESSION_MAX_BYTES) {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    for (const [address, url] of Object.entries(parsed)) {
+      if (/^0x[0-9a-f]{40}$/.test(address) && typeof url === "string" && DATA_URL_RE.test(url)) {
+        cache.set(address, url);
+      }
+    }
+  }
+} catch { /* storage unavailable: in-memory cache still works */ }
+
+function persistCache() {
+  try {
+    const entries: Record<string, string> = {};
+    let bytes = 2;
+    for (const [address, url] of cache) {
+      if (!url) continue;
+      bytes += address.length + url.length + 6;
+      if (bytes > SESSION_MAX_BYTES) break;
+      entries[address] = url;
+    }
+    sessionStorage.setItem(SESSION_KEY, JSON.stringify(entries));
+  } catch { /* quota/private mode: ignore */ }
+}
+
+function preload(url: string) {
+  if (decoded.has(url)) return;
+  const img = new Image();
+  img.decoding = "async";
+  img.src = url;
+  void img.decode().then(() => decoded.add(url)).catch(() => {});
+}
 const waiters = new Map<string, Set<() => void>>();
 const attempts = new Map<string, number>();
 let pending = new Set<string>();
-let timer: ReturnType<typeof setTimeout> | null = null;
+let scheduled = false;
 
 function notify(address: string) {
   const set = waiters.get(address);
@@ -25,7 +65,7 @@ function notify(address: string) {
 }
 
 async function flush() {
-  timer = null;
+  scheduled = false;
   const batch = [...pending];
   pending = new Set();
   for (let i = 0; i < batch.length; i += 60) {
@@ -36,8 +76,10 @@ async function flush() {
       const seen = new Set<string>();
       for (const { address, url } of logos) {
         cache.set(address, url);
+        if (url) preload(url);
         seen.add(address);
       }
+      persistCache();
       for (const address of chunk) {
         if (!seen.has(address)) cache.set(address, null);
       }
@@ -65,7 +107,13 @@ async function flush() {
 function requestLogo(address: string) {
   if (cache.has(address) || pending.has(address)) return;
   pending.add(address);
-  if (!timer) timer = setTimeout(() => void flush(), 40);
+  if (!scheduled) {
+    scheduled = true;
+    // Effects from one render commit run synchronously, so a
+    // microtask still batches the whole visible page with no
+    // artificial 40ms wait before the request starts.
+    queueMicrotask(() => void flush());
+  }
 }
 
 function useTokenLogo(address: string): string | null {
@@ -99,11 +147,13 @@ function monogram(address: string): [string, string] {
   return MONOGRAM[h % MONOGRAM.length] ?? MONOGRAM[0]!;
 }
 
-export function TokenLogo({ address, ticker, size = 36, className = "" }: {
+export function TokenLogo({ address, ticker, size = 36, className = "", priority = false }: {
   address: string;
   ticker: string;
   size?: number;
   className?: string;
+  /** Above-the-fold rows and the detail header load eagerly. */
+  priority?: boolean;
 }) {
   const url = useTokenLogo(address);
   const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
@@ -112,6 +162,7 @@ export function TokenLogo({ address, ticker, size = 36, className = "" }: {
   const initials =
     ticker.replace(/[^A-Za-z0-9]/g, "").slice(0, 2).toUpperCase() || "?";
   const showImg = url !== null && failedUrl !== url;
+  const ready = url !== null && (loadedUrl === url || decoded.has(url));
   return (
     <span
       aria-hidden
@@ -134,14 +185,15 @@ export function TokenLogo({ address, ticker, size = 36, className = "" }: {
           alt=""
           width={size}
           height={size}
-          loading="lazy"
+          loading={priority ? "eager" : "lazy"}
+          fetchPriority={priority ? "high" : "low"}
           decoding="async"
           referrerPolicy="no-referrer"
           draggable={false}
-          onLoad={() => setLoadedUrl(url)}
+          onLoad={() => { decoded.add(url); setLoadedUrl(url); }}
           onError={() => setFailedUrl(url)}
           className="absolute inset-0 h-full w-full object-cover transition-opacity duration-150 ease-out"
-          style={{ opacity: loadedUrl === url ? 1 : 0 }}
+          style={{ opacity: ready ? 1 : 0 }}
         />
       )}
     </span>

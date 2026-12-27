@@ -357,18 +357,32 @@ function ExitEstimateView({ launch, compact = false }: { launch: Launch; compact
 
 /* ------------------------------------------------ launch row + detail */
 
-function LaunchRow({ launch, asOf, showWatch, selected = false, onOpen, onToggleWatch }: {
-  launch: Launch; asOf: number; rank?: number; showWatch: boolean; selected?: boolean;
+function useStarAttach(watched: boolean) {
+  const [attaching, setAttaching] = useState(false);
+  const timer = useRef<number | null>(null);
+  useEffect(() => () => { if (timer.current) window.clearTimeout(timer.current); }, []);
+  const trigger = () => {
+    if (watched) return;
+    setAttaching(true);
+    if (timer.current) window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setAttaching(false), 520);
+  };
+  return { attaching, trigger };
+}
+
+function LaunchRow({ launch, asOf, showWatch, selected = false, priority = false, onOpen, onToggleWatch }: {
+  launch: Launch; asOf: number; rank?: number; showWatch: boolean; selected?: boolean; priority?: boolean;
   onOpen: () => void; onToggleWatch: () => void;
 }) {
   const changeUnknown = launch.unknowns.includes("24h change");
+  const star = useStarAttach(launch.watched);
   return (
     <div className="pv-line" data-selected={selected || undefined}>
       <button type="button" onClick={onOpen}
         aria-label={`Open ${launch.name} (${launch.ticker}) risk detail, index ${launch.score}, ${COVERAGE_LABEL[launch.coverage]}`}
         className="pv-record pv-scgrid">
         <span className="pv-token">
-          <TokenLogo address={launch.address} ticker={launch.ticker} size={39} />
+          <TokenLogo address={launch.address} ticker={launch.ticker} size={39} priority={priority} />
           <b>
             <strong>{launch.name}</strong>
             <small>
@@ -410,14 +424,17 @@ function LaunchRow({ launch, asOf, showWatch, selected = false, onOpen, onToggle
         <span aria-hidden />
       </button>
       {showWatch && (
-        <button type="button" onClick={onToggleWatch}
+        <button type="button" onClick={() => { star.trigger(); onToggleWatch(); }}
           aria-label={launch.watched ? `Remove ${launch.ticker} from watchlist (note is kept)` : `Add ${launch.ticker} to watchlist`}
-          aria-pressed={launch.watched}
-          className="pv-save">
-          <svg className="pv-star" viewBox="0 0 24 24" aria-hidden="true">
-            <path fill={launch.watched ? "var(--purple-text)" : "none"}
-              d="m12 2 3.1 6.5 7.1 1-5.1 5 1.2 7-6.3-3.4-6.3 3.4 1.2-7-5.1-5 7.1-1Z" />
-          </svg>
+          aria-pressed={launch.watched || star.attaching}
+          data-attaching={star.attaching || undefined}
+          className="pv-save watch-star">
+          <span className="watch-star-icon">
+            <svg className="pv-star" viewBox="0 0 24 24" aria-hidden="true">
+              <path fill={launch.watched || star.attaching ? "var(--purple-text)" : "none"}
+                d="m12 2 3.1 6.5 7.1 1-5.1 5 1.2 7-6.3-3.4-6.3 3.4 1.2-7-5.1-5 7.1-1Z" />
+            </svg>
+          </span>
         </button>
       )}
     </div>
@@ -520,6 +537,8 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
   // "not in snapshot" overrides it. Owner state likewise falls back to
   // the board's until the detail lands.
   const launch = d ? d.launch : (initial?.address === address ? initial : undefined);
+  const detailStar = useStarAttach(launch?.watched ?? false);
+  const footerStar = useStarAttach(launch?.watched ?? false);
   const owner = d ? d.hasAccount : hasAccount;
   const dirty = noteDraft !== null && d != null && noteDraft !== d.note;
 
@@ -676,7 +695,7 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
           {!full && <div aria-hidden className="mx-auto mb-3 h-1 w-10 rounded-full bg-[var(--border-strong)] sm:hidden" />}
           <div className={`${inner} flex items-start gap-3`}>
             {launch && (
-              <TokenLogo address={launch.address} ticker={launch.ticker} size={44} className="mt-0.5" />
+              <TokenLogo address={launch.address} ticker={launch.ticker} size={44} className="mt-0.5" priority />
             )}
             <div className="min-w-0 flex-1">
               <h2 className="truncate text-xl font-semibold tracking-tight">
@@ -704,11 +723,12 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
               )}
             </div>
             {launch && showWatch && (
-              <button type="button" onClick={() => onToggleWatch(!launch.watched)}
-                aria-pressed={launch.watched}
+              <button type="button" onClick={() => { detailStar.trigger(); onToggleWatch(!launch.watched); }}
+                aria-pressed={launch.watched || detailStar.attaching}
+                data-attaching={detailStar.attaching || undefined}
                 aria-label={launch.watched ? `Remove ${launch.ticker} from watchlist (note is kept)` : `Watch ${launch.ticker}`}
-                className={`${btnGhost} min-h-11 shrink-0 px-2.5 ${launch.watched ? "text-[var(--purple-text)]" : ""}`}>
-                <Star className="h-5 w-5" fill={launch.watched ? "currentColor" : "none"} aria-hidden />
+                className={`${btnGhost} watch-star min-h-11 shrink-0 px-2.5 ${launch.watched || detailStar.attaching ? "text-[var(--purple-text)]" : ""}`}>
+                <span className="watch-star-icon"><Star className="h-5 w-5" fill={launch.watched || detailStar.attaching ? "currentColor" : "none"} aria-hidden /></span>
               </button>
             )}
             <button type="button" onClick={onToggleFull}
@@ -1183,12 +1203,13 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
                 Open on Hookit <ExternalLink className="h-4 w-4" aria-hidden />
               </a>
               {showWatch && (
-                <button type="button" onClick={() => onToggleWatch(!launch.watched)}
-                  aria-pressed={launch.watched}
+                <button type="button" onClick={() => { footerStar.trigger(); onToggleWatch(!launch.watched); }}
+                  aria-pressed={launch.watched || footerStar.attaching}
+                  data-attaching={footerStar.attaching || undefined}
                   aria-label={launch.watched ? `Remove ${launch.ticker} from watchlist (note is kept)` : `Watch ${launch.ticker}`}
-                  className={btnOutline}>
-                  <Star className="h-4 w-4" fill={launch.watched ? "currentColor" : "none"} aria-hidden />
-                  <span className="max-sm:hidden">{launch.watched ? "Watching" : "Watch"}</span>
+                  className={`${btnOutline} watch-star`}>
+                  <span className="watch-star-icon"><Star className="h-4 w-4" fill={launch.watched || footerStar.attaching ? "currentColor" : "none"} aria-hidden /></span>
+                  <span className="max-sm:hidden">{launch.watched || footerStar.attaching ? "Watching" : "Watch"}</span>
                 </button>
               )}
               <button type="button" onClick={requestAlerts} className={btnOutline}
@@ -2527,9 +2548,9 @@ export function App() {
                   </div>
                 )}
                 <div aria-busy={board.isFetching}>
-                  {data?.launches.map((launch) => (
+                  {data?.launches.map((launch, index) => (
                     <LaunchRow key={launch.address} launch={launch} asOf={stats?.fetchedAt ?? 0}
-                      showWatch selected={route.token === launch.address}
+                      showWatch priority={index < 8} selected={route.token === launch.address}
                       onOpen={() => openLaunch(launch.address)}
                       onToggleWatch={() => requestToggleWatch(launch.address, !launch.watched)} />
                   ))}

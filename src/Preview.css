@@ -323,3 +323,18 @@
 .anim-toggle[data-tooltip]:after{content:attr(data-tooltip);position:absolute;right:0;bottom:calc(100% + 8px);white-space:nowrap;padding:5px 9px;border-radius:8px;border:1px solid var(--field-border,#ffffff40);background:var(--surface,#141020);color:var(--ink,#fff);font:500 12px var(--font-sans);opacity:0;pointer-events:none;transform:translateY(2px);transition:opacity 150ms ease,transform 150ms ease;z-index:5}
 .anim-toggle[data-tooltip]:hover:after,.anim-toggle[data-tooltip]:focus-visible:after{opacity:1;transform:none}
 @media (prefers-reduced-motion:reduce){.anim-toggle,.anim-toggle svg,.anim-toggle[data-tooltip]:after{transition:none}}
+
+/* Watchlist star attach: immediate feedback on click, before the
+   server confirms. Transform/opacity only, no layout shift. */
+.watch-star-icon{position:relative;display:inline-flex;align-items:center;justify-content:center}
+.watch-star-icon svg{transform-origin:center;transition:transform .18s ease-out}
+.watch-star[data-attaching=true]{color:var(--purple-text)}
+.watch-star[data-attaching=true] .watch-star-icon svg{animation:pv-star-attach .5s cubic-bezier(.2,1.4,.36,1) both;fill:var(--purple-text);stroke:var(--purple-text)}
+.watch-star[data-attaching=true] .watch-star-icon::after{content:'';position:absolute;inset:-7px;border-radius:999px;border:1.5px solid var(--purple-line);pointer-events:none;animation:pv-star-ring .5s ease-out both}
+@keyframes pv-star-attach{0%{transform:scale(.55) rotate(-24deg) translateY(-5px)}45%{transform:scale(1.38) rotate(9deg)}70%{transform:scale(.92) rotate(-3deg)}100%{transform:scale(1) rotate(0)}}
+@keyframes pv-star-ring{0%{transform:scale(.45);opacity:.9}100%{transform:scale(1.45);opacity:0}}
+@media(prefers-reduced-motion:reduce){
+ .watch-star-icon svg{transition:none!important}
+ .watch-star[data-attaching=true] .watch-star-icon svg{animation:none!important}
+ .watch-star[data-attaching=true] .watch-star-icon::after{display:none}
+}

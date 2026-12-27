@@ -918,6 +918,12 @@ async function getDataHealth(ctx: Ctx) {
   };
 }
 
+// Bounded isolate cache: logos are content-addressed by CID, so a
+// repeat board view should not refetch the same thumbnails upstream.
+const logoCache = new Map<string, { url: string; at: number }>();
+const LOGO_CACHE_MAX = 300;
+const LOGO_CACHE_TTL_MS = 60 * 60 * 1000;
+
 async function getTokenLogos(ctx: Ctx, args: Args) {
   const requested = Array.isArray(args.addresses) ? args.addresses : [];
   const addresses = [...new Set(
@@ -937,6 +943,10 @@ async function getTokenLogos(ctx: Ctx, args: Args) {
   const logos = await Promise.all(addresses.map(async (address) => {
     const cid = cidByAddress.get(address) ?? "";
     if (!cid) return { address, url: null };
+    const hit = logoCache.get(cid);
+    if (hit && Date.now() - hit.at < LOGO_CACHE_TTL_MS) {
+      return { address, url: hit.url };
+    }
     try {
       const res = await fetch(thumbUrl(cid), {
         signal: AbortSignal.timeout(6_000),
@@ -956,10 +966,13 @@ async function getTokenLogos(ctx: Ctx, args: Args) {
       for (let i = 0; i < buf.length; i += 8192) {
         binary += String.fromCharCode(...buf.slice(i, i + 8192));
       }
-      return {
-        address,
-        url: `data:${sniffed.contentType};base64,${btoa(binary)}`,
-      };
+      const url = `data:${sniffed.contentType};base64,${btoa(binary)}`;
+      if (logoCache.size >= LOGO_CACHE_MAX) {
+        const oldest = logoCache.keys().next().value;
+        if (oldest) logoCache.delete(oldest);
+      }
+      logoCache.set(cid, { url, at: Date.now() });
+      return { address, url };
     } catch {
       return { address, url: null };
     }
