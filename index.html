@@ -6,16 +6,7 @@
     <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff" />
     <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#100d16" />
-    <script>
-      // Theme before first paint: saved choice wins, else system preference.
-      try {
-        var saved = localStorage.getItem("inksentinel-theme");
-        var theme = saved === "dark" || saved === "light"
-          ? saved
-          : (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
-        document.documentElement.dataset.theme = theme;
-      } catch (e) { document.documentElement.dataset.theme = "light"; }
-    </script>
+    <script src="/theme-init.js"></script>
     <!-- InkSentinel brand mark: purple ink drop + eye on lavender (owner logo
          system, 2026-12-24). Inline so the browser never fetches /favicon.ico,
          which lives outside the space's routes and fails auth. -->

@@ -237,3 +237,49 @@ describe("placement and copy", () => {
     expect(sql).toContain("enable row level security");
   });
 });
+
+describe("audit 2026-12-27 frontend fixes", () => {
+  test("no trusted server time renders pending, never epoch-zero countdown", () => {
+    for (const c of [SCHEDULED_LAUNCH_CONFIG, PENDING_LAUNCH_CONFIG]) {
+      const d = deriveLaunchDisplay(c, null);
+      expect(d.state).toBe("pending");
+      expect(d.parts).toBeNull();
+      expect(d.actionsEnabled).toBe(false);
+    }
+    expect(deriveLaunchDisplay(SCHEDULED_LAUNCH_CONFIG, Number.NaN).state)
+      .toBe("pending");
+    for (const p of ["src/tokenStatus.tsx", "src/tokenPage.tsx"])
+      expect(read(p)).not.toContain("serverNow ?? 0");
+  });
+
+  test("monotonic sample survives backward device-clock jump", () => {
+    const sample = {
+      serverMs: NOW, sentLocalMs: NOW - 100, receivedLocalMs: NOW,
+      sentMonoMs: 1_000, receivedMonoMs: 1_100,
+    };
+    // Wall clock jumped back an hour; monotonic elapsed is 60s.
+    expect(estimateServerNow(sample, NOW - 3_600_000, 300_000, 61_100))
+      .toBe(NOW + 50 + 60_000);
+    // Stale by monotonic age even though wall age looks fresh.
+    expect(estimateServerNow(sample, NOW, 300_000, 1_100 + 300_001)).toBeNull();
+    // Wall-only sample with negative age is distrusted.
+    expect(estimateServerNow(
+      { serverMs: NOW, sentLocalMs: NOW, receivedLocalMs: NOW },
+      NOW - 1_000)).toBeNull();
+  });
+
+  test("theme init is external so production CSP allows it", () => {
+    const html = read("index.html");
+    expect(html).toContain('<script src="/theme-init.js"></script>');
+    expect(html).not.toContain("inksentinel-theme");
+    expect(read("public/theme-init.js")).toContain("inksentinel-theme");
+    expect(read("public/_headers")).toContain("script-src 'self'");
+  });
+
+  test("sheet shows countdown and no raw internal state title", () => {
+    const status = read("src/tokenStatus.tsx");
+    expect(status).not.toContain("Token status: {display.state}");
+    expect(status).toContain("<h2 id={titleId}>InkSentinel token</h2>");
+    expect(read("src/launchSync.ts")).toContain('sync.config.state === "delayed"');
+  });
+});

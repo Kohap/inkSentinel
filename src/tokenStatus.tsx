@@ -112,7 +112,7 @@ function TokenSheet({ onClose, onSeeUtility }: {
   onSeeUtility: (section: TokenSection) => void;
 }) {
   const { config, serverNow } = useLaunchSync();
-  const display = deriveLaunchDisplay(config, serverNow ?? 0);
+  const display = deriveLaunchDisplay(config, serverNow);
   const noteId = useId();
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const copyCa = async () => {
@@ -167,7 +167,7 @@ function TokenSheet({ onClose, onSeeUtility }: {
         <div className="tk-sheet-head">
           <div>
             <p className="tk-eyebrow">InkSentinel token on Ink</p>
-            <h2 id={titleId}>Token status: {display.state}</h2>
+            <h2 id={titleId}>InkSentinel token</h2>
           </div>
           <button ref={closeRef} type="button" className="tk-close"
             aria-label="Close token status" onClick={onClose}>
@@ -177,6 +177,15 @@ function TokenSheet({ onClose, onSeeUtility }: {
         <p role="status" className="tk-status">
           {display.state === "pending" ? TOKEN_STATUS_COPY : display.headline}
         </p>
+        {display.parts && config.launchAtUtcMs && (
+          <p className="tk-pending">
+            <span aria-hidden="true">
+              {display.parts.days}d {display.parts.hours}h {display.parts.minutes}m{" "}
+              {display.parts.seconds}s ·{" "}
+            </span>
+            {launchDateLabel(config.launchAtUtcMs)}
+          </p>
+        )}
         <dl className="tk-facts">
           <div><dt>Network</dt><dd>Ink · 57073</dd></div>
           <div><dt>Contract</dt><dd className="tk-contract">
@@ -224,7 +233,7 @@ export function TokenHeaderControl({ onSeeUtility }: {
   onSeeUtility: (section: TokenSection) => void;
 }) {
   const { config, serverNow } = useLaunchSync();
-  const display = deriveLaunchDisplay(config, serverNow ?? 0);
+  const display = deriveLaunchDisplay(config, serverNow);
   const [open, setOpen] = useState(false);
   return (
     <span className="tk-header" role="group" aria-label="InkSentinel token on Ink">
@@ -257,7 +266,7 @@ export function TokenFooterGroup({ onSeeUtility }: {
   onSeeUtility: (section: TokenSection) => void;
 }) {
   const { config, serverNow } = useLaunchSync();
-  const display = deriveLaunchDisplay(config, serverNow ?? 0);
+  const display = deriveLaunchDisplay(config, serverNow);
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const noteId = useId();
   const copyCa = async () => {
@@ -274,8 +283,11 @@ export function TokenFooterGroup({ onSeeUtility }: {
         </p>
         {display.parts && config.launchAtUtcMs && (
           <p className="tk-pending">
-            {display.parts.days}d {display.parts.hours}h {display.parts.minutes}m{" "}
-            {display.parts.seconds}s · {launchDateLabel(config.launchAtUtcMs)}
+            <span aria-hidden="true">
+              {display.parts.days}d {display.parts.hours}h {display.parts.minutes}m{" "}
+              {display.parts.seconds}s ·{" "}
+            </span>
+            {launchDateLabel(config.launchAtUtcMs)}
           </p>
         )}
         {display.state === "pending" && <p className="tk-pending">{TOKEN_PENDING_COPY}</p>}

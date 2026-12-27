@@ -16,17 +16,24 @@ interface LaunchSync { config: LaunchConfig; sample: TimeSample | null }
 let shared: LaunchSync = { config: PENDING_LAUNCH_CONFIG, sample: null };
 let inflight: Promise<LaunchSync> | null = null;
 async function pullShared(force = false): Promise<LaunchSync> {
-  const age = shared.sample ? Date.now() - shared.sample.receivedLocalMs : Infinity;
+  const age = shared.sample?.receivedMonoMs !== undefined
+    ? performance.now() - shared.sample.receivedMonoMs
+    : shared.sample ? Date.now() - shared.sample.receivedLocalMs : Infinity;
   if (age < 30_000 && !force) return shared;
   // Focus/visibility/online storms must not spam the backend.
   if (force && age < 10_000) return shared;
   if (!inflight) {
     const sent = Date.now();
+    const sentMono = performance.now();
     inflight = api.getTokenLaunch().then((res) => {
       if (res?.config && typeof res.serverNowMs === "number") {
         shared = {
           config: res.config as LaunchConfig,
-          sample: { serverMs: res.serverNowMs, sentLocalMs: sent, receivedLocalMs: Date.now() },
+          sample: {
+            serverMs: res.serverNowMs, sentLocalMs: sent,
+            receivedLocalMs: Date.now(),
+            sentMonoMs: sentMono, receivedMonoMs: performance.now(),
+          },
         };
       }
       return shared;
@@ -52,7 +59,8 @@ export function useLaunchSync(): LaunchSync & { serverNow: number | null } {
     const minute = window.setInterval(() => void pull(true), 60_000);
     // Tick each second only while a countdown is actually counting;
     // pending/delayed/paused/live placements must not rerender forever.
-    const counting = sync.config.state === "scheduled" && sync.config.countdownVisible;
+    const counting = (sync.config.state === "scheduled" || sync.config.state === "delayed")
+      && sync.config.countdownVisible;
     const second = counting
       ? window.setInterval(() => setTick((t) => t + 1), 1_000)
       : undefined;
@@ -70,6 +78,9 @@ export function useLaunchSync(): LaunchSync & { serverNow: number | null } {
     };
   }, [sync.config.state, sync.config.countdownVisible]);
 
-  return { ...sync, serverNow: estimateServerNow(sync.sample, Date.now()) };
+  return {
+    ...sync,
+    serverNow: estimateServerNow(sync.sample, Date.now(), 5 * 60_000, performance.now()),
+  };
 }
 

@@ -21,7 +21,7 @@ const pad = (n: number) => String(n).padStart(2, "0");
 export function LaunchCountdown({ config, serverNow }: {
   config: LaunchConfig; serverNow: number | null;
 }) {
-  const display = deriveLaunchDisplay(config, serverNow ?? 0);
+  const display = deriveLaunchDisplay(config, serverNow);
   if (serverNow === null && config.state !== "pending") {
     return <p className="tp-count-status" role="status">Launch date to be announced.</p>;
   }
@@ -81,7 +81,7 @@ const PLANNED_FACTS: [string, (c: LaunchConfig) => string][] = [
 export function TokenHero({ config, serverNow, onExplore }: {
   config: LaunchConfig; serverNow: number | null; onExplore: () => void;
 }) {
-  const display = deriveLaunchDisplay(config, serverNow ?? 0);
+  const display = deriveLaunchDisplay(config, serverNow);
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const noteId = useId();
   const copyTimer = useRef<number | undefined>(undefined);

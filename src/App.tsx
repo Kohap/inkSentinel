@@ -107,6 +107,7 @@ function usd(n: number): string {
 function safeHttpUrl(raw: string): string | null {
   try {
     const url = new URL(raw.trim());
+    if (url.username || url.password) return null; // credential-bearing lookalike
     return url.protocol === "https:" || url.protocol === "http:" ? url.href : null;
   } catch { return null; }
 }

@@ -42,7 +42,7 @@ describe("token frontend fixes", () => {
   test("sheet and header read the same backend config as footer/page", () => {
     const sheet = status.slice(status.indexOf("function TokenSheet"));
     expect(sheet).toContain("useLaunchSync()");
-    expect(sheet).toContain("Token status: {display.state}");
+    expect(sheet).toContain("<h2 id={titleId}>InkSentinel token</h2>");
     expect(sheet).not.toContain("Token status: pending");
     // Live actions only behind the verified guard; pending = disabled.
     expect(sheet).toContain("display.actionsEnabled && config.contract && config.listingUrl");

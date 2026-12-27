@@ -135,12 +135,16 @@ export interface LaunchDisplay {
  * synchronization (see estimateServerNow), not the raw device clock.
  */
 export function deriveLaunchDisplay(
-  config: LaunchConfig, serverNowMs: number,
+  config: LaunchConfig, serverNowMs: number | null,
 ): LaunchDisplay {
   const pending: LaunchDisplay = {
     state: "pending", headline: "Launch date to be announced.",
     parts: null, showCalendar: false, actionsEnabled: false,
   };
+  // No trusted backend time (never synced, stale sample, offline):
+  // every placement falls back to pending. Substituting epoch zero
+  // here once rendered a 20,816-day countdown in the footer.
+  if (serverNowMs === null || !Number.isFinite(serverNowMs)) return pending;
   if (launchConfigErrors(config).length > 0) return pending;
   if (config.state === "paused") {
     return {
@@ -189,6 +193,8 @@ export function deriveLaunchDisplay(
 /* ------------------------------------------------ backend time sync */
 export interface TimeSample {
   serverMs: number; sentLocalMs: number; receivedLocalMs: number;
+  /** Monotonic (performance.now) stamps, immune to device-clock jumps. */
+  sentMonoMs?: number; receivedMonoMs?: number;
 }
 /** Offset of server clock vs device clock from one round trip (midpoint). */
 export function serverOffsetMs(sample: TimeSample): number | null {
@@ -200,9 +206,20 @@ export function serverOffsetMs(sample: TimeSample): number | null {
 }
 export function estimateServerNow(
   sample: TimeSample | null, localNowMs: number, maxAgeMs = 5 * 60_000,
+  monoNowMs?: number,
 ): number | null {
   if (!sample) return null;
-  if (localNowMs - sample.receivedLocalMs > maxAgeMs) return null; // stale
+  // Prefer the monotonic clock for age and elapsed time: a backward
+  // device-clock jump must not freeze resync or stretch the countdown.
+  if (sample.receivedMonoMs !== undefined && monoNowMs !== undefined) {
+    const elapsed = monoNowMs - sample.receivedMonoMs;
+    if (elapsed < 0 || elapsed > maxAgeMs) return null; // stale
+    const rtt = sample.receivedLocalMs - sample.sentLocalMs;
+    if (rtt < 0 || rtt > 30_000) return null;
+    return sample.serverMs + rtt / 2 + elapsed;
+  }
+  const age = localNowMs - sample.receivedLocalMs;
+  if (age < 0 || age > maxAgeMs) return null; // stale or clock jumped back
   const offset = serverOffsetMs(sample);
   return offset === null ? null : localNowMs + offset;
 }
