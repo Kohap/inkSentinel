@@ -80,12 +80,13 @@ describe("keyboard, focus and motion", () => {
     expect(monitor).not.toContain('"menuitem"');
   });
 
-  test("infinite hero/footer motion has a pause control", () => {
-    expect(motion).toContain('className="mk-pause"');
-    expect(motion).toContain("PAUSE_KEY");
-    expect(shell).toContain("toggleWaves");
-    expect(shell).toContain("data-paused={paused || suspended || undefined}");
-    expect(shell).toContain("Pause footer motion");
+  test("no pause/resume motion controls; motion kept, reduced-motion honoured", () => {
+    expect(motion).not.toContain("mk-pause");
+    expect(motion).not.toContain("Pause motion");
+    expect(shell).not.toContain("toggleWaves");
+    expect(shell).not.toContain("Pause footer motion");
+    expect(monitor).not.toContain("Pause motion");
+    expect(motion).toContain("prefers-reduced-motion");
   });
 });
 

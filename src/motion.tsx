@@ -10,8 +10,6 @@ import { useEffect, useId, useRef, useState } from "react";
 
 export const MOTION_KIT = true;
 
-const PAUSE_KEY = "inksentinel-motion-paused";
-
 /** Glass eye artwork from the kit, with per-instance gradient ids.
  *  Pupil/glint/float transforms are driven by HeroMotion; with no JS
  *  motion the eye simply rests centred, the static fallback. */
@@ -80,13 +78,12 @@ function GlassEye({ pupilRef, glintRef }: {
   );
 }
 
-/** Hero motion layer: contour canvas + glass eye + pause control.
+/** Hero motion layer: contour canvas + glass eye.
  *  - Pupil tracks fine pointers with damped movement; a touch tap on
  *    the artwork looks that way and sends one ripple, without ever
  *    preventing scroll. `pulseKey` changing (accepted search) sends
  *    the same single ripple; navigation is never delayed by it.
- *  - Honours prefers-reduced-motion (static paint, centred pupil)
- *    and a persisted keyboard-accessible pause toggle.
+ *  - Honours prefers-reduced-motion (static paint, centred pupil).
  *  - Frame rate capped near 30fps, pixel ratio capped at 1.6,
  *    suspended while offscreen or the tab is hidden, and every
  *    observer/listener/frame is removed on unmount.
@@ -104,11 +101,6 @@ export function HeroMotion({ pulseKey, focused = false }: { pulseKey: number; fo
   const focusedRef = useRef(focused);
   focusedRef.current = focused;
   const [reduced, setReduced] = useState(false);
-  const [paused, setPaused] = useState(() => {
-    try { return localStorage.getItem(PAUSE_KEY) === "1"; } catch { return false; }
-  });
-  const pausedRef = useRef(paused);
-  pausedRef.current = paused;
 
   useEffect(() => { if (pulseKey > 0) pulseRef.current(); }, [pulseKey]);
   useEffect(() => { repaintRef.current(); }, [focused]);
@@ -130,7 +122,7 @@ export function HeroMotion({ pulseKey, focused = false }: { pulseKey: number; fo
     let w = 0, h = 0, cx = 0, cy = 0, r = 1;
     let t = 0, last = 0, start = -10, frame = 0;
 
-    const still = () => reducedMq.matches || pausedRef.current;
+    const still = () => reducedMq.matches;
 
     const paint = () => {
       const phase = t; // freeze at current frame, resume in place
@@ -284,34 +276,17 @@ export function HeroMotion({ pulseKey, focused = false }: { pulseKey: number; fo
       pulseRef.current = () => {};
       repaintRef.current = () => {};
     };
-  }, [paused]);
+  }, []);
 
 
   return (
-    <div ref={rootRef} className="mk-root" data-still={reduced || paused || undefined}>
-      {/* Artwork layer keeps the .pv-art mask that fades contours
-          beneath the copy; the pause control sits outside it so it
-          stays visible, clickable and keyboard reachable. */}
+    <div ref={rootRef} className="mk-root" data-still={reduced || undefined}>
       <div className="pv-art" aria-hidden="true">
         <canvas ref={canvasRef} className="mk-canvas" />
         <div ref={eyeRef} className="mk-eye">
           <GlassEye pupilRef={pupilRef} glintRef={glintRef} />
         </div>
       </div>
-      {/* WCAG 2.2.2: infinite hero motion needs a pause control that
-          does not depend on the OS reduced-motion setting. */}
-      <button
-        type="button"
-        className="mk-pause"
-        aria-pressed={paused || reduced}
-        disabled={reduced}
-        onClick={() => setPaused((prev) => {
-          try { localStorage.setItem(PAUSE_KEY, prev ? "0" : "1"); } catch { /* private mode */ }
-          return !prev;
-        })}
-      >
-        {reduced ? "Motion reduced" : paused ? "Resume motion" : "Pause motion"}
-      </button>
     </div>
   );
 }

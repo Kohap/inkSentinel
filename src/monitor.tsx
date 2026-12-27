@@ -1691,7 +1691,7 @@ export function RadarPage({ onOpen }: { onOpen: (address: string) => void }) {
   const radar = useQuery({ queryKey: ["radar"], queryFn: () => api.getRadar({}), refetchInterval: 60_000, staleTime: 30_000 });
   const [filter, setFilter] = useState("all");
   const [search, setSearch] = useState("");
-  const [paused, setPaused] = useState(() =>
+  const [reducedMotion] = useState(() =>
     typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   const [selected, setSelected] = useState<string | null>(null);
   const all = radar.data?.signals ?? [];
@@ -1738,9 +1738,6 @@ export function RadarPage({ onOpen }: { onOpen: (address: string) => void }) {
         <input aria-label="Search signals" placeholder="Search ticker or address" value={search}
           onChange={(e) => setSearch(e.target.value)}
           className="min-h-11 w-full min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 text-sm placeholder:text-[var(--faint)] focus:border-[var(--purple-line)] sm:w-auto sm:min-w-52" />
-        <button type="button" className={btnGhost} aria-pressed={paused} onClick={() => setPaused(!paused)}>
-          {paused ? "Resume motion" : "Pause motion"}
-        </button>
       </div>
       {radar.isPending && (
         <div aria-label="Loading radar" className="grid gap-4 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)]">
@@ -1780,7 +1777,7 @@ export function RadarPage({ onOpen }: { onOpen: (address: string) => void }) {
               ))}
               <line x1="10" y1="150" x2="290" y2="150" stroke="var(--border)" strokeDasharray="2 6" />
               <line x1="150" y1="10" x2="150" y2="290" stroke="var(--border)" strokeDasharray="2 6" />
-              {!paused && (
+              {!reducedMotion && (
                 <g>
                   <path d="M150 150 L150 10 A140 140 0 0 1 219 29 Z" fill="var(--purple-text)" opacity="0.07" />
                   <line x1="150" y1="150" x2="150" y2="10" stroke="url(#radar-sweep)" strokeWidth="2" strokeLinecap="round" />

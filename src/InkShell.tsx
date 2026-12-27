@@ -260,10 +260,6 @@ export function InkFooter({
   const [mobile, setMobile] = useState(
     () => typeof matchMedia !== "undefined" && matchMedia("(max-width: 680px)").matches,
   );
-  const [paused, setPaused] = useState(() => {
-    try { return localStorage.getItem("inksentinel-waves-paused") === "1"; }
-    catch { return false; }
-  });
   const [suspended, setSuspended] = useState(false);
   const artRef = useRef<HTMLDivElement>(null);
 
@@ -275,9 +271,7 @@ export function InkFooter({
     return () => mq.removeEventListener("change", onChange);
   }, []);
 
-  // Suspend the wave drift offscreen or in a hidden tab; an explicit
-  // pause survives scrolling and route changes (footer stays mounted,
-  // and the choice persists in local storage).
+  // Suspend the wave drift offscreen or in a hidden tab.
   useEffect(() => {
     const el = artRef.current;
     if (!el) return;
@@ -294,14 +288,6 @@ export function InkFooter({
       document.removeEventListener("visibilitychange", sync);
     };
   }, []);
-
-  const toggleWaves = () => {
-    setPaused((prev) => {
-      try { localStorage.setItem("inksentinel-waves-paused", prev ? "0" : "1"); }
-      catch { /* private mode */ }
-      return !prev;
-    });
-  };
 
   const groups: { title: string; links: FooterLink[] }[] = [
     {
@@ -389,25 +375,11 @@ export function InkFooter({
       <div
         ref={artRef}
         className="is-art"
-        data-paused={paused || suspended || undefined}
+        data-paused={suspended || undefined}
         aria-hidden="true"
       >
         <FooterArt />
       </div>
-      <button
-        type="button"
-        className="is-motion anim-toggle"
-        aria-pressed={paused}
-        aria-label={paused ? "Resume footer motion" : "Pause footer motion"}
-        data-tooltip={paused ? "Resume motion" : "Pause motion"}
-        onClick={toggleWaves}
-      >
-        <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
-          {paused
-            ? <path d="M7 4.5v15l13-7.5Z" />
-            : <path d="M6 4h4v16H6ZM14 4h4v16h-4Z" />}
-        </svg>
-      </button>
     </footer>
   );
 }
