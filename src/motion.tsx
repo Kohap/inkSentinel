@@ -104,7 +104,9 @@ export function HeroMotion({ pulseKey, focused = false }: { pulseKey: number; fo
   const focusedRef = useRef(focused);
   focusedRef.current = focused;
   const [reduced, setReduced] = useState(false);
-  const [paused] = useState(false);
+  const [paused, setPaused] = useState(() => {
+    try { return localStorage.getItem(PAUSE_KEY) === "1"; } catch { return false; }
+  });
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
 
@@ -296,6 +298,20 @@ export function HeroMotion({ pulseKey, focused = false }: { pulseKey: number; fo
           <GlassEye pupilRef={pupilRef} glintRef={glintRef} />
         </div>
       </div>
+      {/* WCAG 2.2.2: infinite hero motion needs a pause control that
+          does not depend on the OS reduced-motion setting. */}
+      <button
+        type="button"
+        className="mk-pause"
+        aria-pressed={paused || reduced}
+        disabled={reduced}
+        onClick={() => setPaused((prev) => {
+          try { localStorage.setItem(PAUSE_KEY, prev ? "0" : "1"); } catch { /* private mode */ }
+          return !prev;
+        })}
+      >
+        {reduced ? "Motion reduced" : paused ? "Resume motion" : "Pause motion"}
+      </button>
     </div>
   );
 }

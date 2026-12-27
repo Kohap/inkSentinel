@@ -1,8 +1,9 @@
 // Cloudflare Pages Function: POST /actions
 // Same wire contract as the Muse Space: { action, args } in,
-// { result } or { error } out. Same-origin only by design, no CORS
-// headers are emitted, so other sites cannot call this from a
-// browser. Secrets live in Pages environment secrets (see DEPLOY.md).
+// { result } or { error } out. No CORS headers are emitted and a
+// present Origin must match the request host, so other sites
+// cannot call this from a browser. Secrets live in Pages
+// environment secrets (see DEPLOY.md).
 
 import { dispatch } from "./_lib/handlers";
 import type { Env } from "./_lib/supabase";
@@ -14,6 +15,31 @@ interface PagesContext {
 
 const MAX_BODY_BYTES = 64 * 1024;
 
+// Handler errors written for users. Anything else (database,
+// config, runtime TypeErrors) is replaced with a generic message
+// so internals never reach unauthenticated callers.
+const SAFE_ERROR_PREFIXES = [
+  "Unknown action",
+  "Too many requests",
+  "Sign in to use",
+  "Not authorized",
+  "Enter a valid EVM contract address",
+  "Invalid sign-in",
+  "Account setup failed",
+  "Account deletion failed",
+  "That launch is not in the current snapshot",
+  "That rule no longer exists",
+  "Choose at least one condition",
+  "Watchlist limit reached",
+  "Alert rule limit reached",
+  "Unknown token action",
+  "Token utility is disabled",
+  "Token registry is not available",
+  "Token registry revision conflict",
+  "Inactive or invalid token policy",
+  "Database request failed",
+];
+
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -21,12 +47,28 @@ function json(body: unknown, status = 200): Response {
       "content-type": "application/json; charset=utf-8",
       "cache-control": "no-store",
       "x-content-type-options": "nosniff",
+      "x-frame-options": "DENY",
+      "referrer-policy": "no-referrer",
+      "strict-transport-security": "max-age=31536000; includeSubDomains",
+      "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
+      "cross-origin-resource-policy": "same-origin",
     },
   });
 }
 
 export async function onRequestPost(context: PagesContext): Promise<Response> {
   const { request, env } = context;
+  // Browser calls must be same-origin. Non-browser clients send no
+  // Origin and use the public actions as before; private actions
+  // still require the session token in the body.
+  const origin = request.headers.get("origin");
+  if (origin) {
+    let originHost = "";
+    try { originHost = new URL(origin).host; } catch { /* reject below */ }
+    if (!originHost || originHost !== new URL(request.url).host) {
+      return json({ error: "Cross-origin requests are not allowed." }, 403);
+    }
+  }
   const contentType = request.headers.get("content-type") ?? "";
   if (!contentType.toLowerCase().includes("application/json")) {
     return json({ error: "Expected a JSON request." }, 415);
@@ -38,7 +80,7 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
   let payload: { action?: unknown; args?: unknown };
   try {
     const text = await request.text();
-    if (text.length > MAX_BODY_BYTES) {
+    if (new TextEncoder().encode(text).length > MAX_BODY_BYTES) {
       return json({ error: "Request too large." }, 413);
     }
     payload = JSON.parse(text) as { action?: unknown; args?: unknown };
@@ -50,18 +92,21 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
     payload.args && typeof payload.args === "object" && !Array.isArray(payload.args)
       ? (payload.args as Record<string, unknown>)
       : {};
-  if (!action) return json({ error: "Missing action." }, 400);
+  if (!action || action.length > 64) return json({ error: "Missing action." }, 400);
+  // Cloudflare sets cf-connecting-ip at the edge; it cannot be
+  // spoofed through the CDN. Absent (local dev) = shared bucket.
+  const clientIp = request.headers.get("cf-connecting-ip") ?? undefined;
   try {
-    const result = await dispatch(env, action, args);
+    const result = await dispatch(env, action, args, { clientIp });
     return json({ result });
   } catch (error) {
-    // Handler errors are written for users; never leak stack traces
-    // or configuration values.
-    const message =
-      error instanceof Error && error.message
-        ? error.message
-        : "Something went wrong. Try again.";
-    const status = message.startsWith("Unknown action") ? 404 : 400;
+    const raw = error instanceof Error ? error.message : "";
+    const safe = SAFE_ERROR_PREFIXES.some((prefix) => raw.startsWith(prefix));
+    const message = safe ? raw : "Something went wrong. Try again.";
+    const status = message.startsWith("Unknown action") ? 404
+      : message.startsWith("Too many requests") ? 429
+      : message.startsWith("Not authorized") ? 403
+      : safe ? 400 : 500;
     return json({ error: message }, status);
   }
 }

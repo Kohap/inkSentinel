@@ -179,6 +179,9 @@
 }
 
 @layer base {
+  /* Decorative absolute layers must never create horizontal scroll;
+     clip (not hidden) keeps the sticky header working. */
+  html, body { overflow-x: clip; }
   body {
     font-family: var(--font-sans);
     font-size: 15px;

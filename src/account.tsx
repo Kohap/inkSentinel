@@ -4,8 +4,10 @@
 // token (see api.ts) that sign-out revokes. Guests browse read-only.
 // The account panel below also serves existing visitor accounts.
 
-import { useEffect, useRef, useState } from "react";
-import { usePrivy } from "@privy-io/react-auth";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
+
+// Privy loads on demand (sign-in / sign-out only); see privyBridge.tsx.
+const PrivyLogout = lazy(() => import("./privyBridge").then((m) => ({ default: m.PrivyLogout })));
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleUserRound, X } from "lucide-react";
 import { api, setSessionToken } from "./api";
@@ -26,7 +28,7 @@ const itemCls =
   "flex min-h-11 w-full items-center rounded-lg px-3 text-left text-sm " +
   "text-[var(--text)] transition-colors duration-150 hover:bg-[var(--hover-bg)]";
 
-function usePrivateCacheReset() {
+export function usePrivateCacheReset() {
   const queryClient = useQueryClient();
   return () => {
     // Drop private responses outright, then refetch the shared views
@@ -47,7 +49,7 @@ export function AccountMenu({ go, onToast, onSignIn }: {
   onSignIn: () => void;
 }) {
   const resetPrivate = usePrivateCacheReset();
-  const privy = usePrivy();
+  const [privyLogout, setPrivyLogout] = useState(false);
   const [open, setOpen] = useState(false);
   const [confirm, setConfirm] = useState<"enable" | "disable" | "delete" | null>(null);
   const wrapRef = useRef<HTMLSpanElement>(null);
@@ -113,9 +115,9 @@ export function AccountMenu({ go, onToast, onSignIn }: {
     onSuccess: () => onToast("Signed out."),
     onError: () => onToast("Signed out on this browser."),
     onSettled: () => {
-      // Also end the Privy session, or the next sign-in silently
-      // re-authenticates the same wallet/email (no account switching).
-      void privy.logout().catch(() => {});
+      // Also end the Privy session (loaded on demand), or the next
+      // sign-in silently re-authenticates the same wallet/email.
+      setPrivyLogout(true);
       setSessionToken(null);
       setOpen(false);
       setConfirm(null);
@@ -173,10 +175,14 @@ export function AccountMenu({ go, onToast, onSignIn }: {
 
   return (
     <span ref={wrapRef} className="relative inline-flex">
+      {privyLogout && (
+        <Suspense fallback={null}>
+          <PrivyLogout onDone={() => setPrivyLogout(false)} />
+        </Suspense>
+      )}
       <button
         ref={btnRef}
         type="button"
-        aria-haspopup="menu"
         aria-expanded={open}
         aria-label={`Account menu${label ? ` for ${label}` : ""}`}
         onClick={() => { setOpen(!open); setConfirm(null); }}
@@ -187,7 +193,6 @@ export function AccountMenu({ go, onToast, onSignIn }: {
       </button>
       {open && (
         <span
-          role="menu"
           aria-label="Account"
           className="detail-panel absolute right-0 top-[calc(100%+8px)] z-50 block w-72 max-w-[92vw] rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2 text-left shadow-[0_16px_40px_rgba(13,13,16,0.16)] max-[640px]:fixed max-[640px]:left-3 max-[640px]:right-3 max-[640px]:top-16 max-[640px]:w-auto max-[640px]:max-w-none"
         >
@@ -196,15 +201,15 @@ export function AccountMenu({ go, onToast, onSignIn }: {
           </span>
           {hasAccount && (
             <>
-              <button type="button" role="menuitem" className={itemCls}
+              <button type="button" className={itemCls}
                 onClick={() => { setOpen(false); go("scanner", "watchlist"); }}>
                 My watchlist
               </button>
-              <button type="button" role="menuitem" className={itemCls}
+              <button type="button" className={itemCls}
                 onClick={() => { setOpen(false); go("alerts"); }}>
                 Alerts &amp; saved reports
               </button>
-              <button type="button" role="menuitem" className={itemCls}
+              <button type="button" className={itemCls}
                 disabled={exportData.isPending}
                 onClick={() => exportData.mutate()}>
                 {exportData.isPending ? "Preparing export…" : "Export my data"}
@@ -213,7 +218,7 @@ export function AccountMenu({ go, onToast, onSignIn }: {
           )}
           {isVisitor && (
             <>
-              <button type="button" role="menuitem" className={itemCls}
+              <button type="button" className={itemCls}
                 disabled={signOut.isPending}
                 onClick={() => signOut.mutate()}>
                 {signOut.isPending ? "Signing out…" : "Sign out"}
@@ -221,7 +226,7 @@ export function AccountMenu({ go, onToast, onSignIn }: {
             </>
           )}
           {!isVisitor && (
-            <button type="button" role="menuitem" className={itemCls}
+            <button type="button" className={itemCls}
               onClick={() => { setOpen(false); onSignIn(); }}>
               Sign in
             </button>
@@ -248,7 +253,7 @@ export function AccountMenu({ go, onToast, onSignIn }: {
                   </span>
                 </span>
               ) : (
-                <button type="button" role="menuitem" className={itemCls}
+                <button type="button" className={itemCls}
                   onClick={() => setConfirm(a.enabled ? "disable" : "enable")}>
                   Muse personal accounts: {a.enabled ? "on" : "off"}
                 </button>
@@ -277,7 +282,7 @@ export function AccountMenu({ go, onToast, onSignIn }: {
                   </span>
                 </span>
               ) : (
-                <button type="button" role="menuitem"
+                <button type="button"
                   className={`${itemCls} text-[var(--red)]`}
                   onClick={() => setConfirm("delete")}>
                   {isVisitor ? "Delete account…" : "Delete my data…"}
@@ -296,23 +301,49 @@ export function AccountMenu({ go, onToast, onSignIn }: {
   );
 }
 
-function DialogShell({ title, onClose, children }: {
+export function DialogShell({ title, onClose, children }: {
   title: string;
   onClose: () => void;
   children: React.ReactNode;
 }) {
   const closeRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  // aria-modal must behave like one: focus moves in on open, Tab is
+  // trapped inside, Escape closes, focus returns to the opener, and
+  // the page behind cannot scroll.
   useEffect(() => {
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    document.addEventListener("keydown", esc);
-    return () => document.removeEventListener("keydown", esc);
-  }, [onClose]);
+    const opener = document.activeElement;
+    closeRef.current?.focus();
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { onCloseRef.current(); return; }
+      if (e.key !== "Tab" || !panelRef.current) return;
+      const focusable = panelRef.current.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+      );
+      if (!focusable.length) return;
+      const first = focusable[0]!;
+      const last = focusable[focusable.length - 1]!;
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    };
+    document.addEventListener("keydown", key);
+    return () => {
+      document.removeEventListener("keydown", key);
+      document.body.style.overflow = prevOverflow;
+      if (opener instanceof HTMLElement) opener.focus();
+    };
+  }, []);
   return (
     <div
       className="detail-backdrop fixed inset-0 z-[70] flex items-end justify-center overflow-y-auto p-4 pb-safe-or-4 sm:items-center"
       onClick={onClose}
     >
       <div
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-label={title}
@@ -336,76 +367,3 @@ function DialogShell({ title, onClose, children }: {
     </div>
   );
 }
-
-export function SignInDialog({ open, onClose, onToast }: {
-  open: boolean;
-  onClose: () => void;
-  onToast: (msg: string) => void;
-}) {
-  const resetPrivate = usePrivateCacheReset();
-  const privy = usePrivy();
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    if (open) setError("");
-  }, [open]);
-
-  useEffect(() => {
-    if (!privy.authenticated) return;
-    privy.getAccessToken().then(async (accessToken) => {
-      if (!accessToken) return;
-      const r = await api.privyLogin({ accessToken });
-      setSessionToken(r.sessionToken);
-      resetPrivate();
-      onToast("Signed in.");
-      onClose();
-    }).catch(() => setError("Privy sign-in failed. Try again."));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, privy.authenticated]);
-
-  if (!open) return null;
-
-  const startPrivy = (loginMethods: ("wallet" | "email")[]) => {
-    onClose();
-    window.setTimeout(() => privy.login({ loginMethods }), 50);
-  };
-
-  return (
-    <DialogShell title="Sign in" onClose={onClose}>
-      <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
-        Save a private watchlist with notes, alert rules and reports.
-        The scanner stays free to browse without an account, no token,
-        no card, and signing in never asks for a transaction.
-      </p>
-      <div className="mt-4 grid gap-2">
-        <button
-          type="button"
-          className="min-h-11 w-full rounded-full bg-[var(--solid-bg)] px-5 text-sm font-medium text-[var(--solid-fg)]"
-          onClick={() => startPrivy(["wallet"])}
-        >
-          Sign in with wallet
-        </button>
-        <button
-          type="button"
-          className="min-h-11 w-full rounded-full border border-[var(--border)] px-5 text-sm font-medium"
-          onClick={() => startPrivy(["email"])}
-        >
-          Email me a code
-        </button>
-      </div>
-      {error && (
-        <p role="alert" className="mt-3 text-sm font-medium text-[var(--red)]">
-          {error}
-        </p>
-      )}
-      <button
-        type="button"
-        onClick={onClose}
-        className="mt-3 min-h-11 w-full rounded-full px-5 text-sm font-medium text-[var(--dim)]"
-      >
-        Continue as guest
-      </button>
-    </DialogShell>
-  );
-}
-

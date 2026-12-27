@@ -337,7 +337,23 @@ function ratioStable(prev: number, curr: number, lo: number, hi: number): boolea
 export function liquidityDiscontinuity(
   prev: SnapshotPoint, curr: SnapshotPoint,
 ): LiquidityDiscontinuity | null {
-  if (prev.coverage === "insufficient" || curr.coverage === "insufficient") return null;
+  return discontinuity(prev, curr, false);
+}
+
+/** Pairwise discontinuity. `ignoreCoverage` is only for judging a
+ *  point against the last sufficient-coverage anchor across an
+ *  insufficient-coverage bridge (see analyzeEpisodes): missing
+ *  liquidity encodes as 0, which the floors below already reject,
+ *  so ignoring coverage there cannot invent a move from absent
+ *  evidence — it only stops one insufficient print from laundering
+ *  an inflated level into a verified anchor. */
+function discontinuity(
+  prev: SnapshotPoint, curr: SnapshotPoint, ignoreCoverage: boolean,
+): LiquidityDiscontinuity | null {
+  if (!ignoreCoverage
+      && (prev.coverage === "insufficient" || curr.coverage === "insufficient")) {
+    return null;
+  }
   if (prev.liquidity < DISC_MIN_PREV_LIQUIDITY) return null;
   if (Math.abs(curr.liquidity - prev.liquidity) < DISC_MIN_MOVE_USD) return null;
   const ratio = curr.liquidity / prev.liquidity;
@@ -457,6 +473,10 @@ interface EpisodeInfo {
   required: number; // dense in-tolerance snapshots needed to accept it
   oscillation: boolean; // recent window already flip-flopped
   cumulative?: CumulativeRise; // set when the rise accumulated in small steps
+  /** Set when the episode was judged against the last sufficient
+   *  anchor across an insufficient-coverage bridge, so the pairwise
+   *  transition alone shows no discontinuity. */
+  discontinuity?: LiquidityDiscontinuity & { anchorLiquidity: number };
 }
 
 /**
@@ -517,12 +537,14 @@ function diffResolved(
     ?? (cumulative
       ? { direction: "rise" as const, ratio: cumulative.ratio,
           movePct: (cumulative.ratio - 1) * 100 }
-      : null);
+      : episode?.discontinuity ?? null);
   const held = forceHeld || (disc != null && resolution !== "confirmed");
   if (disc && held && resolution !== "suppress" && labelEpisode) {
     const move = cumulative
       ? `cumulatively ${usd(cumulative.anchorLiquidity)} → ${usd(curr.liquidity)} (+${disc.movePct.toFixed(0)}%) in steps each under 1.5x, crossing at ${usd(prev.liquidity)} → ${usd(curr.liquidity)} ${between}`
-      : `${usd(prev.liquidity)} → ${usd(curr.liquidity)} (${disc.movePct >= 0 ? "+" : ""}${disc.movePct.toFixed(0)}%) ${between}`;
+      : episode?.discontinuity
+        ? `${usd(episode.discontinuity.anchorLiquidity)} → ${usd(curr.liquidity)} (${disc.movePct >= 0 ? "+" : ""}${disc.movePct.toFixed(0)}%) across an insufficient-coverage snapshot ${between}`
+        : `${usd(prev.liquidity)} → ${usd(curr.liquidity)} (${disc.movePct >= 0 ? "+" : ""}${disc.movePct.toFixed(0)}%) ${between}`;
     const indexNote = curr.score !== prev.score
       ? ` The index move ${prev.score} → ${curr.score} is held with it.`
       : "";
@@ -835,7 +857,9 @@ function withinLevel(value: number, anchor: number, lo: number, hi: number): boo
 interface DiscontinuityEpisode extends EpisodeInfo {
   start: number; // index of first candidate point (transition start-1 → start)
   priorStart: number; // first index of the contiguous prior-level run
+  priorEnd: number; // last prior-level point (the anchor judged against)
   candidateEnd: number; // last index of the candidate-level run
+  direction: "drop" | "rise";
   resolution: Exclude<DiscontinuityResolution, "suppress">;
   rebound: number | null; // index of the return-to-prior point, for glitches
 }
@@ -850,8 +874,8 @@ interface DiscontinuityEpisode extends EpisodeInfo {
  * that keeps rising past a candidate run's tolerance must chain
  * into a new episode, or the cap would jump to the inflated level.
  * The most recent qualifying anchor wins, so the ramp narrated is
- * the shortest one that crosses. Coverage-insufficient points
- * break the ramp, as they bypass the pairwise guard.
+ * the shortest one that crosses. An insufficient intermediate
+ * with a real liquidity value does not break the ramp.
  */
 function cumulativeRise(
   points: SnapshotPoint[], i: number,
@@ -859,9 +883,11 @@ function cumulativeRise(
   const prev = points[i - 1];
   const curr = points[i];
   if (!prev || !curr || curr.liquidity <= prev.liquidity) return null;
-  if (prev.coverage === "insufficient" || curr.coverage === "insufficient") {
-    return null;
-  }
+  // The crossing point itself must be sufficient-coverage (an
+  // insufficient print is already floored and bridge-judged), but
+  // an insufficient intermediate with a real liquidity value no
+  // longer breaks the ramp: that was a one-print laundering path.
+  if (curr.coverage === "insufficient") return null;
   for (let j = i - 2; j >= 0; j--) {
     const anchor = points[j];
     if (!anchor || anchor.coverage === "insufficient"
@@ -877,7 +903,6 @@ function cumulativeRise(
       const a = points[k - 1];
       const b = points[k];
       if (!a || !b || !orderedAfter(a, b)
-          || b.coverage === "insufficient"
           || a.liquidity <= 0 || b.liquidity <= 0) {
         intact = false;
         break;
@@ -923,40 +948,86 @@ function analyzeEpisodes(points: SnapshotPoint[]): DiscontinuityEpisode[] {
     }
     const pairwise = liquidityDiscontinuity(prev, curr);
     const cumulative = pairwise ? null : cumulativeRise(points, i);
-    if (!pairwise && !cumulative) {
+    // Insufficient-coverage bridge (2026-12-27 staging audit): one
+    // insufficient print used to launder an inflated level into a
+    // verified anchor — 300k sufficient, 2M insufficient (score
+    // floored), 2M sufficient read as verified depth with no
+    // episode at all, and a drop across the same bridge fired no
+    // collapse alert. Judge the point against the last sufficient
+    // anchor instead. Missing liquidity encodes as 0 and is
+    // rejected by the discontinuity floors, so absent evidence
+    // still cannot invent a move.
+    let bridge: {
+      anchor: number;
+      disc: LiquidityDiscontinuity & { anchorLiquidity: number };
+    } | null = null;
+    let start = i;
+    if (!pairwise && !cumulative
+        && (prev.coverage === "insufficient"
+          || curr.coverage === "insufficient")) {
+      let anchor = -1;
+      for (let j = i - 1; j >= 0; j--) {
+        if (points[j]?.coverage !== "insufficient") { anchor = j; break; }
+      }
+      const anchorPoint = anchor >= 0 ? points[anchor] : undefined;
+      const bridged = anchorPoint
+        ? discontinuity(anchorPoint, curr, true)
+        : null;
+      if (anchorPoint && bridged) {
+        bridge = {
+          anchor,
+          disc: { ...bridged, anchorLiquidity: anchorPoint.liquidity },
+        };
+        // The episode starts at the first bridge point that already
+        // sits at the new level, not at the sufficient print after it.
+        for (let k = anchor + 1; k <= i; k++) {
+          const point = points[k];
+          if (point && discontinuity(anchorPoint, point, true)) {
+            start = k;
+            break;
+          }
+        }
+      }
+    }
+    if (!pairwise && !cumulative && !bridge) {
       i++;
       continue;
     }
-    const disc: LiquidityDiscontinuity = pairwise ?? {
+    const disc: LiquidityDiscontinuity = pairwise ?? bridge?.disc ?? {
       direction: "rise", ratio: cumulative!.ratio,
       movePct: (cumulative!.ratio - 1) * 100,
     };
-    // Prior-level run ending at prev.
-    let priorStart = i - 1;
+    const priorEnd = bridge ? bridge.anchor : i - 1;
+    const priorPoint = points[priorEnd] ?? prev;
+    const startPoint = points[start] ?? curr;
+    // Prior-level run ending at the anchor.
+    let priorStart = priorEnd;
     while (priorStart > 0) {
       const older = points[priorStart - 1];
       const newer = points[priorStart];
       if (!older || !newer || !orderedAfter(older, newer)
           || older.coverage === "insufficient"
-          || !withinLevel(older.liquidity, prev.liquidity, 0.67, 1.5)) break;
+          || !withinLevel(older.liquidity, priorPoint.liquidity, 0.67, 1.5)) break;
       priorStart--;
     }
-    // Candidate-level run starting at curr, across gaps of any size.
-    let candidateEnd = i;
+    // Candidate-level run starting at the first candidate point,
+    // across gaps of any size. An insufficient print with a real
+    // liquidity value at the candidate level belongs to the run;
+    // one with missing liquidity (0) fails the tolerance check.
+    let candidateEnd = start;
     while (candidateEnd + 1 < points.length) {
       const last = points[candidateEnd];
       const next = points[candidateEnd + 1];
       if (!last || !next || !orderedAfter(last, next)
-          || next.coverage === "insufficient"
-          || !withinLevel(next.liquidity, curr.liquidity, 0.7, 1.43)
+          || !withinLevel(next.liquidity, startPoint.liquidity, 0.7, 1.43)
           || !withinLevel(next.liquidity, last.liquidity, 0.7, 1.43)) break;
       candidateEnd++;
     }
-    const candidateRun = candidateEnd - i + 1;
+    const candidateRun = candidateEnd - start + 1;
     const accepted = disc.direction === "rise"
-      ? hasSustainedAcceptance(points, i, candidateEnd)
-      : hasDenseAcceptance(points, i, candidateEnd)
-        || hasSustainedDropAcceptance(points, i, candidateEnd);
+      ? hasSustainedAcceptance(points, start, candidateEnd)
+      : hasDenseAcceptance(points, start, candidateEnd)
+        || hasSustainedDropAcceptance(points, start, candidateEnd);
     // Oscillation: an earlier discontinuity in the recent window
     // (previous 8 transitions, within 48h of this episode).
     let oscillation = false;
@@ -977,14 +1048,20 @@ function analyzeEpisodes(points: SnapshotPoint[]): DiscontinuityEpisode[] {
         && curr.capturedAt - (points[ep.start]?.capturedAt ?? 0) <= 48 * 3600);
     }
     const required = disc.direction === "rise" ? RISE_ACCEPT_MIN_POINTS : ACCEPT_RUN;
-    // Return to the prior level right after the candidate run.
-    const after = points[candidateEnd + 1];
+    // Return to the prior level after the candidate run, skipping
+    // insufficient prints with missing liquidity: they neither
+    // confirm the candidate level nor break the return.
+    let rebound: number | null = null;
     const lastCandidate = points[candidateEnd];
-    const rebound = after && lastCandidate && orderedAfter(lastCandidate, after)
-        && after.coverage !== "insufficient"
-        && withinLevel(after.liquidity, prev.liquidity, 0.7, 1.43)
-      ? candidateEnd + 1
-      : null;
+    for (let j = candidateEnd + 1; j < points.length; j++) {
+      const after = points[j];
+      if (!after || !lastCandidate || !orderedAfter(lastCandidate, after)) break;
+      if (after.coverage === "insufficient" && after.liquidity <= 0) continue;
+      if (withinLevel(after.liquidity, priorPoint.liquidity, 0.7, 1.43)) {
+        rebound = j;
+      }
+      break;
+    }
     // Market corroboration on a following candidate snapshot: the
     // level held and market cap fell with it, a real collapse.
     // Rises get no such shortcut (2026-12-27 audit): an FDV pump
@@ -992,10 +1069,10 @@ function analyzeEpisodes(points: SnapshotPoint[]): DiscontinuityEpisode[] {
     // prints during a pump confirmed each other. A rise confirms
     // only via sustained dense acceptance above.
     let marketConfirmed = false;
-    for (let k = i + 1; k <= candidateEnd; k++) {
+    for (let k = start + 1; k <= candidateEnd; k++) {
       const p = points[k];
       if (!p) continue;
-      if (disc.direction === "drop" && p.marketCap <= prev.marketCap * 0.6) {
+      if (disc.direction === "drop" && p.marketCap <= priorPoint.marketCap * 0.6) {
         marketConfirmed = true;
       }
     }
@@ -1010,9 +1087,11 @@ function analyzeEpisodes(points: SnapshotPoint[]): DiscontinuityEpisode[] {
               ? "oscillation"
               : "unverified";
     episodes.push({
-      start: i, priorStart, candidateEnd, resolution, rebound,
+      start, priorStart, priorEnd, candidateEnd,
+      direction: disc.direction, resolution, rebound,
       candidateRun, required, oscillation,
       ...(cumulative ? { cumulative } : {}),
+      ...(bridge ? { discontinuity: bridge.disc } : {}),
     });
     // Skip the candidate run's internal transitions. A glitch's
     // rebound leg is part of the episode; any other following
@@ -1045,6 +1124,27 @@ function analyzeEpisodes(points: SnapshotPoint[]): DiscontinuityEpisode[] {
  *   collapse/surge, every point stays verified and charted.
  * Gaps break judgement exactly as they break event derivation.
  */
+/** Exit point of an unresolved rise episode that decayed to an
+ *  intermediate level still far above the prior stable level
+ *  (live HKT 2026-12-27: $2.02M unverified → $1.32M fired a false
+ *  "Liquidity down 35%" alert and charted as verified). That point
+ *  is still unverified scope, and its transition is held. A return
+ *  to the prior level (glitch rebound) or a fall to/below it (a
+ *  real collapse leg, judged on its own) is not an exit point. */
+function riseExitIndex(
+  points: SnapshotPoint[], ep: DiscontinuityEpisode,
+): number | null {
+  if (ep.direction !== "rise"
+      || (ep.resolution !== "oscillation" && ep.resolution !== "unverified")) {
+    return null;
+  }
+  const exit = ep.candidateEnd + 1;
+  const point = points[exit];
+  const prior = points[ep.priorEnd];
+  if (!point || !prior) return null;
+  return point.liquidity > prior.liquidity * 1.43 ? exit : null;
+}
+
 export function classifyTimelinePoints(
   points: SnapshotPoint[],
 ): ClassifiedTimelinePoint[] {
@@ -1068,6 +1168,8 @@ export function classifyTimelinePoints(
           ? "oscillation-unverified"
           : "awaiting-confirmation";
       for (let j = ep.start; j <= ep.candidateEnd; j++) mark(j, reason);
+      const exit = riseExitIndex(points, ep);
+      if (exit != null) mark(exit, reason);
     }
     // "confirmed": real move, both levels verified, mark nothing.
   }
@@ -1125,7 +1227,9 @@ export function liquidityStability(points: SnapshotPoint[]): LiquidityStability 
     }
   }
   const episode = analyzeEpisodes(points)
-    .find((ep) => ep.start <= points.length - 1 && points.length - 1 <= ep.candidateEnd);
+    .find((ep) => ep.start <= points.length - 1
+      && (points.length - 1 <= ep.candidateEnd
+        || riseExitIndex(points, ep) === points.length - 1));
   const recent = points.slice(-8)
     .map((p) => p.liquidity)
     .filter((v) => v > 0);
@@ -1175,6 +1279,11 @@ export function seriesEventsResolved(
     if (ep.resolution === "glitch" && ep.rebound != null) {
       heldTransitions.add(ep.rebound);
     }
+    // Decayed-but-still-inflated exit leg of an unresolved rise:
+    // held so it cannot fire a false collapse/index alert, unless
+    // it starts an episode of its own.
+    const exit = riseExitIndex(points, ep);
+    if (exit != null && !byStart.has(exit)) heldTransitions.add(exit);
   }
   const out: MonitorEvent[] = [];
   for (let i = 1; i < points.length; i++) {

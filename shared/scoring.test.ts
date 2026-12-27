@@ -46,7 +46,7 @@ describe("audit regressions", () => {
 
   test("invalid social links earn no credit (was 21 -> 14)", () => {
     const plain = scorePool(base, 1, NOW);
-    const invalid = scorePool({ ...base, website: "not a URL", twitter: "invalid" }, 1, NOW);
+    const invalid = scorePool({ ...base, website: "not a URL", twitter: "not a handle!" }, 1, NOW);
     expect(invalid.score).toBe(plain.score);
     expect(invalid.twitter).toBe("");
     expect(invalid.website).toBe("");

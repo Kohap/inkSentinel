@@ -1,0 +1,125 @@
+// Privy bridge: the ONLY module that imports @privy-io/react-auth.
+// It is lazy-loaded when sign-in is requested or on sign-out, so the
+// wallet/email auth SDK (the bulk of the old 2 MB entry chunk) never
+// blocks first paint for guests. Session-token holders keep working
+// (watch/save) without it; a returning Privy user in a fresh tab
+// taps Sign in once and the authenticated exchange below completes.
+import { useEffect, useRef, useState } from "react";
+import { PrivyProvider, usePrivy } from "@privy-io/react-auth";
+import { DialogShell, usePrivateCacheReset } from "./account";
+import { api, setSessionToken } from "./api";
+
+const PRIVY_CONFIG = {
+  loginMethods: ["wallet", "email"] as ("wallet" | "email")[],
+  embeddedWallets: { ethereum: { createOnLogin: "off" as const } },
+};
+
+function SignInInner({ open, onClose, onToast }: {
+  open: boolean;
+  onClose: () => void;
+  onToast: (msg: string) => void;
+}) {
+  const resetPrivate = usePrivateCacheReset();
+  const privy = usePrivy();
+  const [error, setError] = useState("");
+  const exchanged = useRef(false);
+
+  useEffect(() => {
+    if (open) setError("");
+  }, [open]);
+
+  useEffect(() => {
+    if (!privy.authenticated) { exchanged.current = false; return; }
+    if (exchanged.current) return;
+    exchanged.current = true;
+    privy.getAccessToken().then(async (accessToken) => {
+      if (!accessToken) return;
+      const r = await api.privyLogin({ accessToken });
+      setSessionToken(r.sessionToken);
+      resetPrivate();
+      onToast("Signed in.");
+      onClose();
+    }).catch(() => { exchanged.current = false; setError("Privy sign-in failed. Try again."); });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, privy.authenticated]);
+
+  if (!open) return null;
+
+  const startPrivy = (loginMethods: ("wallet" | "email")[]) => {
+    onClose();
+    window.setTimeout(() => privy.login({ loginMethods }), 50);
+  };
+
+  return (
+    <DialogShell title="Sign in" onClose={onClose}>
+      <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
+        Save a private watchlist with notes, alert rules and reports.
+        The scanner stays free to browse without an account, no token,
+        no card, and signing in never asks for a transaction.
+      </p>
+      <div className="mt-4 grid gap-2">
+        <button
+          type="button"
+          className="min-h-11 w-full rounded-full bg-[var(--solid-bg)] px-5 text-sm font-medium text-[var(--solid-fg)]"
+          onClick={() => startPrivy(["wallet"])}
+        >
+          Sign in with wallet
+        </button>
+        <button
+          type="button"
+          className="min-h-11 w-full rounded-full border border-[var(--border)] px-5 text-sm font-medium"
+          onClick={() => startPrivy(["email"])}
+        >
+          Email me a code
+        </button>
+      </div>
+      {error && (
+        <p role="alert" className="mt-3 text-sm font-medium text-[var(--red)]">
+          {error}
+        </p>
+      )}
+      <button
+        type="button"
+        onClick={onClose}
+        className="mt-3 min-h-11 w-full rounded-full px-5 text-sm font-medium text-[var(--dim)]"
+      >
+        Continue as guest
+      </button>
+    </DialogShell>
+  );
+}
+
+
+export function SignInDialog(props: {
+  open: boolean;
+  onClose: () => void;
+  onToast: (msg: string) => void;
+}) {
+  return (
+    <PrivyProvider appId="cmy2swlfr00wy0gjs0oxfizzs" config={PRIVY_CONFIG}>
+      <SignInInner {...props} />
+    </PrivyProvider>
+  );
+}
+
+function LogoutInner({ onDone }: { onDone: () => void }) {
+  const privy = usePrivy();
+  const done = useRef(false);
+  useEffect(() => {
+    if (!privy.ready || done.current) return;
+    done.current = true;
+    // End the Privy session too, or the next sign-in silently
+    // re-authenticates the same wallet/email (no account switching).
+    void privy.logout().catch(() => {}).finally(onDone);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [privy.ready]);
+  return null;
+}
+
+export function PrivyLogout({ onDone }: { onDone: () => void }) {
+  return (
+    <PrivyProvider appId="cmy2swlfr00wy0gjs0oxfizzs" config={PRIVY_CONFIG}>
+      <LogoutInner onDone={onDone} />
+    </PrivyProvider>
+  );
+}

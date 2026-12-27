@@ -8,7 +8,7 @@
 .is-header nav{display:flex;align-items:center;gap:34px;position:absolute;left:50%;transform:translateX(-50%)}
 .is-header nav a{color:var(--ink-3);min-height:44px;display:inline-flex;align-items:center}
 .is-header nav a[aria-current=page]{font-weight:600;color:var(--purple-text)}
-.is-brand{display:inline-flex;align-items:center;gap:5px;font:600 22px var(--font-display);letter-spacing:-.055em;color:var(--ink)}
+.is-brand{display:inline-flex;align-items:center;gap:5px;min-height:44px;font:600 22px var(--font-display);letter-spacing:-.055em;color:var(--ink)}
 .is-brand svg{width:31px;height:34px;color:var(--purple-text)}
 /* Blinking eye: lid cutout + pupil squeeze shut for ~300ms twice per
    9.6s cycle (irregular spacing, first blink delayed so the mark
@@ -92,7 +92,7 @@ details.is-group .is-group-links a{min-height:44px}
  .is-brand{font-size:20px}
  .is-brand svg{width:26px}
  .is-network{display:none!important}
- .is-solid{margin-left:0;margin-right:0;font-size:13px;padding:0 14px;height:38px;gap:0}
+ .is-solid{margin-left:0;margin-right:0;font-size:13px;padding:0 14px;height:44px;gap:0}
  .is-solid .is-arrow{display:none}
  .is-menu{display:flex;align-items:center;justify-content:center;min-width:44px;height:44px;padding:0 4px;border:0;background:none;cursor:pointer;color:inherit}
  .is-header nav{display:none;position:absolute;left:0;top:100%;transform:none;background:var(--header-bg);flex-direction:column;width:100%;padding:10px 24px 20px;border-bottom:1px solid var(--line);gap:0;align-items:stretch;box-shadow:var(--shadow-lg)}

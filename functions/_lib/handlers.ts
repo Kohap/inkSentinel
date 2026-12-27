@@ -19,7 +19,7 @@ import {
   type AlertPrefs, type MonitorEvent, type PauseInterval,
   type RuleConfig, type RulePreset, type RuleRevision, type SnapshotPoint,
 } from "../../shared/monitor";
-import { MAX_LOGO_BYTES, sniffImage, thumbUrl } from "../../shared/logos";
+import { MAX_LOGO_BYTES, isCid, sniffImage, thumbUrl } from "../../shared/logos";
 import { Db, eq, inList, type AuthUser, type Env } from "./supabase";
 import { classifySignal, OFFICIAL_TOKEN_DEFAULT } from "../../shared/radar";
 import { heartbeatStatus, liquidityProvenance, publicationIdentity } from "../../shared/provenance";
@@ -51,6 +51,22 @@ function cleanAddress(raw: unknown): string {
     throw new Error("Enter a valid EVM contract address (0x + 40 hex characters).");
   }
   return address;
+}
+
+// Per-account row caps: private writes were unbounded, so one
+// account could grow watches/rules/reads until getAlerts/export
+// (selectAll over the user's rows) became a compute/storage DoS on
+// the free tier. Caps are generous versus product use; the staged
+// RLS migration revokes direct PostgREST writes so they cannot be
+// bypassed with the session token + anon key.
+const MAX_WATCH_ROWS = 500;
+const MAX_ALERT_RULES = 500;
+const MAX_ALERT_READS = 10_000;
+const MAX_RULE_REVISIONS = 200;
+
+async function countRows(ctx: Ctx, table: string, select: string, query: string): Promise<number> {
+  const page = await ctx.db.selectPage<Row>(table, `select=${select}&${query}&limit=1`);
+  return page.total;
 }
 
 function requireUser(ctx: Ctx): AuthUser {
@@ -406,7 +422,7 @@ async function getBoard(ctx: Ctx, args: Args) {
   const query = [
     "select=*",
     ...conditions,
-    `order=${orderings[sort] ?? orderings.volume}`,
+    `order=${Object.hasOwn(orderings, sort) ? orderings[sort] : orderings.volume}`,
     `limit=${limit}`,
     `offset=${offset}`,
   ].join("&");
@@ -771,6 +787,16 @@ async function reportFor(ctx: Ctx, address: string) {
   return { row, markdown, score: overlay.score, band: overlay.band };
 }
 
+// One workflow dispatch per cooldown per isolate, however many
+// callers ask: fetchedAt stays old until the dispatched run
+// publishes, so gating on snapshot age alone let unauthenticated
+// callers queue unbounded GitHub Actions runs. (Isolate-local:
+// pair with a Cloudflare rate-limit rule for a hard global bound.)
+const REFRESH_DISPATCH_COOLDOWN_MS = 10 * 60_000;
+const REFRESH_STALE_MS = 10 * 60_000;
+let lastRefreshDispatchAt = 0;
+let refreshDispatchInFlight = false;
+
 async function refreshLaunches(ctx: Ctx) {
   // The hourly GitHub Actions job owns publishing. Manual refresh
   // optionally dispatches that workflow; otherwise it reports the
@@ -781,7 +807,13 @@ async function refreshLaunches(ctx: Ctx) {
   const token = ctx.env.GITHUB_REFRESH_TOKEN;
   const repo = ctx.env.GITHUB_REPO;
   let outcome: "updated" | "already-current" | "failed" = "already-current";
-  if (token && repo && Date.now() - fetchedAt * 1000 >= 60_000) {
+  const repoOk = typeof repo === "string"
+    && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo);
+  if (token && repoOk && !refreshDispatchInFlight
+      && Date.now() - fetchedAt * 1000 >= REFRESH_STALE_MS
+      && Date.now() - lastRefreshDispatchAt >= REFRESH_DISPATCH_COOLDOWN_MS) {
+    refreshDispatchInFlight = true;
+    lastRefreshDispatchAt = Date.now();
     try {
       const res = await fetch(
         `https://api.github.com/repos/${repo}/actions/workflows/refresh.yml/dispatches`,
@@ -800,6 +832,8 @@ async function refreshLaunches(ctx: Ctx) {
       outcome = res.ok ? "updated" : "failed";
     } catch {
       outcome = "failed";
+    } finally {
+      refreshDispatchInFlight = false;
     }
   }
   return {
@@ -844,7 +878,10 @@ async function getDataHealth(ctx: Ctx) {
 
   let comparison = { matched: 0, newInLatest: 0, missingFromLatest: 0, feeUnknown: 0 };
   let comparedFrom = 0, comparedTo = 0;
-  if (latest && prev && latest.bucket === prev.bucket + 1) {
+  // Compare the two most recent buckets whatever the gap, as
+  // getMonitor does: requiring prev+1 reported zero matched after
+  // any missed refresh, exactly when coverage honesty matters.
+  if (latest && prev && latest.bucket > prev.bucket) {
     const rows = await ctx.db.selectAll<Row>(
       "launch_snapshots",
       `select=address,hour_bucket,captured_at,effective_fee_bps`
@@ -1019,11 +1056,20 @@ async function getTokenLogos(ctx: Ctx, args: Args) {
   // is fetched, only from Hookit's fixed thumbnail host, size-capped
   // and magic-byte sniffed (SVG rejected). Returned as a data URL so
   // the browser never contacts Hookit/IPFS and no storage is needed.
-  const logos = await Promise.all(addresses.map(async (address) => {
+  // Total response budget: 60 max-size logos would otherwise be a
+  // ~20 MB unauthenticated response. Thumbnails are normally a few
+  // KB; anything past the budget keeps its monogram this round.
+  let budget = 3_000_000;
+  const fetchLogo = async (address: string) => {
     const cid = cidByAddress.get(address) ?? "";
-    if (!cid) return { address, url: null };
+    // Never interpolate an unvalidated DB value into the upstream
+    // URL path (path traversal on the thumbnail host if a row is
+    // ever poisoned); refresh already stores extractCid() output.
+    if (!cid || !isCid(cid)) return { address, url: null };
     const hit = logoCache.get(cid);
     if (hit && Date.now() - hit.at < LOGO_CACHE_TTL_MS) {
+      if (hit.url.length > budget) return { address, url: null };
+      budget -= hit.url.length;
       return { address, url: hit.url };
     }
     try {
@@ -1050,45 +1096,153 @@ async function getTokenLogos(ctx: Ctx, args: Args) {
         const oldest = logoCache.keys().next().value;
         if (oldest) logoCache.delete(oldest);
       }
+      if (url.length > budget) return { address, url: null };
+      budget -= url.length;
       logoCache.set(cid, { url, at: Date.now() });
       return { address, url };
     } catch {
       return { address, url: null };
     }
-  }));
+  };
+  const logos: { address: string; url: string | null }[] = [];
+  for (let i = 0; i < addresses.length; i += 10) {
+    logos.push(...await Promise.all(addresses.slice(i, i + 10).map(fetchLogo)));
+  }
   return { logos };
 }
 
 // ------------------------------------------------------------ auth + account
 
 const PRIVY_APP_ID = "cmy2swlfr00wy0gjs0oxfizzs";
-function b64u(x:string){return Uint8Array.from(atob(x.replace(/-/g,"+").replace(/_/g,"/").padEnd(Math.ceil(x.length/4)*4,"=")),c=>c.charCodeAt(0));}
-async function verifyPrivy(token:string){
-  const [h,p,sig]=token.split("."); if(!h||!p||!sig) throw new Error("Invalid sign-in.");
-  const header=JSON.parse(new TextDecoder().decode(b64u(h)));
-  const payload=JSON.parse(new TextDecoder().decode(b64u(p)));
-  if(payload.aud!==PRIVY_APP_ID||payload.iss!=="privy.io"||!payload.sub||payload.exp*1000<Date.now()) throw new Error("Invalid sign-in.");
-  const jwks:any=await (await fetch(`https://auth.privy.io/api/v1/apps/${PRIVY_APP_ID}/jwks.json`)).json();
-  const jwk=jwks.keys?.find((k:any)=>k.kid===header.kid); if(!jwk) throw new Error("Invalid sign-in.");
-  const key=await crypto.subtle.importKey("jwk",jwk,{name:"ECDSA",namedCurve:"P-256"},false,["verify"]);
-  const ok=await crypto.subtle.verify({name:"ECDSA",hash:"SHA-256"},key,b64u(sig),new TextEncoder().encode(`${h}.${p}`));
-  if(!ok) throw new Error("Invalid sign-in.");
-  return String(payload.sub);
+function privyAppId(env: Env): string {
+  // Staging may point at its own Privy app; never accept a malformed
+  // id into the JWKS URL path.
+  const fromEnv = typeof env.PRIVY_APP_ID === "string" ? env.PRIVY_APP_ID.trim() : "";
+  return /^[A-Za-z0-9_-]{8,64}$/.test(fromEnv) ? fromEnv : PRIVY_APP_ID;
 }
-async function privyLogin(ctx:Ctx,args:Args){
-  const did=await verifyPrivy(String(args.accessToken??""));
-  const rows=await ctx.db.select<any>("privy_identities",`select=*&did=eq.${encodeURIComponent(did)}`);
-  const password=crypto.randomUUID()+crypto.randomUUID();
-  let email:string;
-  if(rows[0]){email=String(rows[0].email);await ctx.db.adminSetPassword(String(rows[0].user_id),password);}
-  else{
-    const hash=[...new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(did)))].map(x=>x.toString(16).padStart(2,"0")).join("");
-    email=`privy+${hash.slice(0,32)}@inksentinel.xyz`;
-    const userId=await ctx.db.adminCreateUser(email,password);
-    await ctx.db.insert("privy_identities",[{did,user_id:userId,email}]);
+function b64u(x: string): Uint8Array {
+  if (!/^[A-Za-z0-9_-]+$/.test(x)) throw new Error("Invalid sign-in.");
+  try {
+    return Uint8Array.from(
+      atob(x.replace(/-/g, "+").replace(/_/g, "/")
+        .padEnd(Math.ceil(x.length / 4) * 4, "=")),
+      (c) => c.charCodeAt(0),
+    );
+  } catch { throw new Error("Invalid sign-in."); }
+}
+// JWKS cache per app id: an unauthenticated login attempt must not
+// force an upstream fetch every time. Unknown kid forces one
+// refetch (key rotation), still bounded by the login rate limit.
+const jwksCache = new Map<string, { keys: Row[]; at: number }>();
+async function privyJwks(appId: string, force = false): Promise<Row[]> {
+  const hit = jwksCache.get(appId);
+  if (!force && hit && Date.now() - hit.at < 5 * 60_000) return hit.keys;
+  let data: Row | null = null;
+  try {
+    const res = await fetch(
+      `https://auth.privy.io/api/v1/apps/${appId}/jwks.json`,
+      { signal: AbortSignal.timeout(5_000) },
+    );
+    if (!res.ok) throw new Error("Invalid sign-in.");
+    data = await res.json() as Row;
+  } catch { throw new Error("Invalid sign-in."); }
+  const keys = Array.isArray(data?.keys) ? data.keys as Row[] : [];
+  if (!keys.length) throw new Error("Invalid sign-in.");
+  jwksCache.set(appId, { keys, at: Date.now() });
+  return keys;
+}
+/** Verify a Privy access token: ES256 only, exact iss/aud, bounded
+ *  sub, mandatory exp (a missing exp previously compared as NaN and
+ *  passed), iat/nbf sanity, signature against Privy's JWKS. */
+export async function verifyPrivy(token: string, appId: string = PRIVY_APP_ID): Promise<string> {
+  const invalid = () => { throw new Error("Invalid sign-in."); };
+  if (typeof token !== "string" || token.length === 0 || token.length > 8192) invalid();
+  const parts = token.split(".");
+  if (parts.length !== 3) invalid();
+  const [h, p, sig] = parts as [string, string, string];
+  let header: Row, payload: Row;
+  try {
+    header = JSON.parse(new TextDecoder().decode(b64u(h))) as Row;
+    payload = JSON.parse(new TextDecoder().decode(b64u(p))) as Row;
+  } catch { invalid(); }
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (header!.alg !== "ES256" || typeof header!.kid !== "string"
+      || header!.kid.length === 0 || header!.kid.length > 128) invalid();
+  if (payload!.iss !== "privy.io" || payload!.aud !== appId) invalid();
+  if (typeof payload!.sub !== "string" || payload!.sub.length > 256
+      || !/^did:[A-Za-z0-9:._-]+$/.test(payload!.sub)) invalid();
+  if (typeof payload!.exp !== "number" || !Number.isFinite(payload!.exp)
+      || payload!.exp <= nowSec) invalid();
+  if (payload!.iat != null && (typeof payload!.iat !== "number"
+      || !Number.isFinite(payload!.iat) || payload!.iat > nowSec + 60
+      || payload!.exp - payload!.iat > 24 * 3600)) invalid();
+  if (payload!.nbf != null && (typeof payload!.nbf !== "number"
+      || !Number.isFinite(payload!.nbf) || payload!.nbf > nowSec + 60)) invalid();
+  const signature = b64u(sig);
+  if (signature.length !== 64) invalid();
+  let keys = await privyJwks(appId);
+  let jwk = keys.find((k) => k.kid === header!.kid);
+  if (!jwk) {
+    keys = await privyJwks(appId, true);
+    jwk = keys.find((k) => k.kid === header!.kid);
   }
-  const result=await ctx.db.signIn(email,password);
-  return {sessionToken:result.accessToken,email:"Privy account"};
+  if (!jwk || jwk.kty !== "EC" || jwk.crv !== "P-256") invalid();
+  let ok = false;
+  try {
+    const key = await crypto.subtle.importKey(
+      "jwk", jwk as JsonWebKey,
+      { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"],
+    );
+    ok = await crypto.subtle.verify(
+      { name: "ECDSA", hash: "SHA-256" }, key, signature as BufferSource,
+      new TextEncoder().encode(`${h}.${p}`),
+    );
+  } catch { invalid(); }
+  if (!ok) invalid();
+  return payload!.sub as string;
+}
+// Concurrent logins for the same DID share one password rotation +
+// sign-in; racing rotations otherwise invalidate each other's
+// freshly minted password and one tab fails sign-in.
+const privyLoginInFlight = new Map<string, Promise<{ sessionToken: string; email: string }>>();
+async function privyLogin(ctx: Ctx, args: Args) {
+  const did = await verifyPrivy(String(args.accessToken ?? ""), privyAppId(ctx.env));
+  const inFlight = privyLoginInFlight.get(did);
+  if (inFlight) return inFlight;
+  const run = (async () => {
+    const password = crypto.randomUUID() + crypto.randomUUID();
+    const lookup = () => ctx.db.select<Row>(
+      "privy_identities", `select=*&${eq("did", did)}`,
+    );
+    let rows = await lookup();
+    let email: string;
+    if (rows[0]) {
+      email = String(rows[0].email);
+      await ctx.db.adminSetPassword(String(rows[0].user_id), password);
+    } else {
+      const hash = [...new Uint8Array(await crypto.subtle.digest(
+        "SHA-256", new TextEncoder().encode(did),
+      ))].map((x) => x.toString(16).padStart(2, "0")).join("");
+      email = `privy+${hash.slice(0, 32)}@inksentinel.xyz`;
+      try {
+        const userId = await ctx.db.adminCreateUser(email, password);
+        await ctx.db.insert("privy_identities", [{ did, user_id: userId, email }]);
+      } catch {
+        // Lost a first-login race (or the deterministic email was
+        // pre-registered): proceed only if an identity row now
+        // exists for this DID; a squatted email with no identity
+        // row stays a generic failure, never an account takeover.
+        rows = await lookup();
+        if (!rows[0]) throw new Error("Account setup failed.");
+        email = String(rows[0].email);
+        await ctx.db.adminSetPassword(String(rows[0].user_id), password);
+      }
+    }
+    const result = await ctx.db.signIn(email, password);
+    return { sessionToken: result.accessToken, email: "Privy account" };
+  })();
+  privyLoginInFlight.set(did, run);
+  try { return await run; } finally { privyLoginInFlight.delete(did); }
 }
 async function signOut(ctx: Ctx) {
   if (ctx.sessionToken) await ctx.db.signOut(ctx.sessionToken);
@@ -1266,6 +1420,9 @@ async function toggleWatch(ctx: Ctx, args: Args) {
       },
     );
   } else {
+    if (await countRows(ctx, "watches", "address", eq("user_id", user.id)) >= MAX_WATCH_ROWS) {
+      throw new Error("Watchlist limit reached. Remove a launch first.");
+    }
     await ctx.db.insert("watches", {
       user_id: user.id, address, watched: watch, note: "", added_at_ms: nowMs,
     });
@@ -1277,9 +1434,26 @@ async function setWatchNote(ctx: Ctx, args: Args) {
   const user = requireUser(ctx);
   const address = cleanAddress(args.address);
   const note = String(args.note ?? "").slice(0, 2000);
-  await ctx.db.upsert("watches", {
-    user_id: user.id, address, watched: true, note, added_at_ms: Date.now(),
-  }, "user_id,address");
+  const existing = await ctx.db.select<Row>(
+    "watches",
+    `select=*&${eq("user_id", user.id)}&${eq("address", address)}`,
+  );
+  if (existing[0]) {
+    // Note edits must not silently re-watch or reset the alert
+    // backfill window (added_at_ms).
+    await ctx.db.patch(
+      "watches",
+      `${eq("user_id", user.id)}&${eq("address", address)}`,
+      { note },
+    );
+  } else {
+    if (await countRows(ctx, "watches", "address", eq("user_id", user.id)) >= MAX_WATCH_ROWS) {
+      throw new Error("Watchlist limit reached. Remove a launch first.");
+    }
+    await ctx.db.insert("watches", {
+      user_id: user.id, address, watched: true, note, added_at_ms: Date.now(),
+    });
+  }
   return { address, note };
 }
 
@@ -1556,6 +1730,10 @@ async function saveAlertRule(ctx: Ctx, args: Args) {
     `select=*&${eq("user_id", user.id)}&${eq("address", address)}`,
   );
   const existing = existingRows[0] ? mapRule(existingRows[0]) : null;
+  if (!existing
+      && await countRows(ctx, "alert_rules", "address", eq("user_id", user.id)) >= MAX_ALERT_RULES) {
+    throw new Error("Alert rule limit reached. Delete a rule first.");
+  }
   if (!existing) {
     await ctx.db.insert("alert_rules", {
       user_id: user.id, address, preset, config,
@@ -1568,13 +1746,13 @@ async function saveAlertRule(ctx: Ctx, args: Args) {
     const pauses = [
       ...existing.pauses,
       { from: existing.deletedAt, to: nowSec, mode: "global" as const },
-    ];
+    ].slice(-MAX_RULE_REVISIONS);
     await ctx.db.patch(
       "alert_rules",
       `${eq("user_id", user.id)}&${eq("address", address)}`,
       {
         preset, config,
-        revisions: [...existing.revisions, { from: nowSec, config }],
+        revisions: [...existing.revisions, { from: nowSec, config }].slice(-MAX_RULE_REVISIONS),
         active: true, paused_at: null, pauses, deleted_at: null,
         created_at: nowSec, updated_at: nowSec,
       },
@@ -1586,7 +1764,7 @@ async function saveAlertRule(ctx: Ctx, args: Args) {
       `${eq("user_id", user.id)}&${eq("address", address)}`,
       {
         preset, config,
-        revisions: [...existing.revisions, { from: nowSec, config }],
+        revisions: [...existing.revisions, { from: nowSec, config }].slice(-MAX_RULE_REVISIONS),
         active: !remainsPaused,
         paused_at: remainsPaused ? existing.pausedAt : null,
         deleted_at: null, updated_at: nowSec,
@@ -1694,7 +1872,7 @@ async function testAlertRule(ctx: Ctx, args: Args) {
 async function markAlertsRead(ctx: Ctx, args: Args) {
   const user = requireUser(ctx);
   const keys = Array.isArray(args.keys)
-    ? args.keys.map((k: unknown) => String(k).slice(0, 200)).slice(0, 500)
+    ? [...new Set(args.keys.map((k: unknown) => String(k).slice(0, 200)))].slice(0, 500)
     : [];
   if (keys.length === 0) return { marked: 0 };
   const nowSec = Math.floor(Date.now() / 1000);
@@ -1703,6 +1881,19 @@ async function markAlertsRead(ctx: Ctx, args: Args) {
     keys.map((event_key) => ({ user_id: user.id, event_key, read_at: nowSec })),
     "user_id,event_key",
   );
+  // Bound read-state storage like saved reports: keep the newest
+  // MAX_ALERT_READS rows, prune only the excess page.
+  const excessRows = await ctx.db.select<Row>(
+    "alert_reads",
+    `select=event_key&${eq("user_id", user.id)}`
+      + `&order=read_at.desc,event_key.desc&limit=1000&offset=${MAX_ALERT_READS}`,
+  );
+  if (excessRows.length) {
+    await ctx.db.delete(
+      "alert_reads",
+      `${eq("user_id", user.id)}&${inList("event_key", excessRows.map((r) => String(r.event_key)))}`,
+    );
+  }
   return { marked: keys.length };
 }
 
@@ -1899,7 +2090,12 @@ async function enqueueAlertOutbox(
 
 // ------------------------------------------------------------ dispatch
 
-const HANDLERS: Record<string, (ctx: Ctx, args: Args) => Promise<unknown>> = {
+// Map, not a plain object: HANDLERS["constructor"] on an object
+// literal resolves through Object.prototype to the Object function,
+// and calling it returned ctx itself -- env secrets, the Db
+// service-role key and the session token -- to any unauthenticated
+// caller. A Map has no inherited keys.
+const HANDLERS = new Map<string, (ctx: Ctx, args: Args) => Promise<unknown>>(Object.entries({
   resolveAddress,
   getBoard,
   getLaunch,
@@ -1934,24 +2130,81 @@ const HANDLERS: Record<string, (ctx: Ctx, args: Args) => Promise<unknown>> = {
   getTokenLogos,
   getSentinelPro: (ctx) => getSentinelPro(ctx),
   tokenAdminTransition,
-};
+}));
+
+// Isolate-local fixed-window rate limits. Not a global bound
+// (Cloudflare runs many isolates); pair with a Cloudflare
+// rate-limit rule on /actions for enforcement. Still stops
+// single-source hammering of auth, workflow dispatch, upstream
+// logo fetches and private writes from one isolate's view.
+const RATE_LIMITS = new Map<string, { limit: number; windowMs: number }>([
+  ["privyLogin", { limit: 20, windowMs: 5 * 60_000 }],
+  ["refreshLaunches", { limit: 10, windowMs: 60_000 }],
+  ["getTokenLogos", { limit: 90, windowMs: 60_000 }],
+  ["tokenAdminTransition", { limit: 30, windowMs: 60_000 }],
+  ["deleteMyData", { limit: 5, windowMs: 60 * 60_000 }],
+  ["exportMyData", { limit: 20, windowMs: 60 * 60_000 }],
+]);
+const WRITE_ACTIONS = new Set([
+  "toggleWatch", "setWatchNote", "setAlertPrefs", "saveAlertRule",
+  "setAlertRulePaused", "deleteAlertRule", "testAlertRule",
+  "markAlertsRead", "saveReport", "deleteReport",
+]);
+const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+function checkRateLimit(action: string, key: string): void {
+  const rule = RATE_LIMITS.get(action)
+    ?? (WRITE_ACTIONS.has(action)
+      ? { limit: 180, windowMs: 60_000 }
+      : { limit: 600, windowMs: 60_000 });
+  const now = Date.now();
+  if (rateBuckets.size > 10_000) {
+    for (const [k, v] of rateBuckets) if (v.resetAt <= now) rateBuckets.delete(k);
+  }
+  const bucketKey = `${action}:${key}`;
+  const bucket = rateBuckets.get(bucketKey);
+  if (!bucket || bucket.resetAt <= now) {
+    rateBuckets.set(bucketKey, { count: 1, resetAt: now + rule.windowMs });
+    return;
+  }
+  bucket.count++;
+  if (bucket.count > rule.limit) {
+    throw new Error("Too many requests. Try again shortly.");
+  }
+}
 
 export async function dispatch(
   env: Env,
   action: string,
   args: Args,
+  meta: { clientIp?: string } = {},
 ): Promise<unknown> {
-  const handler = HANDLERS[action];
-  if (!handler) throw new Error(`Unknown action: ${action}`);
+  const handler = HANDLERS.get(action);
+  if (!handler) throw new Error("Unknown action.");
+  const clientIp = typeof meta.clientIp === "string" && meta.clientIp.length <= 64
+    ? meta.clientIp : "unknown";
+  // Sensitive unauthenticated actions are limited by IP before any
+  // session verification or upstream call.
+  if (action === "privyLogin" || action === "refreshLaunches"
+      || action === "getTokenLogos") {
+    checkRateLimit(action, `ip:${clientIp}`);
+  }
   const db = new Db(env);
-  const sessionToken = typeof args.sessionToken === "string"
-    ? args.sessionToken
-    : null;
+  const rawToken = typeof args.sessionToken === "string" ? args.sessionToken : null;
+  // Only JWT-shaped tokens reach Supabase Auth; anything else is an
+  // invalid session, not a header to forward upstream.
+  const sessionToken = rawToken
+    && rawToken.length <= 4096
+    && /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(rawToken)
+    ? rawToken : null;
   let user: AuthUser | null = null;
-  let sessionInvalid = false;
+  let sessionInvalid = rawToken != null && sessionToken == null;
   if (sessionToken) {
     user = await db.verifyUser(sessionToken);
     sessionInvalid = user == null;
+  }
+  if (!(action === "privyLogin" || action === "refreshLaunches"
+      || action === "getTokenLogos")) {
+    checkRateLimit(action, user ? `user:${user.id}` : `ip:${clientIp}`);
   }
   const ctx: Ctx = { env, db, user, sessionInvalid, sessionToken };
   return handler(ctx, args);

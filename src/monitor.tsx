@@ -268,14 +268,14 @@ export function ReportButtons({ address, ticker, canSave, onToast, menu = false 
   return (
     <div>
       <div className={menu ? "flex flex-col" : "flex flex-wrap gap-2"}>
-        <button type="button" disabled={busy} onClick={() => copy.mutate()} className={item} role={menu ? "menuitem" : undefined}>
+        <button type="button" aria-disabled={busy || undefined} onClick={() => { if (!busy) copy.mutate(); }} className={item}>
           <Copy className="h-4 w-4" aria-hidden /> {copy.isPending ? "Building…" : "Copy report"}
         </button>
-        <button type="button" disabled={busy} onClick={() => download.mutate()} className={item} role={menu ? "menuitem" : undefined}>
+        <button type="button" aria-disabled={busy || undefined} onClick={() => { if (!busy) download.mutate(); }} className={item}>
           <Download className="h-4 w-4" aria-hidden /> {download.isPending ? "Building…" : "Download .md"}
         </button>
         {canSave && (
-          <button type="button" disabled={busy} onClick={() => save.mutate()} className={item} role={menu ? "menuitem" : undefined}>
+          <button type="button" aria-disabled={busy || undefined} onClick={() => { if (!busy) save.mutate(); }} className={item}>
             <FileText className="h-4 w-4" aria-hidden /> {save.isPending ? "Saving…" : "Save report"}
           </button>
         )}
@@ -1238,7 +1238,7 @@ export function AlertsPage({ onOpen, onScan, onToast }: {
                       {(["today", "unread", "priority"] as const).map((f) => (
                         <button key={f} type="button" aria-pressed={filter === f}
                           onClick={() => setFilter(f)}
-                          className={`min-h-9 rounded-full px-3.5 text-[13px] font-medium capitalize transition-colors duration-150 ${
+                          className={`min-h-11 rounded-full px-3.5 text-[13px] font-medium capitalize transition-colors duration-150 ${
                             filter === f
                               ? "bg-[var(--solid-bg)] text-[var(--solid-fg)]"
                               : "text-[var(--dim)] hover:text-[var(--text)]"}`}>
@@ -1729,7 +1729,7 @@ export function RadarPage({ onOpen }: { onOpen: (address: string) => void }) {
         <div role="group" aria-label="Filter signals" className="flex flex-wrap gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-1">
           {["all", "launch", "warning", "critical", "reduced"].map((f) => (
             <button key={f} type="button" aria-pressed={filter === f} onClick={() => setFilter(f)}
-              className={`inline-flex min-h-9 items-center gap-1.5 rounded-lg px-3 text-sm font-medium transition-colors duration-150 ${filter === f ? "bg-[var(--solid-bg)] text-[var(--solid-fg)]" : "text-[var(--dim)] hover:bg-[var(--surface)] hover:text-[var(--text)]"}`}>
+              className={`inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3 text-sm font-medium transition-colors duration-150 ${filter === f ? "bg-[var(--solid-bg)] text-[var(--solid-fg)]" : "text-[var(--dim)] hover:bg-[var(--surface)] hover:text-[var(--text)]"}`}>
               {label[f]}
               <span className={`font-mono text-[11px] ${filter === f ? "opacity-70" : "text-[var(--faint)]"}`}>{count(f)}</span>
             </button>
@@ -1750,7 +1750,7 @@ export function RadarPage({ onOpen }: { onOpen: (address: string) => void }) {
       )}
       {radar.error && (
         <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 text-sm text-[var(--dim)]">
-          Radar could not load. <button className="font-medium text-[var(--purple-text)] underline" onClick={() => void radar.refetch()}>Retry</button>
+          Radar could not load. <button type="button" className="inline-flex min-h-11 items-center font-medium text-[var(--purple-text)] underline" onClick={() => void radar.refetch()}>Retry</button>
         </div>
       )}
       {radar.data && (
@@ -1766,7 +1766,7 @@ export function RadarPage({ onOpen }: { onOpen: (address: string) => void }) {
                 ))}
               </ul>
             </div>
-            <svg viewBox="0 0 300 300" className="mx-auto w-full max-w-[340px] sm:max-w-[420px]" role="img" aria-label={`${plotted.length} plotted signals`}>
+            <svg viewBox="0 0 300 300" className="mx-auto w-full max-w-[340px] sm:max-w-[420px]" role="group" aria-label={`${plotted.length} plotted signals. The activity feed lists the same signals as buttons.`}>
               <defs>
                 <linearGradient id="radar-sweep" x1="0" y1="1" x2="0" y2="0">
                   <stop offset="0%" stopColor="var(--purple-text)" stopOpacity="0" />
@@ -1798,7 +1798,8 @@ export function RadarPage({ onOpen }: { onOpen: (address: string) => void }) {
                 return (
                   <g key={s.id} className="radar-dot" tabIndex={0} role="button" aria-label={s.title} aria-pressed={isSel}
                     opacity={sel && !isSel ? 0.55 : 1}
-                    onClick={() => setSelected(s.id)} onKeyDown={(e) => e.key === "Enter" && setSelected(s.id)}>
+                    onClick={() => setSelected(s.id)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSelected(s.id); } }}>
+                    <circle cx={cx} cy={cy} r="22" fill="transparent" />
                     {isSel && <circle className="radar-halo" cx={cx} cy={cy} r="11" fill="none" stroke={color[s.category] ?? color.info} strokeWidth="1.5" />}
                     {isSel && <circle cx={cx} cy={cy} r="11.5" fill="none" stroke={color[s.category] ?? color.info} strokeWidth="1.5" />}
                     <circle className="radar-dot-core" cx={cx} cy={cy} r={isSel ? 8 : 6.5}
@@ -1829,7 +1830,7 @@ export function RadarPage({ onOpen }: { onOpen: (address: string) => void }) {
                   </dl>
                 )}
                 <div className="mt-3 flex flex-wrap gap-2">
-                  {sel.address && <button className={btnDark} onClick={() => onOpen(sel.address)}>View token</button>}
+                  {sel.address && <button type="button" className={btnDark} onClick={() => onOpen(sel.address)}>View token</button>}
                   {sel.txHash && <a className={btnOutline} href={`https://explorer.inkonchain.com/tx/${sel.txHash}`} target="_blank" rel="noreferrer">Ink explorer</a>}
                   <a className={btnGhost} href="#alerts">Create alert</a>
                 </div>

@@ -43,8 +43,10 @@ function validatePool(raw: unknown): PoolInput | null {
   for (const key of STRING_KEYS) {
     const value = src[key];
     if (value == null) continue;
-    if (typeof value !== "string" || value.length > 20_000) return null;
-    pool[key] = value;
+    if (typeof value !== "string") return null;
+    // An over-long creator string truncates; it must not delete the
+    // launch from the board and every count derived from it.
+    pool[key] = value.slice(0, 20_000);
   }
   for (const key of NUMERIC_KEYS) {
     const value = src[key];
@@ -52,7 +54,10 @@ function validatePool(raw: unknown): PoolInput | null {
     if (typeof value !== "number" || !Number.isFinite(value)) return null;
     pool[key] = value;
   }
-  for (const key of ["evolve", "evolveDao", "velocityFee", "gatedBuy"] as const) {
+  // launchedByAgent belongs here: omitting it silently dropped the
+  // agent flag for 421 live launches (2026-12-27 feed).
+  for (const key of ["evolve", "evolveDao", "velocityFee", "gatedBuy",
+    "launchedByAgent"] as const) {
     const value = src[key];
     if (value == null) continue;
     if (typeof value !== "boolean") return null;
@@ -73,7 +78,13 @@ function validatePool(raw: unknown): PoolInput | null {
   if (src.modules && typeof src.modules === "object" && !Array.isArray(src.modules)) {
     pool.modules = src.modules;
   }
-  if (src.bondingPhase != null) pool.bondingPhase = src.bondingPhase;
+  // Bonding phase is a scalar in every observed feed; an object or
+  // array here is malformed evidence, dropped rather than persisted.
+  if (typeof src.bondingPhase === "string"
+      || typeof src.bondingPhase === "number"
+      || typeof src.bondingPhase === "boolean") {
+    pool.bondingPhase = src.bondingPhase;
+  }
 
   const p = pool as PoolInput;
   p.hookTaxBps = reportedFee(p.hookTaxBps);
@@ -82,7 +93,29 @@ function validatePool(raw: unknown): PoolInput | null {
     "priceEth", "floorValue", "volume1h"] as const) {
     if ((p[key] ?? 0) < 0) p[key] = null;
   }
+  // Absurd magnitudes are upstream glitches, not depth: a trillion
+  // dollar pool on Ink would otherwise score as maximally deep on
+  // its first print, before the discontinuity guard has a prior
+  // level to judge it against. Unknown (floored) is the honest read.
+  for (const key of ["liquidity", "marketCap", "volume24h", "volume1h",
+    "floorValue"] as const) {
+    if ((p[key] ?? 0) > 1e12) p[key] = null;
+  }
+  if ((p.trades24h ?? 0) > 1e9) p.trades24h = null;
   if (p.trades24h != null && !Number.isInteger(p.trades24h)) p.trades24h = null;
+  // Percent changes cannot fall below -100%; a drawdown is never
+  // positive. Out-of-range values are unknown, not calm.
+  for (const key of ["change24h", "change1h"] as const) {
+    if (p[key] != null && (p[key]! < -100 || p[key]! > 1e7)) p[key] = null;
+  }
+  if (p.drawdown6h != null && (p.drawdown6h > 0 || p.drawdown6h < -100)) {
+    p.drawdown6h = null;
+  }
+  if (p.marketCount != null
+      && (!Number.isInteger(p.marketCount) || p.marketCount < 1
+        || p.marketCount > 100)) {
+    p.marketCount = null;
+  }
   const address = (p.contractAddress ?? p.id ?? "").trim().toLowerCase();
   if (!isEvmAddress(address)) return null;
   return p;
@@ -112,6 +145,7 @@ export function validateFeed(data: unknown): Feed {
   return {
     pools,
     ethUsd: typeof feed.ethUsd === "number" && Number.isFinite(feed.ethUsd)
+      && feed.ethUsd > 0 && feed.ethUsd < 1e7
       ? feed.ethUsd : undefined,
     rawCount: feed.pools.length,
     dropped,
@@ -162,6 +196,28 @@ function cappedJson(value: unknown, fallback: unknown): unknown {
   } catch {
     return fallback;
   }
+}
+
+/**
+ * Snapshot-history query for the liquidity guard. Dense coverage
+ * for the last 48 buckets (acceptance/cumulative windows), plus a
+ * sparse anchor every 6 buckets back to the 14-day retention edge:
+ * with only 48h of history, a sparse-cadence inflated level that
+ * never met acceptance became verified by window expiry once the
+ * prior stable level aged out of the fetch, not by proof. The
+ * read-side overlay (14 days) masked it on display, but the stored
+ * score/band/sort read as verified. Columns are the slim set the
+ * guard actually judges (liquidity/market/activity/coverage), so
+ * the wider window costs less than the old select=* 48h fetch.
+ */
+export function historyQuery(bucket: number): string {
+  const anchors: number[] = [];
+  for (let b = bucket - 54; b >= bucket - 330; b -= 6) anchors.push(b);
+  return "select=address,hour_bucket,captured_at,market_cap,liquidity,"
+    + "volume24h,trades24h,coverage"
+    + `&or=(and(hour_bucket.gte.${bucket - 48},hour_bucket.lt.${bucket}),`
+    + `hour_bucket.in.(${anchors.join(",")}))`
+    + "&order=hour_bucket.asc";
 }
 
 export interface PublishPayload {

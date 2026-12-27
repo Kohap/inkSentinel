@@ -13,7 +13,7 @@
 import { readFileSync } from "node:fs";
 import { hourBucket, type SnapshotPoint } from "../shared/monitor";
 import {
-  assertPublishGuards, buildPublishPayload, validateFeed,
+  assertPublishGuards, buildPublishPayload, historyQuery, validateFeed,
   type ExistingBoard,
 } from "./refresh-lib";
 
@@ -82,8 +82,10 @@ function toPoint(r: Record<string, unknown>): SnapshotPoint {
     name: String(r.name ?? ""),
     ticker: String(r.ticker ?? ""),
     creator: String(r.creator ?? ""),
-    score: Number(r.score),
-    band: r.band as SnapshotPoint["band"],
+    // History rows are slim (guard columns only); score/band/fee/
+    // hooks default rather than reading as NaN/undefined.
+    score: Number(r.score ?? 0),
+    band: (r.band ?? "caution") as SnapshotPoint["band"],
     marketCap: Number(r.market_cap ?? 0),
     liquidity: Number(r.liquidity ?? 0),
     volume24h: Number(r.volume24h ?? 0),
@@ -120,11 +122,10 @@ async function main(): Promise<void> {
     const [boardRows, metaRows, historyRows] = await Promise.all([
       selectAll(env, "launches", "select=volume24h,trades24h,coverage"),
       selectAll(env, "meta", "select=key,value"),
-      selectAll(
-        env, "launch_snapshots",
-        `select=*&hour_bucket=gte.${bucket - 48}&hour_bucket=lt.${bucket}`
-          + "&order=hour_bucket.asc",
-      ),
+      // Dense 48h + sparse anchors to the retention edge, slim
+      // guard columns (see historyQuery): an unaccepted inflated
+      // level must not become verified by history-window expiry.
+      selectAll(env, "launch_snapshots", historyQuery(bucket)),
     ]);
     const meta = new Map(metaRows.map((r) => [String(r.key), String(r.value)]));
     existing = {
@@ -167,6 +168,16 @@ async function main(): Promise<void> {
 
   if (dryRun) return;
   if (!env) throw new Error("Supabase env missing for publish.");
+  // Monotonic guard: workflow concurrency serialises GitHub runs,
+  // but a manual/local run can race one. Never let an older fetch
+  // overwrite (or stale-delete) a newer published snapshot.
+  const currentMeta = await selectAll(env, "meta", "select=key,value&key=eq.fetchedAt");
+  const publishedAt = Number(currentMeta[0]?.value ?? 0);
+  if (publishedAt > nowSec) {
+    throw new Error(
+      `A newer snapshot (${publishedAt}) is already published; refusing to overwrite it with this older fetch (${nowSec}).`,
+    );
+  }
   // Publish in small batches: one 8MB+ RPC body is rejected by PostgREST.
   const upsert = async (table: string, rows: Record<string, unknown>[], conflict: string) => {
     for (let i = 0; i < rows.length; i += 200) {
@@ -177,9 +188,14 @@ async function main(): Promise<void> {
       });
     }
   };
+  // Order matters because batches are not atomic (observed live
+  // 2026-12-27: board mixed new launches with the previous
+  // publication identity/audit counts): board first, stale rows
+  // out, snapshots next, and meta — the publication identity —
+  // only once everything it describes is actually published. A
+  // crash mid-publish then leaves an honestly stale label, never
+  // a fresh label on a half-written board.
   await upsert("launches", payload.launches, "address");
-  await upsert("launch_snapshots", payload.snapshots, "address,hour_bucket");
-  await upsert("meta", Object.entries(payload.meta).map(([key, value]) => ({ key, value })), "key");
   const keep = new Set(payload.launches.map((r) => String(r.address)));
   const stale = (await selectAll(env, "launches", "select=address"))
     .map((r) => String(r.address)).filter((a) => !keep.has(a));
@@ -189,6 +205,8 @@ async function main(): Promise<void> {
       method: "DELETE", headers: { ...restHeaders(env), prefer: "return=minimal" },
     });
   }
+  await upsert("launch_snapshots", payload.snapshots, "address,hour_bucket");
+  await upsert("meta", Object.entries(payload.meta).map(([key, value]) => ({ key, value })), "key");
   await fetchJson(`${env.url}/rest/v1/launch_snapshots?hour_bucket=lt.${payload.bucket - 24 * 14 + 1}`, {
     method: "DELETE", headers: { ...restHeaders(env), prefer: "return=minimal" },
   });

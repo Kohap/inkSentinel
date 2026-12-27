@@ -1086,9 +1086,11 @@ describe("cumulative liquidity rise guard (2026-12-27 audit residual)", () => {
     expect(liquidityStability(outside).unstable).toBe(false);
   });
 
-  test("coverage-insufficient point breaks the ramp (known bypass, unchanged)", () => {
+  test("coverage-insufficient intermediate no longer breaks the ramp", () => {
     const points = seq([[100_000, 40], [140_000, 38], [196_000, 20]]);
     points[1] = { ...points[1]!, coverage: "insufficient" };
-    expect(liquidityStability(points).unstable).toBe(false);
+    const stability = liquidityStability(points);
+    expect(stability.unstable).toBe(true);
+    expect(stability.effectiveLiquidity).toBe(140_000);
   });
 });

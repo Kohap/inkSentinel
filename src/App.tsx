@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SafeAreaTopScrim, useSpaceViewer } from "./spaceShim";
 import { actionFields } from "./fieldsShim";
@@ -8,22 +8,32 @@ import {
   ArrowUpDown, ChevronDown, OctagonAlert, RefreshCw, ShieldAlert, ShieldCheck, SlidersHorizontal, Star,
   TriangleAlert, X,
 } from "lucide-react";
-import {
-  Bar, BarChart, CartesianGrid, Cell, LabelList, ResponsiveContainer,
-  Tooltip, XAxis, YAxis,
-} from "recharts";
 import type { Actions } from "./contract";
 import { api, type ApiResponse } from "./api";
 import { Drop, InkFooter, InkHeader, type Route } from "./InkShell";
 import { HeroArt, ScannerArt } from "./artwork";
 import { HeroMotion, MOTION_KIT } from "./motion";
 import "./Preview.css";
-import {
-  AlertsPage, RadarPage, CreatorPassport, HookMonitorPanel, ReportButtons, TimelineSection,
-} from "./monitor";
+// Monitor/alerts/radar/report UI (incl. recharts timelines) and the
+// Pro panel load on demand: none of it is needed for first paint, and
+// together they were most of the initial mobile bundle.
+const AlertsPage = lazy(() => import("./monitor").then((m) => ({ default: m.AlertsPage })));
+const RadarPage = lazy(() => import("./monitor").then((m) => ({ default: m.RadarPage })));
+const CreatorPassport = lazy(() => import("./monitor").then((m) => ({ default: m.CreatorPassport })));
+const HookMonitorPanel = lazy(() => import("./monitor").then((m) => ({ default: m.HookMonitorPanel })));
+const ReportButtons = lazy(() => import("./monitor").then((m) => ({ default: m.ReportButtons })));
+const TimelineSection = lazy(() => import("./monitor").then((m) => ({ default: m.TimelineSection })));
+const RiskDistributionChart = lazy(() => import("./chart").then((m) => ({ default: m.RiskDistributionChart })));
+const LazyFallback = ({ label }: { label: string }) => (
+  <p role="status" className="py-6 text-center text-sm text-[var(--dim)]">{label}</p>
+);
 import { TokenLogo } from "./logo";
-import { SentinelProPanel } from "./pro";
-import { AccountMenu, SignInDialog } from "./account";
+const SentinelProPanel = lazy(() => import("./pro").then((m) => ({ default: m.SentinelProPanel })));
+import { AccountMenu } from "./account";
+// Privy (wallet/email auth SDK) loads only when sign-in is requested;
+// guests and session-token holders never download it. Once loaded it
+// stays mounted so the Privy modal survives the dialog closing.
+const SignInDialog = lazy(() => import("./privyBridge").then((m) => ({ default: m.SignInDialog })));
 // Shared with the scorer so rows, drawer and breakdown floor age the
 // same way against the same snapshot clock (predeploy review).
 import { ageLabel, ageShort } from "../shared/age";
@@ -237,87 +247,6 @@ function Change({ value }: { value: number }) {
   );
 }
 
-/* ------------------------------------------------ risk distribution */
-
-type BandDatum = { band: Band; label: string; range: string; count: number; pct: number; valueLabel: string };
-
-function RiskTooltip({ active, payload }: { active?: boolean; payload?: { payload: BandDatum }[] }) {
-  const datum = payload?.[0]?.payload;
-  if (!active || !datum) return null;
-  return (
-    <div role="status" className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 shadow-[0_8px_24px_rgba(0,0,0,0.08)]">
-      <p className="flex items-center gap-2 text-sm font-medium">
-        <span aria-hidden className="h-1.5 w-1.5 rounded-full" style={{ background: BAND_COLOR[datum.band] }} />
-        {datum.label}
-        <span className="font-mono text-xs text-[var(--faint)]">{datum.range}</span>
-      </p>
-      <p className="mt-0.5 font-mono text-sm text-[var(--dim)]">
-        {datum.count.toLocaleString()} launches · {datum.pct.toFixed(1)}%
-      </p>
-      <p className="mt-1 text-xs text-[var(--faint)]">Select the bar to filter the table.</p>
-    </div>
-  );
-}
-
-function RiskDistributionChart({ stats, band, onPick }: {
-  stats: Board["stats"] | undefined;
-  band: "all" | Band;
-  onPick: (band: "all" | Band) => void;
-}) {
-  const data: BandDatum[] = (Object.keys(BAND_LABEL) as Band[]).map((b) => {
-    const count = stats?.bandCounts[b] ?? 0;
-    const pct = stats && stats.pools > 0 ? (count / stats.pools) * 100 : 0;
-    return {
-      band: b, label: BAND_LABEL[b], range: BAND_RANGE[b], count, pct,
-      valueLabel: `${count.toLocaleString()} · ${pct.toFixed(1)}%`,
-    };
-  });
-  const selected = data.find((d) => d.band === band);
-  const toggle = (b: Band) => onPick(band === b ? "all" : b);
-  return (
-    <div className="px-5 pb-5 pt-3">
-      <figure
-        aria-label={`Risk distribution across ${stats ? stats.pools.toLocaleString() : 0} tracked launches: ${data
-          .map((d) => `${d.label} ${d.count.toLocaleString()}, ${d.pct.toFixed(1)} percent`).join("; ")}.`}
-        className="[&_.recharts-bar-rectangle]:cursor-pointer [&_.recharts-wrapper:focus]:outline-none [&_.recharts-surface:focus]:outline-none"
-      >
-        <ResponsiveContainer width="100%" height={196}>
-          <BarChart data={data} layout="vertical" accessibilityLayer
-            margin={{ top: 4, right: 88, bottom: 0, left: 4 }}
-            onClick={(state) => {
-              const datum = (state as { activePayload?: { payload: BandDatum }[] } | null)
-                ?.activePayload?.[0]?.payload;
-              if (datum) toggle(datum.band);
-            }}>
-            <CartesianGrid horizontal={false} stroke="var(--border)" />
-            <XAxis type="number" domain={[0, "dataMax"]}
-              tickFormatter={(v: number) => v.toLocaleString()}
-              tick={{ fill: "var(--faint)", fontSize: 11, fontFamily: "var(--font-mono)" }}
-              axisLine={{ stroke: "var(--border)" }} tickLine={false} />
-            <YAxis type="category" dataKey="label" width={84}
-              tick={{ fill: "var(--dim)", fontSize: 13 }} axisLine={false} tickLine={false} />
-            <Tooltip content={<RiskTooltip />} cursor={{ fill: "var(--chart-cursor)" }} isAnimationActive={false} />
-            <Bar dataKey="count" barSize={22} radius={[0, 4, 4, 0]} isAnimationActive={false}>
-              {data.map((d) => (
-                <Cell key={d.band}
-                  fill={band === d.band ? "var(--purple)" : "var(--border-strong)"}
-                  fillOpacity={band === "all" || band === d.band ? 1 : 0.4} />
-              ))}
-              <LabelList dataKey="valueLabel" position="right"
-                style={{ fill: "var(--dim)", fontSize: 12, fontFamily: "var(--font-mono)" }} />
-            </Bar>
-          </BarChart>
-        </ResponsiveContainer>
-      </figure>
-      <p aria-live="polite" className="mt-2 border-t border-[var(--border)] pt-3 text-xs leading-relaxed text-[var(--faint)]">
-        {selected
-          ? <>Filtering by <span className="font-medium text-[var(--text)]">{selected.label}</span>, {selected.count.toLocaleString()} launches ({selected.pct.toFixed(1)}%). Select it again to clear.</>
-          : "Linear from zero; labels carry the exact count and share. The index is descriptive, not a probability of loss."}
-      </p>
-    </div>
-  );
-}
-
 /* ------------------------------------------------ shared depth comparison */
 
 function ExitEstimateView({ launch, compact = false }: { launch: Launch; compact?: boolean }) {
@@ -373,8 +302,8 @@ function useStarAttach(watched: boolean) {
   return { attaching, trigger };
 }
 
-function LaunchRow({ launch, asOf, showWatch, selected = false, priority = false, onOpen, onToggleWatch }: {
-  launch: Launch; asOf: number; rank?: number; showWatch: boolean; selected?: boolean; priority?: boolean;
+function LaunchRow({ launch, asOf, showWatch, selected = false, priority = false, watchBusy = false, onOpen, onToggleWatch }: {
+  launch: Launch; asOf: number; rank?: number; showWatch: boolean; selected?: boolean; priority?: boolean; watchBusy?: boolean;
   onOpen: () => void; onToggleWatch: () => void;
 }) {
   const changeUnknown = launch.unknowns.includes("24h change");
@@ -422,7 +351,7 @@ function LaunchRow({ launch, asOf, showWatch, selected = false, priority = false
         <span aria-hidden />
       </button>
       {showWatch && (
-        <button type="button" onClick={() => { star.trigger(); onToggleWatch(); }}
+        <button type="button" aria-disabled={watchBusy || undefined} onClick={() => { if (watchBusy) return; star.trigger(); onToggleWatch(); }}
           aria-label={launch.watched ? `Remove ${launch.ticker} from watchlist (note is kept)` : `Add ${launch.ticker} to watchlist`}
           aria-pressed={launch.watched || star.attaching}
           data-attaching={star.attaching || undefined}
@@ -490,7 +419,7 @@ const DETAIL_TABS: [DetailTab, string][] = [
   ["timeline", "Timeline"], ["creator", "Creator"],
 ];
 
-function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatch, onClose, onToggleFull, onToggleWatch, onOpen, onCreator, onAlerts, onToast }: {
+function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatch, watchBusy = false, onClose, onToggleFull, onToggleWatch, onOpen, onCreator, onAlerts, onToast }: {
   address: string;
   /** Full-page analysis mode (shareable via analysis=full); same mounted
    *  component, so tab, note draft and scroll survive the switch. */
@@ -503,6 +432,7 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
   showWatch: boolean;
   onClose: () => void;
   onToggleFull: () => void;
+  watchBusy?: boolean;
   onToggleWatch: (watch: boolean) => void;
   onOpen: (address: string) => void;
   onCreator: (creator: string) => void;
@@ -720,7 +650,7 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
               {launch && (
                 <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-xs text-[var(--dim)]">
                   <button type="button" aria-label="Copy contract address"
-                    className="inline-flex min-h-8 items-center gap-1 underline decoration-dotted"
+                    className="inline-flex min-h-11 items-center gap-1 underline decoration-dotted"
                     onClick={() => {
                       void navigator.clipboard?.writeText(launch.address)
                         .then(() => setCopied(true)).catch(() => setCopied(false));
@@ -738,7 +668,7 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
               )}
             </div>
             {launch && showWatch && (
-              <button type="button" onClick={() => { detailStar.trigger(); onToggleWatch(!launch.watched); }}
+              <button type="button" aria-disabled={watchBusy || undefined} onClick={() => { if (watchBusy) return; detailStar.trigger(); onToggleWatch(!launch.watched); }}
                 aria-pressed={launch.watched || detailStar.attaching}
                 data-attaching={detailStar.attaching || undefined}
                 aria-label={launch.watched ? `Remove ${launch.ticker} from watchlist (note is kept)` : `Watch ${launch.ticker}`}
@@ -1044,7 +974,7 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
               {tab === "timeline" && (
               <div key={`timeline-${address}`} role="tabpanel" id="detail-panel-timeline"
                 aria-labelledby="detail-tab-timeline" className="detail-panel">
-              <TimelineSection detail={d} onOpen={requestOpen} />
+              <Suspense fallback={<LazyFallback label="Loading timeline…" />}><TimelineSection detail={d} onOpen={requestOpen} /></Suspense>
               </div>
               )}
 
@@ -1135,11 +1065,11 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
                     rows={3}
                     className="flex w-full resize-y rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-4 py-3 text-sm outline-none placeholder:text-[var(--faint)] focus:border-[var(--purple)]"
                   />
-                  {dirty && (
-                    <button type="button" disabled={saveNote.isPending}
-                      onClick={() => saveNote.mutate(noteDraft ?? "")}
+                  {(dirty || saveNote.isPending || saveNote.isSuccess) && (
+                    <button type="button" aria-disabled={saveNote.isPending || !dirty || undefined}
+                      onClick={() => { if (!saveNote.isPending && dirty) saveNote.mutate(noteDraft ?? ""); }}
                       className={`${btnDark} mt-3`}>
-                      {saveNote.isPending ? "Saving…" : "Save note"}
+                      {saveNote.isPending ? "Saving…" : dirty ? "Save note" : "Note saved"}
                     </button>
                   )}
                   {saveNote.isError && <p role="alert" className="mt-2 text-sm text-[var(--red)]">Note could not be saved. Your draft is kept.</p>}
@@ -1172,7 +1102,7 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
                     <p className="break-all">
                       Contract{" "}
                       <button type="button"
-                        className="inline-flex min-h-8 items-center gap-1 underline decoration-dotted"
+                        className="inline-flex min-h-11 items-center gap-1 underline decoration-dotted"
                         aria-label="Copy contract address"
                         onClick={() => {
                           void navigator.clipboard?.writeText(launch.address)
@@ -1228,7 +1158,7 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
                 Open on Hookit <ExternalLink className="h-4 w-4" aria-hidden />
               </a>
               {showWatch && (
-                <button type="button" onClick={() => { footerStar.trigger(); onToggleWatch(!launch.watched); }}
+                <button type="button" aria-disabled={watchBusy || undefined} onClick={() => { if (watchBusy) return; footerStar.trigger(); onToggleWatch(!launch.watched); }}
                   aria-pressed={launch.watched || footerStar.attaching}
                   data-attaching={footerStar.attaching || undefined}
                   aria-label={launch.watched ? `Remove ${launch.ticker} from watchlist (note is kept)` : `Watch ${launch.ticker}`}
@@ -1244,15 +1174,17 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
               </button>
               <span className="relative shrink-0">
                 <button ref={overflowBtn} type="button" onClick={() => setOverflowOpen(!overflowOpen)}
-                  aria-haspopup="menu" aria-expanded={overflowOpen} aria-label="More actions: share report"
+                  aria-expanded={overflowOpen} aria-label="More actions: share report"
                   className={`${btnOutline} px-3`}>
                   <MoreHorizontal className="h-5 w-5" aria-hidden />
                 </button>
                 {overflowOpen && (
-                  <div ref={overflowRef} role="menu" aria-label="Share report"
+                  <div ref={overflowRef} aria-label="Share report"
                     className="detail-panel absolute bottom-full left-0 z-10 mb-2 w-60 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2 shadow-[0_16px_40px_rgba(13,13,16,0.16)] max-sm:left-auto max-sm:right-0">
-                    <ReportButtons address={launch.address} ticker={launch.ticker}
-                      canSave={owner} onToast={onToast} menu />
+                    <Suspense fallback={<LazyFallback label="Loading report actions…" />}>
+                      <ReportButtons address={launch.address} ticker={launch.ticker}
+                        canSave={owner} onToast={onToast} menu />
+                    </Suspense>
                   </div>
                 )}
               </span>
@@ -1764,7 +1696,7 @@ function TokenPage({ onScan }: { onScan: () => void }) {
           Token not launched yet, no contract address exists.
         </p>
       </div>
-      <SentinelProPanel state="pending-launch" />
+      <Suspense fallback={<LazyFallback label="Loading Sentinel Pro…" />}><SentinelProPanel state="pending-launch" /></Suspense>
       <Panel>
         <PanelHeader title="Where the money goes" description="Three streams, none of them touching the scoring code." />
         <div className="space-y-3 px-5 pb-5 pt-3 text-sm leading-relaxed text-[var(--dim)]">
@@ -1908,7 +1840,7 @@ function CookieNotice({ onPrivacy, hidden = false }: { onPrivacy: () => void; hi
         InkSentinel sets no advertising or analytics cookies. Your watchlist and
         notes are private to your account.{" "}
         <button type="button" onClick={onPrivacy}
-          className="min-h-8 font-medium text-[var(--purple-deep)] underline decoration-[var(--purple-line)] underline-offset-2 hover:decoration-[var(--purple)]">
+          className="min-h-11 font-medium text-[var(--purple-deep)] underline decoration-[var(--purple-line)] underline-offset-2 hover:decoration-[var(--purple)]">
           Privacy policy
         </button>
       </p>
@@ -1992,7 +1924,8 @@ function parseRoute(): RouteState {
   const raw = window.location.hash.replace(/^#\/?/, "");
   const [path = "", query = ""] = raw.split("?");
   const params = new URLSearchParams(query);
-  const page = ALIASES[path.toLowerCase()] ?? "notfound";
+  const aliasKey = path.toLowerCase();
+  const page = Object.hasOwn(ALIASES, aliasKey) ? ALIASES[aliasKey]! : "notfound";
   const bandParam = params.get("band") ?? "all";
   const viewParam = params.get("view") ?? (params.has("new") ? "new" : "all");
   const sortParam = params.get("sort") ?? "volume";
@@ -2057,7 +1990,10 @@ export function App() {
   const [route, setRoute] = useState<RouteState>(() => parseRoute());
   const [toast, setToast] = useState<string | null>(null);
   const [signInOpen, setSignInOpen] = useState(false);
+  const [signInLoaded, setSignInLoaded] = useState(false);
+  const openSignIn = () => { setSignInLoaded(true); setSignInOpen(true); };
   const [passport, setPassport] = useState<string | null>(null);
+  const [statsOpen, setStatsOpen] = useState(false);
   const toastTimer = useRef<number | undefined>(undefined);
   const tokenPushed = useRef(false);
   const expandedPushed = useRef(false);
@@ -2223,22 +2159,30 @@ export function App() {
     mutationFn: () => api.refreshLaunches({}),
     onSuccess: (r) => {
       if (r.outcome === "updated") showToast(`Board updated: ${r.count.toLocaleString()} launches rescored.`);
-      else if (r.outcome === "already-current") showToast("Already current: the last update was under a minute ago.");
+      else if (r.outcome === "already-current") showToast("Already current: no refresh is due yet.");
       else showToast("Refresh failed.");
     },
     onError: () => showToast("Refresh failed."),
     onSettled: invalidate,
   });
+  // Per-address in-flight guard: a double-tap on a star must not fire
+  // two toggles computed from the same stale watched value.
+  const [watchPending, setWatchPending] = useState<ReadonlySet<string>>(new Set());
   const toggleWatch = useMutation({
     mutationFn: (args: { address: string; watch: boolean }) => api.toggleWatch(args),
     onSuccess: (r) => showToast(r.watched
       ? "Added to your watchlist."
       : "Removed from your watchlist. Your note is kept."),
     onError: () => showToast("Watchlist change failed. Try again."),
-    onSettled: invalidate,
+    onSettled: (_r, _e, args) => {
+      setWatchPending((prev) => { const next = new Set(prev); next.delete(args.address); return next; });
+      invalidate();
+    },
   });
   const requestToggleWatch = (address: string, watch: boolean) => {
-    if (!hasAccount) { setSignInOpen(true); return; }
+    if (!hasAccount) { openSignIn(); return; }
+    if (watchPending.has(address)) return;
+    setWatchPending((prev) => new Set(prev).add(address));
     toggleWatch.mutate({ address, watch });
   };
 
@@ -2366,7 +2310,7 @@ export function App() {
         Skip to content
       </a>
       <InkHeader current={route.page === "notfound" ? "overview" : route.page} go={go}
-        account={<AccountMenu go={go} onToast={showToast} onSignIn={() => setSignInOpen(true)} />} />
+        account={<AccountMenu go={go} onToast={showToast} onSignIn={openSignIn} />} />
 
       <main id="content" tabIndex={-1}
         className="mx-auto max-w-[1280px] space-y-6 px-4 pt-4 pb-4 outline-none sm:px-7">
@@ -2374,9 +2318,9 @@ export function App() {
           <section role="region" aria-label="Choose address role" className="flex flex-wrap items-center gap-3"
             ref={choiceRef}>
             <p role="status">{shortAddr(choice)} matches both a launch and a creator.</p>
-            <button className={btnOutline} onClick={() => openContract(choice)}>Open launch</button>
-            <button className={btnOutline} onClick={() => creatorSearch(choice)}>Show creator launches</button>
-            <button className={btnGhost} onClick={() => setChoice(null)}>Cancel</button>
+            <button type="button" className={btnOutline} onClick={() => openContract(choice)}>Open launch</button>
+            <button type="button" className={btnOutline} onClick={() => creatorSearch(choice)}>Show creator launches</button>
+            <button type="button" className={btnGhost} onClick={() => setChoice(null)}>Cancel</button>
           </section>
         )}
         <div key={route.page} className="page-enter space-y-6">
@@ -2401,9 +2345,11 @@ export function App() {
             <WeightsPage onScan={() => go("scanner")} onToken={() => go("token")}
               version={stats?.scoringVersion ?? "2.1.0"} />
           )}
-          {route.page === "monitor" && (<RadarPage onOpen={openLaunch} />)}
+          {route.page === "monitor" && (<Suspense fallback={<LazyFallback label="Loading monitor…" />}><RadarPage onOpen={openLaunch} /></Suspense>)}
           {route.page === "alerts" && (
-            <AlertsPage onOpen={openLaunch} onScan={() => go("scanner")} onToast={showToast} />
+            <Suspense fallback={<LazyFallback label="Loading alerts…" />}>
+              <AlertsPage onOpen={openLaunch} onScan={() => go("scanner")} onToast={showToast} />
+            </Suspense>
           )}
           {route.page === "notfound" && (
             <div className="mx-auto max-w-lg py-16 text-center">
@@ -2503,7 +2449,7 @@ export function App() {
                       {route.search ? <> for “{route.search}”</> : ""}
                       {route.band !== "all" ? <> in {BAND_LABEL[route.band]}</> : ""}.
                     </span>
-                    <button type="button" className="min-h-9 font-medium text-[var(--purple-deep)]"
+                    <button type="button" className="min-h-11 font-medium text-[var(--purple-deep)]"
                       onClick={() => navigate({ search: "", band: "all", view: "all", pageIndex: 0 }, { replace: true })}>
                       Clear filters
                     </button>
@@ -2586,7 +2532,7 @@ export function App() {
                 <div aria-busy={board.isFetching}>
                   {data?.launches.map((launch, index) => (
                     <LaunchRow key={launch.address} launch={launch} asOf={stats?.fetchedAt ?? 0}
-                      showWatch priority={index < 8} selected={route.token === launch.address}
+                      showWatch priority={index < 8} selected={route.token === launch.address} watchBusy={watchPending.has(launch.address)}
                       onOpen={() => openLaunch(launch.address)}
                       onToggleWatch={() => requestToggleWatch(launch.address, !launch.watched)} />
                   ))}
@@ -2614,11 +2560,12 @@ export function App() {
                   {hasAccount ? " Watchlist stars and notes are private to your account." : ""}
                 </p>
 
-                <details className="group mt-10 border-t border-[var(--border)] pt-2">
+                <details className="group mt-10 border-t border-[var(--border)] pt-2" onToggle={(e) => { if ((e.target as HTMLDetailsElement).open) setStatsOpen(true); }}>
                   <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 text-[15px] font-semibold [&::-webkit-details-marker]:hidden">
                     Chain stats, risk distribution and serial creators
                     <ChevronDown className="h-4 w-4 shrink-0 text-[var(--dim)] transition-transform duration-150 group-open:rotate-180" aria-hidden />
                   </summary>
+                  {statsOpen && (
                   <div className="space-y-6 pb-4 pt-3">
                     <section aria-label="Chain stats"
                       className="grid grid-cols-2 overflow-hidden rounded-xl border border-[var(--border)] lg:grid-cols-4">
@@ -2646,11 +2593,11 @@ export function App() {
                           action={route.band !== "all" ? (
                             <button type="button" onClick={() => pickBand("all")}
                               aria-label="Clear band filter"
-                              className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-[var(--purple)] bg-[var(--purple-soft)] px-2.5 py-0.5 font-mono text-[11px] font-medium text-[var(--purple-deep)]">
+                              className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-[var(--purple)] bg-[var(--purple-soft)] px-2.5 py-0.5 font-mono text-[11px] font-medium text-[var(--purple-deep)]">
                               {BAND_LABEL[route.band]} <X className="h-3.5 w-3.5" aria-hidden />
                             </button>
                           ) : undefined} />
-                        <RiskDistributionChart stats={stats} band={route.band} onPick={pickBand} />
+                        <Suspense fallback={<div className="px-5 py-10 text-center text-sm text-[var(--dim)]" role="status">Loading chart…</div>}><RiskDistributionChart stats={stats} band={route.band} onPick={pickBand} /></Suspense>
                       </Panel>
                       <div className="space-y-6">
                         <div>
@@ -2716,8 +2663,9 @@ export function App() {
                         </div>
                       </div>
                     </div>
-                    <HookMonitorPanel onOpen={openLaunch} />
+                    <Suspense fallback={<LazyFallback label="Loading hook monitor…" />}><HookMonitorPanel onOpen={openLaunch} /></Suspense>
                   </div>
+                  )}
                 </details>
               </div>
             </div>
@@ -2735,6 +2683,7 @@ export function App() {
           snapshotAt={stats?.fetchedAt ?? 0}
           hasAccount={hasAccount}
           showWatch
+          watchBusy={watchPending.has(route.token)}
           onClose={closeLaunch}
           onToggleFull={toggleFullAnalysis}
           onToggleWatch={(watch) => requestToggleWatch(route.token ?? "", watch)}
@@ -2746,6 +2695,7 @@ export function App() {
       )}
 
       {passport && (
+        <Suspense fallback={<LazyFallback label="Loading creator passport…" />}>
         <CreatorPassport
           address={passport}
           onClose={() => setPassport(null)}
@@ -2755,10 +2705,19 @@ export function App() {
             navigate({ page: "scanner", search: creator, band: "all", view: "all", pageIndex: 0, token: null, fullAnalysis: false });
           }}
         />
+        </Suspense>
       )}
 
       <CookieNotice hidden={Boolean(route.token) || Boolean(passport)} onPrivacy={() => go("privacy")} />
-      <SignInDialog open={signInOpen} onClose={() => setSignInOpen(false)} onToast={showToast} />
+      {signInLoaded && (
+        <Suspense fallback={signInOpen ? (
+          <div role="dialog" aria-modal="true" aria-label="Sign in" className="fixed inset-0 z-[70] flex items-center justify-center bg-black/30 p-4">
+            <p role="status" className="rounded-2xl bg-[var(--surface)] px-6 py-5 text-sm text-[var(--dim)]">Loading sign-in…</p>
+          </div>
+        ) : null}>
+          <SignInDialog open={signInOpen} onClose={() => setSignInOpen(false)} onToast={showToast} />
+        </Suspense>
+      )}
 
       {toast && (
         <div role="status" className="toast-in fixed bottom-safe-offset-6 left-1/2 z-[60] flex max-w-[92vw] -translate-x-1/2 items-center gap-2 rounded-full bg-[var(--solid-bg)] px-4 py-2.5 text-sm font-medium text-[var(--solid-fg)] shadow-[0_12px_32px_rgba(0,0,0,0.18)]">
@@ -2767,7 +2726,7 @@ export function App() {
             : <CircleCheck className="h-4 w-4 shrink-0" aria-hidden />}
           <span className="min-w-0">{toast}</span>
           <button type="button" aria-label="Dismiss" onClick={() => setToast(null)}
-            className="ml-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full opacity-70 transition-opacity duration-150 hover:opacity-100">
+            className="ml-1 flex h-11 w-11 shrink-0 items-center justify-center rounded-full opacity-70 transition-opacity duration-150 hover:opacity-100">
             <X className="h-3.5 w-3.5" aria-hidden />
           </button>
         </div>

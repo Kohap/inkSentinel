@@ -25,25 +25,41 @@ export interface AuthUser {
 }
 
 export class Db {
-  private base: string;
-  private serviceKey: string;
-  private anonKey: string;
+  // ECMAScript #private, not TS-private: TS-private fields are
+  // enumerable own properties and serialize with JSON.stringify,
+  // which once put the service-role key in an API response.
+  #base: string;
+  #serviceKey: string;
+  #anonKey: string;
 
   constructor(env: Env) {
-    this.base = (env.SUPABASE_URL ?? "").replace(/\/$/, "");
-    this.serviceKey = env.SUPABASE_SERVICE_ROLE_KEY ?? "";
-    this.anonKey = env.SUPABASE_ANON_KEY ?? "";
-    if (!this.base || !this.serviceKey || !this.anonKey) {
+    const rawBase = (env.SUPABASE_URL ?? "").replace(/\/$/, "");
+    this.#serviceKey = env.SUPABASE_SERVICE_ROLE_KEY ?? "";
+    this.#anonKey = env.SUPABASE_ANON_KEY ?? "";
+    if (!rawBase || !this.#serviceKey || !this.#anonKey) {
       throw new Error(
         "Server is not configured: set SUPABASE_URL, SUPABASE_ANON_KEY and SUPABASE_SERVICE_ROLE_KEY in Cloudflare Pages secrets.",
       );
     }
+    // The service-role key is sent to this origin on every call:
+    // refuse plaintext or credentialed URLs so a misconfigured env
+    // cannot leak it over http or to a lookalike host shape.
+    let parsed: URL;
+    try { parsed = new URL(rawBase); } catch {
+      throw new Error("Server is not configured: SUPABASE_URL is not a valid URL.");
+    }
+    const local = ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname);
+    if ((parsed.protocol !== "https:" && !(local && parsed.protocol === "http:"))
+        || parsed.username || parsed.password || parsed.search || parsed.hash) {
+      throw new Error("Server is not configured: SUPABASE_URL must be an https origin.");
+    }
+    this.#base = rawBase;
   }
 
   private headers(extra: Record<string, string> = {}): Record<string, string> {
     return {
-      apikey: this.serviceKey,
-      authorization: `Bearer ${this.serviceKey}`,
+      apikey: this.#serviceKey,
+      authorization: `Bearer ${this.#serviceKey}`,
       "content-type": "application/json",
       ...extra,
     };
@@ -53,7 +69,7 @@ export class Db {
     path: string,
     init: RequestInit = {},
   ): Promise<unknown> {
-    const res = await fetch(`${this.base}${path}`, {
+    const res = await fetch(`${this.#base}${path}`, {
       ...init,
       signal: AbortSignal.timeout(20_000),
       headers: { ...this.headers(), ...(init.headers ?? {}) },
@@ -66,11 +82,10 @@ export class Db {
       data = null;
     }
     if (!res.ok) {
-      const message = data && typeof data === "object"
-        && typeof (data as { message?: unknown }).message === "string"
-        ? (data as { message: string }).message
-        : `Database request failed (${res.status}).`;
-      throw new Error(message);
+      // Never forward the PostgREST message: it carries schema,
+      // constraint and sometimes row detail to unauthenticated
+      // callers of public actions.
+      throw new Error("Database request failed.");
     }
     return data;
   }
@@ -102,13 +117,13 @@ export class Db {
     table: string,
     query: string,
   ): Promise<{ rows: T[]; total: number }> {
-    const res = await fetch(`${this.base}/rest/v1/${table}?${query}`, {
+    const res = await fetch(`${this.#base}/rest/v1/${table}?${query}`, {
       signal: AbortSignal.timeout(20_000),
       headers: { ...this.headers(), prefer: "count=exact" },
     });
     const data = await res.json().catch(() => null) as T[] | null;
     if (!res.ok || !Array.isArray(data)) {
-      throw new Error(`Database request failed (${res.status}).`);
+      throw new Error("Database request failed.");
     }
     const range = res.headers.get("content-range") ?? "";
     const total = Number(range.split("/")[1] ?? data.length);
@@ -171,11 +186,11 @@ export class Db {
     init: RequestInit = {},
     bearer?: string,
   ): Promise<{ status: number; data: Record<string, unknown> | null }> {
-    const res = await fetch(`${this.base}/auth/v1${path}`, {
+    const res = await fetch(`${this.#base}/auth/v1${path}`, {
       ...init,
       signal: AbortSignal.timeout(20_000),
       headers: {
-        apikey: this.anonKey,
+        apikey: this.#anonKey,
         "content-type": "application/json",
         ...(bearer ? { authorization: `Bearer ${bearer}` } : {}),
         ...(init.headers ?? {}),
@@ -215,13 +230,13 @@ export class Db {
   }
 
   async adminCreateUser(email: string, password: string): Promise<string> {
-    const res = await fetch(`${this.base}/auth/v1/admin/users`, {method:"POST",signal:AbortSignal.timeout(20000),headers:this.headers(),body:JSON.stringify({email,password,email_confirm:true})});
+    const res = await fetch(`${this.#base}/auth/v1/admin/users`, {method:"POST",signal:AbortSignal.timeout(20000),headers:this.headers(),body:JSON.stringify({email,password,email_confirm:true})});
     const data:any=await res.json().catch(()=>null);
     if(!res.ok||!data?.id) throw new Error("Account setup failed.");
     return String(data.id);
   }
   async adminSetPassword(userId: string, password: string): Promise<void> {
-    const res = await fetch(`${this.base}/auth/v1/admin/users/${userId}`, {method:"PUT",signal:AbortSignal.timeout(20000),headers:this.headers(),body:JSON.stringify({password})});
+    const res = await fetch(`${this.#base}/auth/v1/admin/users/${encodeURIComponent(userId)}`, {method:"PUT",signal:AbortSignal.timeout(20000),headers:this.headers(),body:JSON.stringify({password})});
     if(!res.ok) throw new Error("Account setup failed.");
   }
   async signOut(accessToken: string): Promise<void> {
@@ -232,12 +247,12 @@ export class Db {
   /** Admin delete (service role): removes the Auth user; private
    *  rows cascade via foreign keys. */
   async deleteUser(userId: string): Promise<void> {
-    const res = await fetch(`${this.base}/auth/v1/admin/users/${userId}`, {
+    const res = await fetch(`${this.#base}/auth/v1/admin/users/${encodeURIComponent(userId)}`, {
       method: "DELETE",
       signal: AbortSignal.timeout(20_000),
       headers: {
-        apikey: this.serviceKey,
-        authorization: `Bearer ${this.serviceKey}`,
+        apikey: this.#serviceKey,
+        authorization: `Bearer ${this.#serviceKey}`,
       },
     });
     if (!res.ok && res.status !== 404) {
@@ -251,6 +266,6 @@ export function eq(column: string, value: string | number | boolean): string {
 }
 
 export function inList(column: string, values: string[]): string {
-  const list = values.map((v) => `"${v.replace(/"/g, "")}"`).join(",");
+  const list = values.map((v) => `"${v.replace(/["\\]/g, "")}"`).join(",");
   return `${column}=in.(${encodeURIComponent(list)})`;
 }

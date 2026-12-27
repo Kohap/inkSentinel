@@ -25,6 +25,13 @@
 //   are denominated in HKT and converted to USD, not ETH/USD exit
 //   depth. Charging more than the published +3 quote points for that
 //   would be a weight change and needs a new scoring version.
+// - 2026-12-27 staging audit (weights and version unchanged; scores
+//   move only where evidence was previously misread): bare social
+//   handles/domains normalise instead of scoring as absent, fees
+//   above the assumed 9% cap score as heavy instead of unknown,
+//   rail/quote casing cannot reclassify a pool, a future launch
+//   time is unknown age, and floor-value credit requires the
+//   backed-floor module.
 
 import { ageDetail } from "./age";
 
@@ -139,24 +146,41 @@ export function isEvmAddress(raw: string | undefined | null): boolean {
   return EVM_RE.test((raw ?? "").trim().toLowerCase());
 }
 
-/** Only http(s) self-reported links may be stored or scored. */
+const HOSTNAME_RE = /^(?=.{4,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
+
+/** Only http(s) self-reported links may be stored or scored. A bare
+ *  domain ("example.com", "t.me/foo" — 109 + most telegram fields in
+ *  the 2026-12-27 live feed) is the same link without its scheme,
+ *  not an absent link, so it is normalised instead of penalised.
+ *  Single labels and free text stay absent. Embedded credentials
+ *  are stripped: they are never part of a public link. */
 export function safeStoredUrl(raw: string | undefined | null): string {
   const value = (raw ?? "").trim().slice(0, 300);
-  if (!value) return "";
+  if (!value || /\s/.test(value)) return "";
+  const candidate = /^[a-z][a-z0-9+.-]*:/i.test(value) ? value : `https://${value}`;
   try {
-    const url = new URL(value);
-    return url.protocol === "https:" || url.protocol === "http:" ? url.href : "";
+    const url = new URL(candidate);
+    if (url.protocol !== "https:" && url.protocol !== "http:") return "";
+    if (!HOSTNAME_RE.test(url.hostname)) return "";
+    url.username = "";
+    url.password = "";
+    return url.href;
   } catch {
     return "";
   }
 }
 
-const HANDLE_RE = /^@[A-Za-z0-9_]{1,30}$/;
-/** Normalise a Twitter/X field to a stored URL or @handle, else "". */
+const HANDLE_RE = /^@\s*([A-Za-z0-9_]{1,30})$/;
+const BARE_HANDLE_RE = /^[A-Za-z0-9_]{1,30}$/;
+/** Normalise a Twitter/X field to a stored URL or @handle, else "".
+ *  Bare handles (147 in the 2026-12-27 live feed) and scheme-less
+ *  x.com paths are the same link, not an absent one. */
 export function normalizeTwitter(raw: string | undefined | null): string {
   const value = (raw ?? "").trim().slice(0, 300);
   if (!value) return "";
-  if (HANDLE_RE.test(value)) return value;
+  const handle = HANDLE_RE.exec(value);
+  if (handle) return `@${handle[1]}`;
+  if (BARE_HANDLE_RE.test(value)) return `@${value}`;
   const url = safeStoredUrl(value);
   if (url) {
     try {
@@ -174,9 +198,17 @@ function num(v: number | null | undefined): number | null {
   return typeof v === "number" && Number.isFinite(v) ? v : null;
 }
 
-// Outer bound for reported Master hook / Evolve fees only. Never a total trade fee.
+// Outer bound for reported Master hook / Evolve fees only. Never a
+// total trade fee. The bound is 100%, not the 9% hook-tax cap seen
+// live: dynamic-fee modules already report ranges up to 1000 bps
+// (2026-12-27 feed), and a fee above an assumed cap is a heavy fee
+// to score, not missing evidence to floor as "not reported".
+// Fractional bps are rounded rather than voiding the whole fee.
 export function reportedFee(value: number | null | undefined): number | null {
-  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 900 ? value : null;
+  return typeof value === "number" && Number.isFinite(value)
+    && value >= 0 && value <= 10_000
+    ? Math.round(value)
+    : null;
 }
 
 const usd = (n: number) =>
@@ -207,11 +239,16 @@ export function scorePool(
   const vol = num(pool.volume24h);
   const trades = num(pool.trades24h);
   const launchedAt = num(pool.launchedAt);
-  const required: (keyof Hooks)[] = pool.rail === "classic"
+  // Rail and quote labels are compared case-insensitively: a feed
+  // casing change ("hkt", "Classic") must not reclassify a pool as
+  // exotic-pair / unknown-hooks. Display keeps the reported label.
+  const rail = (pool.rail ?? "").trim().toLowerCase();
+  const quoteKey = (pool.quoteAsset ?? "").trim().toUpperCase();
+  const required: (keyof Hooks)[] = rail === "classic"
     ? ["antiSnipe", "antiMev", "backedFloor", "customHook"]
     : Object.keys(EMPTY_HOOKS) as (keyof Hooks)[];
   const hooksKnown = required.every((key) => typeof pool.hooks?.[key] === "boolean")
-    && (pool.rail === "master" || pool.rail === "classic");
+    && (rail === "master" || rail === "classic");
   const hooks: Hooks = { ...EMPTY_HOOKS, ...(pool.hooks ?? {}) };
 
   add("Launchpad baseline", 30, "All launches start with the same published baseline.");
@@ -228,9 +265,16 @@ export function scorePool(
     // the HKT price; exiting means selling into HKT first, then HKT
     // into its own pool. The points are the published v2.1.0 tiers
     // either way; the scope must not read as ETH/USD exit depth.
-    add("Liquidity depth", liqPts, (pool.quoteAsset ?? "").trim() === "HKT"
+    // Multi-market launches (11 live): Hookit's figure is sometimes
+    // one market's slice (FDV/5 at 5 markets) and sometimes the
+    // aggregate, with no scope field to tell them apart, so the
+    // detail must not present it as all-market depth either way.
+    const marketNote = (pool.marketCount ?? 1) > 1
+      ? ` Reported across ${Math.trunc(pool.marketCount ?? 1)} markets; Hookit does not state whether this is one market's slice or the aggregate.`
+      : "";
+    add("Liquidity depth", liqPts, (quoteKey === "HKT"
       ? `${usd(liq)} of HKT-denominated pool liquidity, converted to USD at the HKT price. Not ETH/USD exit depth: a sale exits into HKT first.`
-      : `${usd(liq)} of pool liquidity.`);
+      : `${usd(liq)} of pool liquidity.`) + marketNote);
     if (liq < 1_000) flags.push("Thin liquidity under $1k");
     else if (liq < 3_000) flags.push("Thin liquidity");
   }
@@ -271,10 +315,15 @@ export function scorePool(
     add("24h trades", tradePts, `${trades} trades in the last 24 hours.`);
   }
 
-  // Age
-  if (launchedAt == null || launchedAt <= 0) {
+  // Age. A launch time in the future (or in milliseconds, which
+  // reads as far-future seconds) is bad evidence, not a brand-new
+  // launch: it takes the unknown penalty, never the new-launch tier
+  // and never survival credit. One hour of clock skew is tolerated.
+  if (launchedAt == null || launchedAt <= 0 || launchedAt > nowSec + 3600) {
     unknowns.push("launch time");
-    add("Age", 6, "Launch time not reported, survival cannot be credited.");
+    add("Age", 6, launchedAt != null && launchedAt > nowSec + 3600
+      ? "Launch time is dated in the future, survival cannot be credited."
+      : "Launch time not reported, survival cannot be credited.");
   } else {
     const ageH = Math.max(0, (nowSec - launchedAt) / 3600);
     const agePts = ageH < 1 ? 9 : ageH < 6 ? 6 : ageH < 24 ? 3 : ageH < 72 ? 1
@@ -304,7 +353,12 @@ export function scorePool(
     if (hooks.buybackVesting) { prot -= 1; protNames.push("buyback vesting"); }
     const noCore = !hooks.antiSnipe && !hooks.antiMev && !hooks.maxTx && !hooks.backedFloor;
     if (noCore) { prot += 6; flags.push("No anti-snipe, anti-MEV, max-tx or floor"); }
-    if ((num(pool.floorValue) ?? 0) > 0) prot -= 2;
+    // Floor-value credit belongs to the backed-floor module: a
+    // stray floorValue on a pool without the module is not a floor.
+    // (Live 2026-12-27 floorValue is 0 for every pool, including
+    // the 36 backed-floor ones, so this credit is currently dormant
+    // and the -6 above rests on the module flag alone.)
+    if (hooks.backedFloor && (num(pool.floorValue) ?? 0) > 0) prot -= 2;
     add("Hook protections", prot,
       protNames.length ? `Modules on: ${protNames.join(", ")}.` : "No protective hook modules.");
   }
@@ -325,9 +379,19 @@ export function scorePool(
     const taxPts = effectiveFeeBps === 0 ? -1 : effectiveFeeBps <= 100 ? 0
       : effectiveFeeBps <= 200 ? 2 : effectiveFeeBps <= 300 ? 4
       : effectiveFeeBps <= 500 ? 7 : 12;
-    add("Effective fee", taxPts, evolve
+    // Dynamic-fee pools: the headline hook tax is the current
+    // setting, not the cap (live 2026-12-27: 900 bps headline with
+    // a 990-1000 bps dynamic range). Name the range in the detail;
+    // points stay on the published current-fee tiers.
+    const dynMin = num(pool.modules?.dynamicFeeMinBps as number);
+    const dynMax = num(pool.modules?.dynamicFeeMaxBps as number);
+    const dynNote = hooksKnown && hooks.dynamicFees
+        && dynMin != null && dynMax != null && dynMax > effectiveFeeBps
+      ? ` Dynamic fee range ${(dynMin / 100).toFixed(2)}% to ${(dynMax / 100).toFixed(2)}%; the headline is the current setting, not the cap.`
+      : "";
+    add("Effective fee", taxPts, (evolve
       ? `${(effectiveFeeBps / 100).toFixed(effectiveFeeBps % 100 === 0 ? 0 : 2)}% Evolve fee (separate from hook tax; the decider can change it, raises after notice).`
-      : `${(effectiveFeeBps / 100).toFixed(effectiveFeeBps % 100 === 0 ? 0 : 2)}% hook tax on trades.`);
+      : `${(effectiveFeeBps / 100).toFixed(effectiveFeeBps % 100 === 0 ? 0 : 2)}% hook tax on trades.`) + dynNote);
     if (effectiveFeeBps > 500) flags.push(`Heavy fee ${(effectiveFeeBps / 100).toFixed(0)}%`);
   }
   if (evolve) flags.push(pool.evolveDao ? "Evolve (DAO-controlled settings)" : "Evolve (settings can change)");
@@ -392,24 +456,29 @@ export function scorePool(
   // Quote asset
   const quote = (pool.quoteAsset ?? "").trim();
   if (!quote) unknowns.push("quote asset");
-  const quotePts = !quote || quote === "ETH" ? 0 : quote === "USDG" || quote === "USDT0" ? 1
-    : quote === "HKT" ? 3 : 4;
-  add("Quote asset", quotePts, quote === "HKT"
+  const quotePts = !quote || quoteKey === "ETH" ? 0
+    : quoteKey === "USDG" || quoteKey === "USDT0" ? 1
+    : quoteKey === "HKT" ? 3 : 4;
+  add("Quote asset", quotePts, quoteKey === "HKT"
     ? "Trades against HKT. Liquidity, volume and FDV are denominated in HKT and converted to USD; v2.1.0 charges +3 for the quote and otherwise scores converted depth like USD depth, so this score rests on HKT-denominated depth."
     : quote ? `Trades against ${quote}.` : "Quote asset unreported.");
-  if (quote === "HKT") flags.push(HKT_DEPTH_FLAG);
+  if (quoteKey === "HKT") flags.push(HKT_DEPTH_FLAG);
   else if (quotePts >= 3) flags.push(`Exotic pair (${quote})`);
 
   // Bonding phase: Classic rail reports numeric 0; master reports null.
   // Only a truthy phase on a non-classic rail means "still bonding".
   const bonding = pool.bondingPhase;
-  const stillBonding = bonding === true || (typeof bonding === "string" && bonding !== "" && bonding !== "graduated");
+  const stillBonding = bonding === true
+    || (typeof bonding === "string" && bonding.trim() !== ""
+      && bonding.trim().toLowerCase() !== "graduated");
   if (stillBonding) {
     add("Bonding phase", 3, "Still on the bonding curve, not yet graduated.");
     flags.push("Not graduated");
   }
-  if ((pool.rail ?? "") === "classic") flags.push("Legacy Classic launch");
-  if ((pool.marketCount ?? 1) > 1) flags.push(`${pool.marketCount} markets`);
+  if (rail === "classic") flags.push("Legacy Classic launch");
+  if ((pool.marketCount ?? 1) > 1) {
+    flags.push(`${Math.trunc(pool.marketCount ?? 1)} markets`);
+  }
   if (pool.launchedByAgent) flags.push("Launched by an AI agent");
 
   let score = factors.reduce((sum, f) => sum + f.points, 0);

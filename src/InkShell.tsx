@@ -389,11 +389,25 @@ export function InkFooter({
       <div
         ref={artRef}
         className="is-art"
-        data-paused={suspended || undefined}
+        data-paused={paused || suspended || undefined}
         aria-hidden="true"
       >
         <FooterArt />
       </div>
+      <button
+        type="button"
+        className="is-motion anim-toggle"
+        aria-pressed={paused}
+        aria-label={paused ? "Resume footer motion" : "Pause footer motion"}
+        data-tooltip={paused ? "Resume motion" : "Pause motion"}
+        onClick={toggleWaves}
+      >
+        <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
+          {paused
+            ? <path d="M7 4.5v15l13-7.5Z" />
+            : <path d="M6 4h4v16H6ZM14 4h4v16h-4Z" />}
+        </svg>
+      </button>
     </footer>
   );
 }
