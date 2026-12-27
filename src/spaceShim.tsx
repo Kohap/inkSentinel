@@ -18,7 +18,7 @@ export function SafeAreaTopScrim({ backgroundColor }: { backgroundColor?: string
 
 export function useSpaceViewer(): { you: { id: string } } | null {
   try {
-    const token = window.localStorage.getItem("inksentinel-session");
+    const token = window.sessionStorage.getItem("inksentinel-session");
     return token ? { you: { id: token } } : null;
   } catch {
     return null;

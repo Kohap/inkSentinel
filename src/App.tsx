@@ -22,6 +22,7 @@ import {
   AlertsPage, RadarPage, CreatorPassport, HookMonitorPanel, ReportButtons, TimelineSection,
 } from "./monitor";
 import { TokenLogo } from "./logo";
+import { SentinelProPanel } from "./pro";
 import { AccountMenu, SignInDialog } from "./account";
 // Shared with the scorer so rows, drawer and breakdown floor age the
 // same way against the same snapshot clock (predeploy review).
@@ -333,7 +334,7 @@ function ExitEstimateView({ launch, compact = false }: { launch: Launch; compact
         {launch.liquidityUnstable
           ? <>Last stable liquidity {liquidity == null ? "unknown" : usd(liquidity)}
               {" "}(reported {usd(launch.reportedLiquidity)} is unstable/unverified)</>
-          : <>Reported liquidity {liquidity == null ? "unknown" : usd(liquidity)}</>}
+          : <>Reported Hookit pool liquidity {liquidity == null ? "unknown" : usd(liquidity)} (not an all-pool aggregate)</>}
       </p>
       {!compact && [100, 500, 1000, 5000].map(x => (
         <div key={x} className="flex flex-wrap justify-between gap-2 py-1 text-sm">
@@ -395,7 +396,7 @@ function LaunchRow({ launch, asOf, showWatch, selected = false, priority = false
         <span className="pv-age">{ageShort(launch.launchedAt, asOf)}</span>
         <span className="pv-mcap">{displayAmount(launch, "marketCap")}</span>
         <span>
-          <em className="pv-lab">Liquidity</em>{displayAmount(launch, "liquidity")}
+          <em className="pv-lab">Liquidity (Hookit pool)</em>{displayAmount(launch, "liquidity")}
           {launch.liquidityUnstable && (
             <small className="block text-[11px] font-medium text-[var(--amber)]">
               unstable · reported {usd(launch.reportedLiquidity)} unverified
@@ -409,11 +410,6 @@ function LaunchRow({ launch, asOf, showWatch, selected = false, priority = false
             <span className={launch.change24h >= 0 ? "pv-pos" : "pv-neg"}>
               {launch.change24h >= 0 ? "+" : ""}{launch.change24h >= 1000 || launch.change24h <= -1000
                 ? launch.change24h.toFixed(0) : launch.change24h.toFixed(2)}%
-            </span>
-          )}
-          {!changeUnknown && launch.change24h >= 50 && (
-            <span className="mt-1 block">
-              <BandPill band={launch.band} score={launch.score} compact />
             </span>
           )}
         </span>
@@ -833,7 +829,7 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
                   </div>
                 </div>
                 {([
-                  [launch.liquidityUnstable ? "Liquidity (last stable)" : "Liquidity",
+                  [launch.liquidityUnstable ? "Liquidity (last stable, Hookit pool)" : "Liquidity (Hookit pool)",
                     displayAmount(launch, "liquidity")],
                   ["Market cap", displayAmount(launch, "marketCap")],
                   ["24h volume", displayAmount(launch, "volume24h")],
@@ -1628,9 +1624,9 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
           <div className="max-w-2xl">
             <h2 className="text-[24px] font-semibold tracking-[-0.02em]">Token &amp; pricing</h2>
             <p className="mt-2 text-[15px] leading-relaxed text-[var(--dim)]">
-              The scanner is in preview and free. A token is planned at product launch
-              as a utility key for Pro and API credits. It is not launched yet
-              and has no contract address, anyone selling one today is not us.
+              The scanner is free and works without any token. The InkSentinel
+              token has not launched, has no contract address, and no utility
+              is approved. Anyone selling one today is not us.
             </p>
           </div>
           <button type="button" onClick={() => onNavigate("token")} className={btnOutline}>
@@ -1660,8 +1656,8 @@ function TokenPage({ onScan }: { onScan: () => void }) {
       ],
     },
     {
-      name: "Pro: hold to unlock", price: "Hold to unlock",
-      terms: "Threshold published before launch. Sell and Pro locks again; no subscription.",
+      name: "Possible future Pro (proposal)", price: "Not available",
+      terms: "Not launched, not approved, no threshold set. Existing free features stay free.",
       points: [
         "New-launch alerts as coins hit Hookit",
         "Push delivery for watchlist and creator alerts",
@@ -1670,12 +1666,12 @@ function TokenPage({ onScan }: { onScan: () => void }) {
       ],
     },
     {
-      name: "API credits: pay per scan", price: "Pay per scan",
-      terms: "Credits bought with the token. Burned credits are gone from supply and non-refundable.",
+      name: "Possible future API (proposal)", price: "Not available",
+      terms: "No token, no credits, nothing to buy today.",
       points: [
         "Programmatic scans for bots, agents and dashboards",
         "Creator history and reported-settings endpoints",
-        "Burned credits are gone from supply, usage deflates the token",
+        "Proposal only; no economics are approved",
         "Free tier rate limits apply without credits",
       ],
     },
@@ -1695,10 +1691,10 @@ function TokenPage({ onScan }: { onScan: () => void }) {
           Token &amp; pricing
         </h1>
         <p className="mt-3 text-[15px] leading-relaxed text-[var(--dim)]">
-          InkSentinel plans its own token on Hookit when the product is live,
-          the scanner first, the token at launch, creator fees funding the
-          service. The token is a utility key, not a promise. Thresholds and
-          credit prices will be published here before anyone pays anything.
+          Product first. The InkSentinel token has not launched and has no
+          contract address. Any future utility is a proposal only until the
+          exact contract is verified on Ink and explicitly approved here.
+          The scanner and existing accounts never depend on a token.
         </p>
       </div>
       <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-2)] p-6">
@@ -1739,16 +1735,15 @@ function TokenPage({ onScan }: { onScan: () => void }) {
           Token not launched yet, no contract address exists.
         </p>
       </div>
+      <SentinelProPanel state="pending-launch" />
       <Panel>
         <PanelHeader title="Where the money goes" description="Three streams, none of them touching the scoring code." />
         <div className="space-y-3 px-5 pb-5 pt-3 text-sm leading-relaxed text-[var(--dim)]">
           <p>
-            <span className="font-semibold text-[var(--text)]">Creator fees</span> from the
-            Hookit launch would fund indexing, alerts and development.{" "}
-            <span className="font-semibold text-[var(--text)]">Scan burns</span> would remove
-            credits from supply as the API is used.{" "}
-            <span className="font-semibold text-[var(--text)]">Badge fees</span> would fund
-            manual verification. None of this is active yet.
+            No token economics are active or approved. If a token is ever
+            verified and approved, its exact contract, policy and affiliation
+            will be published here first, and it will be scored by the same
+            published rules as every other launch.
           </p>
         </div>
       </Panel>
@@ -1799,6 +1794,7 @@ function WeightsPage({ onScan, onToken, version }: {
             <li><span className="font-semibold text-[var(--text)]">Partial assessment</span>, some non-critical fields are missing and listed.</li>
             <li><span className="font-semibold text-[var(--text)]">Insufficient data</span>, market cap, liquidity, hook settings or the effective fee could not be established. The index is floored at 60 so missing evidence never looks calm.</li>
             <li><span className="font-semibold text-[var(--text)]">Unverified liquidity moves</span>, if reported liquidity halves or doubles between snapshots while market cap and 24h activity stay broadly stable, the move is labelled unverified in the timeline and its collapse alert and index jump are held until following snapshots confirm the new level. A new level is accepted only after 3 in-tolerance snapshots at dense cadence (bucket gaps of at most 2, spanning at least 90 minutes), with no return to the prior level in between; sparse prints never supersede a stable run, however many accumulate. While liquidity is unstable, board, detail, score breakdown and reports show and score the last stable verified level (or the conservative lower recent level), flag the reported figure as unverified, and exclude unverified points from the timeline chart and report ranges while keeping them listed as evidence. A level that holds for the required run with a stable market is treated as a data correction, not an exit; a level that holds while the market falls with it still alerts as a collapse.</li>
+            <li><span className="font-semibold text-[var(--text)]">Liquidity scope</span>, liquidity is the Hookit-reported pool figure for the canonical pool, not an aggregate across every pool or venue. External aggregators that sum all pools will differ; that difference alone is not a verified change. Reported, last stable verified, and the actual scoring input are labelled separately, and a conservative scoring input is never written back as last verified.</li>
           </ul>
         </div>
       </Panel>
@@ -2484,6 +2480,17 @@ export function App() {
                     </button>
                   </p>
                 )}
+
+                {route.search && data && (() => {
+                  const groups = new Map<string, number>();
+                  for (const l of data.launches) groups.set(l.ticker.toLowerCase(), (groups.get(l.ticker.toLowerCase()) ?? 0) + 1);
+                  const dup = [...groups.values()].some((n) => n > 1);
+                  return dup ? (
+                    <p role="alert" className="mb-3 rounded-lg border border-[var(--amber)] px-3 py-2 text-sm">
+                      Multiple contracts share a ticker or name in these results. Check the full contract address, age and creator before selecting. Exact contract search wins.
+                    </p>
+                  ) : null;
+                })()}
 
                 <div className="pv-columns pv-scgrid" aria-hidden="true">
                   <span>Launch</span>

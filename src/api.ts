@@ -33,7 +33,7 @@ const SESSION_ACTIONS = new Set([
   "setAlertPrefs", "saveAlertRule", "setAlertRulePaused",
   "deleteAlertRule", "testAlertRule", "markAlertsRead", "saveReport",
   "listReports", "getReport", "deleteReport", "getAccount",
-  "exportMyData", "deleteMyData", "signOut",
+  "exportMyData", "deleteMyData", "signOut", "getSentinelPro", "tokenAdminTransition",
 ]);
 
 async function callAction(
@@ -74,7 +74,7 @@ type ActionName =
   | "getDataHealth" | "getCreator" | "reportMarkdown" | "saveReport"
   | "listReports" | "getReport" | "deleteReport"
   | "signOut" | "privyLogin" | "getAccount" | "setAccountsEnabled"
-  | "exportMyData" | "deleteMyData" | "getTokenLogos";
+  | "exportMyData" | "deleteMyData" | "getTokenLogos" | "getSentinelPro" | "tokenAdminTransition";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type ActionClient = Record<ActionName, (args?: Record<string, unknown>) => Promise<any>>;
 export const api: ActionClient = new Proxy(

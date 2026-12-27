@@ -1,0 +1,420 @@
+/* Sentinel Pro panel + private admin review panel (pro.tsx), scoped
+   .pro-*. Colours come from the shared theme tokens so light/dark both
+   hold, with fallbacks so the panel still reads standalone. State is
+   always paired with a text badge, never colour alone.
+   Fluid from 320px to 1440px: no fixed or viewport widths, long
+   addresses/descriptors wrap instead of overflowing. */
+
+.pro-panel {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 720px;
+  min-width: 0;
+  margin-inline: auto;
+  padding: 20px;
+  /* Safe-area: keep content clear of notches / home indicators when
+     the host renders the panel edge to edge on a phone. */
+  padding-left: max(20px, env(safe-area-inset-left));
+  padding-right: max(20px, env(safe-area-inset-right));
+  padding-bottom: max(20px, env(safe-area-inset-bottom));
+  border: 1px solid var(--line, #dedbe2);
+  border-radius: 18px;
+  background: var(--surface, #ffffff);
+  color: var(--ink, #18161c);
+  font-family: var(--font-sans, ui-sans-serif, system-ui, sans-serif);
+}
+
+.pro-panel *,
+.pro-panel *::before,
+.pro-panel *::after {
+  box-sizing: border-box;
+}
+
+.pro-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  margin: 0;
+  padding: 5px 11px;
+  border: 1px solid var(--purple-line, #ddd0f7);
+  border-radius: 999px;
+  background: var(--purple-soft, #f3efff);
+  color: var(--purple-text, #6126d9);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.pro-panel[data-state="eligible"] .pro-badge {
+  border-color: var(--badge-line, #27212d29);
+  background: var(--badge-lower-bg, #e3f5ee);
+  color: var(--badge-lower-fg, #11664e);
+}
+
+.pro-panel[data-state="below-minimum"] .pro-badge,
+.pro-panel[data-state="paused"] .pro-badge {
+  border-color: var(--badge-line, #27212d29);
+  background: var(--badge-caution-bg, #fdf1d9);
+  color: var(--badge-caution-fg, #875008);
+}
+
+.pro-panel[data-state="unavailable"] .pro-badge {
+  border-color: var(--badge-line, #27212d29);
+  background: var(--badge-high-bg, #fbe5e4);
+  color: var(--badge-high-fg, #952426);
+}
+
+.pro-icon {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+.pro-icon-spin {
+  animation: pro-spin 0.9s linear infinite;
+}
+
+@keyframes pro-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.pro-heading {
+  margin: 14px 0 0;
+  font-family: var(--font-display, var(--font-sans, ui-sans-serif, system-ui, sans-serif));
+  font-size: clamp(21px, 5.5vw, 27px);
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+
+.pro-subheading {
+  margin: 0 0 8px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.pro-body {
+  margin: 9px 0 0;
+  max-width: 62ch;
+  font-size: 14.5px;
+  line-height: 1.6;
+  color: var(--ink-2, #494554);
+  overflow-wrap: anywhere;
+}
+
+.pro-benefits {
+  display: grid;
+  gap: 8px;
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 14.5px;
+  line-height: 1.5;
+  color: var(--ink-2, #494554);
+}
+
+.pro-benefits li {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.pro-benefits .pro-icon {
+  margin-top: 3px;
+  color: var(--emerald, #177a52);
+}
+
+.pro-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  margin-top: 18px;
+}
+
+.pro-button {
+  min-height: 44px;
+  min-width: 0;
+  padding: 10px 20px;
+  border: 1px solid var(--line, #dedbe2);
+  border-radius: 999px;
+  background: var(--surface, #ffffff);
+  color: var(--ink, #18161c);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 550;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.pro-button:hover:not(:disabled) {
+  background: var(--hover-bg, #f8f7fa);
+}
+
+.pro-button-primary {
+  border-color: transparent;
+  background: var(--solid-bg, #18161c);
+  color: var(--solid-fg, #ffffff);
+}
+
+.pro-button-primary:hover:not(:disabled) {
+  background: var(--solid-hover, #482390);
+}
+
+.pro-button-danger {
+  border-color: var(--badge-high-bg, #fbe5e4);
+  color: var(--badge-high-fg, #952426);
+}
+
+.pro-button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* Visible keyboard focus on every interactive element. */
+.pro-panel :focus-visible {
+  outline: 3px solid var(--purple, #6126d9);
+  outline-offset: 3px;
+}
+
+/* ---------------------------------------------------------- admin */
+
+.pro-admin {
+  text-align: left;
+}
+
+.pro-notice {
+  margin: 14px 0 0;
+  padding: 11px 13px;
+  border: 1px solid var(--purple-line, #ddd0f7);
+  border-radius: 12px;
+  background: var(--purple-soft, #f3efff);
+  color: var(--ink, #18161c);
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.pro-fieldset {
+  min-width: 0;
+  margin: 18px 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.pro-legend {
+  padding: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.pro-field {
+  margin-top: 14px;
+  min-width: 0;
+}
+
+.pro-field label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 14px;
+  font-weight: 550;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.pro-field input {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--field-border, #29203720);
+  border-radius: 12px;
+  background: var(--field, #ffffff);
+  color: var(--ink, #18161c);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  /* 16px minimum keeps iOS Safari from auto-zooming on focus. */
+  font-size: 16px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.pro-field input[aria-invalid="true"] {
+  border-color: var(--red, #c22f3d);
+}
+
+.pro-field input:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.pro-hint {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--ink-3, #57525f);
+  overflow-wrap: anywhere;
+}
+
+.pro-error {
+  margin: 8px 0 0;
+  font-size: 13.5px;
+  font-weight: 550;
+  line-height: 1.55;
+  color: var(--red, #c22f3d);
+  overflow-wrap: anywhere;
+}
+
+.pro-descriptor-block {
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line, #dedbe2);
+  min-width: 0;
+}
+
+.pro-descriptor {
+  max-height: 220px;
+  margin: 0;
+  padding: 12px;
+  overflow: auto;
+  border: 1px solid var(--line, #dedbe2);
+  border-radius: 12px;
+  background: var(--surface-2, #f4f4f2);
+  color: var(--ink, #18161c);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.pro-confirm {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-height: 44px;
+  margin-top: 12px;
+  padding: 8px 0;
+  font-size: 14px;
+  line-height: 1.5;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.pro-confirm input {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  margin: 1px 0 0;
+  accent-color: var(--purple, #6126d9);
+  cursor: pointer;
+}
+
+.pro-confirm input:disabled {
+  cursor: not-allowed;
+}
+
+.pro-status {
+  margin: 14px 0 0;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--ink-2, #494554);
+  overflow-wrap: anywhere;
+}
+
+/* ----------------------------------------------------- breakpoints */
+
+/* Small phones (320px and up): tighter padding, full-width actions
+   already come from the single-column grid above. */
+@media (max-width: 360px) {
+  .pro-panel {
+    padding: 16px;
+    padding-left: max(16px, env(safe-area-inset-left));
+    padding-right: max(16px, env(safe-area-inset-right));
+    padding-bottom: max(16px, env(safe-area-inset-bottom));
+    border-radius: 14px;
+  }
+
+  .pro-heading {
+    font-size: 20px;
+  }
+
+  .pro-button {
+    padding-inline: 14px;
+  }
+}
+
+/* Larger phones / small tablets: actions sit side by side and shrink
+   to their labels instead of stretching. */
+@media (min-width: 560px) {
+  .pro-panel {
+    padding: 26px;
+    padding-left: max(26px, env(safe-area-inset-left));
+    padding-right: max(26px, env(safe-area-inset-right));
+    padding-bottom: max(26px, env(safe-area-inset-bottom));
+  }
+
+  .pro-actions {
+    grid-template-columns: repeat(auto-fit, minmax(180px, max-content));
+    justify-content: start;
+  }
+
+  .pro-benefits {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 22px;
+  }
+}
+
+/* Desktop: a little more air, panel stays a readable measure. */
+@media (min-width: 1024px) {
+  .pro-panel {
+    padding: 30px;
+    padding-left: max(30px, env(safe-area-inset-left));
+    padding-right: max(30px, env(safe-area-inset-right));
+    padding-bottom: max(30px, env(safe-area-inset-bottom));
+  }
+}
+
+/* Wide desktop (1440px and up): cap the measure, never stretch. */
+@media (min-width: 1440px) {
+  .pro-panel {
+    max-width: 760px;
+  }
+}
+
+/* ------------------------------------------------------ motion etc. */
+
+@media (prefers-reduced-motion: reduce) {
+  .pro-panel *,
+  .pro-panel *::before,
+  .pro-panel *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+@media (forced-colors: active) {
+  .pro-panel,
+  .pro-badge,
+  .pro-button,
+  .pro-notice,
+  .pro-descriptor,
+  .pro-field input {
+    border: 1px solid CanvasText;
+  }
+
+  .pro-panel :focus-visible {
+    outline: 3px solid Highlight;
+  }
+}

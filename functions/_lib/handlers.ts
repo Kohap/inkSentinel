@@ -22,6 +22,10 @@ import {
 import { MAX_LOGO_BYTES, sniffImage, thumbUrl } from "../../shared/logos";
 import { Db, eq, inList, type AuthUser, type Env } from "./supabase";
 import { classifySignal, OFFICIAL_TOKEN_DEFAULT } from "../../shared/radar";
+import { heartbeatStatus, liquidityProvenance, publicationIdentity } from "../../shared/provenance";
+import { unifyRegistries, guardedTransition } from "./token-host";
+import { tokenUtilityEnabled, PRO_BENEFITS } from "./token-utility";
+import { alertOutboxEnabled, idempotencyKey } from "./alert-outbox";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Row = Record<string, any>;
@@ -281,6 +285,12 @@ function toLaunch(row: LaunchRow, watched: Set<string>, overlay?: LaunchOverlay)
     flags: overlay?.flags ?? row.flags,
     creatorLaunches: row.creatorLaunches,
     watched: watched.has(row.address),
+    liquidityProvenance: liquidityProvenance({
+      reportedLiquidity: overlay?.reportedLiquidity ?? row.reportedLiquidity,
+      lastStableLiquidity: overlay?.liquidityUnstable ? (overlay?.liquidity ?? row.liquidity) : null,
+      scoringLiquidity: overlay?.liquidity ?? row.liquidity,
+      unstable: overlay?.liquidityUnstable ?? row.liquidityUnstable,
+    }),
   };
 }
 
@@ -416,6 +426,8 @@ async function getBoard(ctx: Ctx, args: Args) {
         ?? { complete: 0, partial: 0, insufficient: 0 },
     },
     creators: (stats.creators ?? []) as Row[],
+    publication: publicationIdentity({ capturedAt: fetchedAt || null, scoringVersion: meta.get("scoringVersion") ?? SCORING_VERSION }),
+    liquidityScope: "hookit-reported-pool",
     watchlist: ctx.user ? [...watched] : [],
     isOwner: false,
     hasAccount: ctx.user != null,
@@ -590,6 +602,9 @@ async function getRadar(ctx: Ctx) {
   try { chainEvents = await ctx.db.select<Row>("chain_events", "select=*&order=block_number.desc,log_index.desc&limit=100"); } catch { /* migration pending */ }
   try { checkpoint = (await ctx.db.select<Row>("indexer_checkpoints", "select=*&name=eq.hookit-launches"))[0] ?? null; } catch { /* pending */ }
   try { token = (await ctx.db.select<Row>("official_token_registry", "select=*&id=eq.1"))[0] ?? null; } catch { /* pending */ }
+  let utility: Row | null = null;
+  try { utility = (await ctx.db.select<Row>("token_utility_registry", "select=*&id=eq.1"))[0] ?? null; } catch { /* staging migration not run */ }
+  const unified = unifyRegistries(token, utility, { env: ctx.env as Record<string, unknown> });
   const recent = await ctx.db.select<Row>("launches", "select=address,name,ticker,creator,launched_at,score,band&order=launched_at.desc&limit=50").catch(() => []);
   const signals = [
     ...chainEvents.filter((e) => e.event_type === "launch").map((e) => ({
@@ -608,7 +623,13 @@ async function getRadar(ctx: Ctx) {
   return { snapshot: monitor.snapshot, signals, chainEventCount: chainEvents.length,
     checkpoint: checkpoint ? { blockNumber: num(checkpoint.block_number), updatedAt: checkpoint.updated_at } : null,
     indexerStatus: chainEvents.length ? "publishing" : "initializing",
-    officialToken: token ? { state: token.state, chainId: num(token.chain_id), contract: token.contract, symbol: token.symbol, thresholdRaw: token.threshold_raw, affiliation: OFFICIAL_TOKEN_DEFAULT.affiliation } : OFFICIAL_TOKEN_DEFAULT };
+    officialToken: {
+      state: unified.mode === "pending" ? "not_launched" : unified.mode,
+      chainId: unified.chain, contract: unified.contract, symbol: unified.symbol,
+      thresholdRaw: unified.thresholdRaw, affiliation: OFFICIAL_TOKEN_DEFAULT.affiliation,
+      consistent: unified.consistent, conflicts: unified.conflicts,
+      grantsAllowed: unified.grantsAllowed, enabled: unified.enabled,
+    } };
 }
 
 async function getCreator(ctx: Ctx, args: Args) {
@@ -870,6 +891,9 @@ async function getDataHealth(ctx: Ctx) {
   }
 
   const serviceState = overall === "unknown" ? "unknown" as const : overall;
+  let heartbeats: Row[] = [];
+  try { heartbeats = await ctx.db.select<Row>("service_heartbeats", "select=*"); } catch { /* staging migration not run */ }
+  const beatByService = new Map(heartbeats.map((h) => [String(h.service), h]));
   const detail = latest
     ? `Latest accepted snapshot ${new Date(latest.capturedAt * 1000).toISOString()}; hourly GitHub Actions refresh.`
     : "No accepted snapshot yet. Run the hourly refresh workflow once.";
@@ -893,10 +917,18 @@ async function getDataHealth(ctx: Ctx) {
     lastAttemptFailed: false,
     running: false,
     services: (["feed", "ingestion", "scoring", "monitor", "alerts"] as const)
-      .map((key) => ({
-        key, state: serviceState, detail,
-        evidenceAt: latest?.capturedAt ?? 0,
-      })),
+      .map((key) => {
+        const beat = beatByService.get(key);
+        if (!beat) return { key, state: serviceState, detail, evidenceAt: latest?.capturedAt ?? 0, heartbeat: "unknown" as const };
+        const hb = heartbeatStatus(beat, nowSec);
+        return {
+          key,
+          state: hb.state === "operational" ? "operational" as const
+            : hb.state === "delayed" ? "delayed" as const
+            : hb.state === "unavailable" ? "stale" as const : "unknown" as const,
+          detail: hb.reason, evidenceAt: hb.lastSuccessAt ?? 0, heartbeat: hb.state,
+        };
+      }),
     coverage: {
       matched: comparison.matched,
       denominator: latest?.count ?? 0,
@@ -1324,6 +1356,7 @@ async function getAlerts(ctx: Ctx) {
   }
 
   const grouped = groupEvents(alerts);
+  void enqueueAlertOutbox(ctx, user.id, grouped.map((g) => g.key));
   const readRows = await ctx.db.selectAll<Row>(
     "alert_reads", `select=event_key&${eq("user_id", user.id)}`,
   );
@@ -1732,6 +1765,74 @@ async function deleteMyData(ctx: Ctx) {
   return { deleted: true };
 }
 
+// ------------------------------------------------- sentinel pro (pending)
+async function getSentinelPro(ctx: Ctx) {
+  let official: Row | null = null; let utility: Row | null = null;
+  try { official = (await ctx.db.select<Row>("official_token_registry", "select=*&id=eq.1"))[0] ?? null; } catch { /* pending */ }
+  try { utility = (await ctx.db.select<Row>("token_utility_registry", "select=*&id=eq.1"))[0] ?? null; } catch { /* staging migration not run */ }
+  const view = unifyRegistries(official, utility, { env: ctx.env as Record<string, unknown> });
+  const admins = String(ctx.env.TOKEN_ADMIN_USER_IDS ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+  return {
+    state: view.mode === "pending" ? "pending" : view.mode,
+    enabled: view.enabled, grantsAllowed: view.grantsAllowed,
+    contract: view.contract, minimum: view.minimum, features: view.features,
+    consistent: view.consistent, conflicts: view.conflicts, revision: view.revision,
+    benefits: PRO_BENEFITS, isAdmin: !!ctx.user && admins.includes(ctx.user.id),
+    copy: "The scanner is free. No official InkSentinel token has launched. Any future token will be announced separately.",
+    alertOutboxEnabled: alertOutboxEnabled(ctx.env as Record<string, unknown>),
+  };
+}
+
+async function tokenAdminTransition(ctx: Ctx, args: Args) {
+  const user = requireUser(ctx);
+  const admins = String(ctx.env.TOKEN_ADMIN_USER_IDS ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+  if (!admins.includes(user.id)) throw new Error("Not authorized.");
+  const action = String(args.action ?? "");
+  if (!["review", "approve", "suspend"].includes(action)) throw new Error("Unknown token action.");
+  if (action === "approve" && !tokenUtilityEnabled(ctx.env as Record<string, unknown>))
+    throw new Error("Token utility is disabled. Approval stays pending until the owner enables it.");
+  const rows = await ctx.db.select<Row>("token_utility_registry", "select=*&id=eq.1");
+  if (!rows[0]) throw new Error("Token registry is not available yet.");
+  const current = {
+    chain: num(rows[0].chain, 57073), mode: rows[0].mode, revision: num(rows[0].revision),
+    candidate: rows[0].candidate ?? null, policy: rows[0].policy ?? null, approval: rows[0].approval ?? null,
+  };
+  const { registry, audit } = guardedTransition(current as never, action as never, {
+    isAuthorizedAdmin: true, actorId: user.id,
+    expectedRevision: num(args.expectedRevision, -1),
+    indexedEvidence: args.indexedEvidence ?? undefined,
+    reviewedPolicy: args.reviewedPolicy ?? undefined,
+    freshAdminConfirmation: args.freshAdminConfirmation === true,
+    confirmedDescriptor: typeof args.confirmedDescriptor === "string" ? args.confirmedDescriptor : undefined,
+    confirmedAt: typeof args.confirmedAt === "number" ? args.confirmedAt : undefined,
+  });
+  const newRevision = await ctx.db.rpc<number>("token_utility_transition", {
+    p_expected_revision: current.revision, p_mode: registry.mode,
+    p_candidate: registry.candidate, p_policy: registry.policy,
+    p_approval: registry.approval, p_actor: user.id, p_action: action,
+    p_reason: typeof args.reason === "string" ? args.reason.slice(0, 500) : null,
+    p_evidence: { descriptor: audit.descriptor },
+  });
+  return { mode: registry.mode, revision: newRevision };
+}
+
+/** Durable alert enqueue; no-op unless the outbox switch is on and
+ *  the staging migration has run. In-app alerts remain the delivery. */
+async function enqueueAlertOutbox(ctx: Ctx, userId: string, eventKeys: string[]) {
+  if (!alertOutboxEnabled(ctx.env as Record<string, unknown>) || !eventKeys.length) return 0;
+  let inserted = 0;
+  for (const eventId of eventKeys.slice(0, 200)) {
+    try {
+      await ctx.db.insert("alert_outbox", {
+        user_id: userId, rule_version: 1, event_id: eventId, channel: "in-app",
+        payload: { idempotencyKey: idempotencyKey(userId, 1, eventId, "in-app") },
+      });
+      inserted++;
+    } catch { /* duplicate or migration pending: in-app record already exists */ }
+  }
+  return inserted;
+}
+
 // ------------------------------------------------------------ dispatch
 
 const HANDLERS: Record<string, (ctx: Ctx, args: Args) => Promise<unknown>> = {
@@ -1767,6 +1868,8 @@ const HANDLERS: Record<string, (ctx: Ctx, args: Args) => Promise<unknown>> = {
   exportMyData: (ctx) => exportMyData(ctx),
   deleteMyData: (ctx) => deleteMyData(ctx),
   getTokenLogos,
+  getSentinelPro: (ctx) => getSentinelPro(ctx),
+  tokenAdminTransition,
 };
 
 export async function dispatch(

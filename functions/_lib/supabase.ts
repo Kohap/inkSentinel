@@ -11,6 +11,12 @@ export interface Env {
   GITHUB_REFRESH_TOKEN?: string;
   GITHUB_REPO?: string;
   PRIVY_APP_ID?: string;
+  /** Independent token kill switch; only exact "true" enables. Default OFF. */
+  TOKEN_UTILITY_ENABLED?: string;
+  /** Comma-separated admin user ids for token review; unset = no admin. */
+  TOKEN_ADMIN_USER_IDS?: string;
+  /** Alert outbox host switch; only exact "true" enables. Default OFF. */
+  ALERT_OUTBOX_ENABLED?: string;
 }
 
 export interface AuthUser {
