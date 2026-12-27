@@ -45,8 +45,8 @@ describe("pending launch record fails closed", () => {
   test("Copy CA and Buy on Hookit render disabled in sheet and footer", () => {
     expect(token).toContain('className="tk-btn tk-btn-copy" disabled');
     expect(token).toContain('className="tk-btn tk-btn-buy" disabled');
-    expect(token).toContain("<PendingActions variant=\"sheet\" />");
-    expect(token).toContain("<PendingActions variant=\"footer\" />");
+    expect(token).toContain("<PendingActions variant=\"sheet\" describedBy={noteId} />");
+    expect(token).toContain("<PendingActions variant=\"footer\" describedBy={noteId} />");
     // Copy/buy links exist only behind the verified-live guard; the
     // pending branch renders disabled buttons and copies nothing.
     expect(token).toContain("display.actionsEnabled && config.contract && config.listingUrl");
@@ -65,8 +65,10 @@ describe("placement", () => {
     expect(control).toBeLessThan(account);
     expect(token).toContain('aria-label="InkSentinel token on Ink"');
     expect(token).toContain('className="tk-token-label">Token</span>');
-    // Label is only hidden at mid widths, never on phones.
-    expect(shellCss).toContain("@media(min-width:791px) and (max-width:1180px)");
+    // Desktop nav is the single token entry (pill hidden >=791px);
+    // on phones the pill label stays visible outside the menu.
+    expect(shellCss).toContain("@media(min-width:791px){");
+    expect(shellCss).toContain(".tk-header{display:none}");
     expect(shellCss).not.toMatch(/@media\(max-width:(790|640|430)px\)\{[^}]*tk-token-label/);
     expect(tokenCss).toContain("min-height:44px");
     // 320px fit: wordmark yields, Token/account/theme/menu remain.

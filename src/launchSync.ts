@@ -16,8 +16,10 @@ interface LaunchSync { config: LaunchConfig; sample: TimeSample | null }
 let shared: LaunchSync = { config: PENDING_LAUNCH_CONFIG, sample: null };
 let inflight: Promise<LaunchSync> | null = null;
 async function pullShared(force = false): Promise<LaunchSync> {
-  const fresh = shared.sample && Date.now() - shared.sample.receivedLocalMs < 30_000;
-  if (fresh && !force) return shared;
+  const age = shared.sample ? Date.now() - shared.sample.receivedLocalMs : Infinity;
+  if (age < 30_000 && !force) return shared;
+  // Focus/visibility/online storms must not spam the backend.
+  if (force && age < 10_000) return shared;
   if (!inflight) {
     const sent = Date.now();
     inflight = api.getTokenLaunch().then((res) => {
@@ -48,19 +50,25 @@ export function useLaunchSync(): LaunchSync & { serverNow: number | null } {
     };
     void pull();
     const minute = window.setInterval(() => void pull(true), 60_000);
-    const second = window.setInterval(() => setTick((t) => t + 1), 1_000);
+    // Tick each second only while a countdown is actually counting;
+    // pending/delayed/paused/live placements must not rerender forever.
+    const counting = sync.config.state === "scheduled" && sync.config.countdownVisible;
+    const second = counting
+      ? window.setInterval(() => setTick((t) => t + 1), 1_000)
+      : undefined;
     const wake = () => { if (!document.hidden) void pull(true); };
     document.addEventListener("visibilitychange", wake);
     window.addEventListener("focus", wake);
     window.addEventListener("online", wake);
     return () => {
       alive = false;
-      window.clearInterval(minute); window.clearInterval(second);
+      window.clearInterval(minute);
+      if (second !== undefined) window.clearInterval(second);
       document.removeEventListener("visibilitychange", wake);
       window.removeEventListener("focus", wake);
       window.removeEventListener("online", wake);
     };
-  }, []);
+  }, [sync.config.state, sync.config.countdownVisible]);
 
   return { ...sync, serverNow: estimateServerNow(sync.sample, Date.now()) };
 }

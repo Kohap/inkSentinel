@@ -3,7 +3,7 @@
 // date, no countdown digits, no contract, no purchase link. The client
 // never invents a date and never trusts the device clock alone: it syncs
 // server time from getTokenLaunch and falls back to pending on failure.
-import { useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { CalendarPlus, Check, Copy, ExternalLink } from "lucide-react";
 
 import {
@@ -44,8 +44,10 @@ export function LaunchCountdown({ config, serverNow }: {
         {units.map(([label, value], i) => (
           <span key={label} className="tp-count-unit">
             {i > 0 && <span className="tp-count-sep" aria-hidden />}
-            <span className="tp-count-num" key={value}>{pad(value)}</span>
-            <span className="tp-count-label">{label}</span>
+            <span className="tp-count-col">
+              <span className="tp-count-num" key={value}>{pad(value)}</span>
+              <span className="tp-count-label">{label}</span>
+            </span>
           </span>
         ))}
       </div>
@@ -80,13 +82,18 @@ export function TokenHero({ config, serverNow, onExplore }: {
   config: LaunchConfig; serverNow: number | null; onExplore: () => void;
 }) {
   const display = deriveLaunchDisplay(config, serverNow ?? 0);
-  const [copied, setCopied] = useState(false);
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
+  const noteId = useId();
+  const copyTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(copyTimer.current), []);
   const copyCa = async () => {
     if (!display.actionsEnabled || !config.contract) return;
     try {
       await navigator.clipboard.writeText(config.contract);
-      setCopied(true);
-    } catch { setCopied(false); }
+      setCopyState("copied");
+    } catch { setCopyState("failed"); }
+    window.clearTimeout(copyTimer.current);
+    copyTimer.current = window.setTimeout(() => setCopyState("idle"), 4000);
   };
   return (
     <section className="tp-hero" aria-label="InkSentinel token">
@@ -109,7 +116,7 @@ export function TokenHero({ config, serverNow, onExplore }: {
           {display.actionsEnabled && config.contract && config.listingUrl ? (
             <>
               <button type="button" className="tp-btn" onClick={copyCa}>
-                <Copy aria-hidden size={15} /> {copied ? "Copied" : "Copy CA"}
+                <Copy aria-hidden size={15} /> {copyState === "copied" ? "Copied" : "Copy CA"}
               </button>
               <a className="tp-btn tp-btn-buy" href={config.listingUrl}
                 target="_blank" rel="noopener noreferrer">
@@ -118,36 +125,43 @@ export function TokenHero({ config, serverNow, onExplore }: {
             </>
           ) : (
             <>
-              <button type="button" className="tp-btn" disabled
+              <button type="button" className="tp-btn" disabled aria-describedby={noteId}
                 title="Available only after the official contract is verified here">
                 <Copy aria-hidden size={15} /> Copy CA
               </button>
-              <button type="button" className="tp-btn tp-btn-buy" disabled
+              <button type="button" className="tp-btn tp-btn-buy" disabled aria-describedby={noteId}
                 title="Available only after the official Hookit listing is verified here">
                 Buy on Hookit
               </button>
             </>
           )}
         </div>
-        <p className="tp-hero-note">
+        <p className="tp-hero-note" id={noteId}>
           0% team allocation planned · No developer pre-buy · No paid scores.
           {display.actionsEnabled
             ? " Verify the contract below before acting."
             : " No official contract has been published here. Anyone selling an InkSentinel token today is not us."}
         </p>
         {display.actionsEnabled && config.contract && (
-          <p className="tp-ca">{config.contract}</p>
+          <p className="tp-ca" tabIndex={0}>{config.contract}</p>
+        )}
+        {copyState === "failed" && (
+          <p className="tp-hero-note" role="status">
+            Copy failed. Select the contract above and copy it manually.
+          </p>
         )}
       </div>
-      <dl className="tp-facts" aria-label="Planned token configuration">
-        {PLANNED_FACTS.map(([label, get]) => (
-          <div key={label}><dt>{label}</dt><dd>{get(config)}</dd></div>
-        ))}
+      <div className="tp-facts-wrap" id="tokenomics">
+        <dl className="tp-facts" aria-label="Planned token configuration">
+          {PLANNED_FACTS.map(([label, get]) => (
+            <div key={label}><dt>{label}</dt><dd>{get(config)}</dd></div>
+          ))}
+        </dl>
         <p className="tp-facts-note">
           Planned configuration, labelled as planned until independently
           verified at launch.
         </p>
-      </dl>
+      </div>
     </section>
   );
 }
@@ -221,7 +235,7 @@ export function TokenTransparency() {
     "Independent creator fee disclosure",
   ];
   return (
-    <section aria-label="Transparency commitments" className="tp-transparency">
+    <section aria-label="Transparency commitments" className="tp-transparency" id="token-transparency">
       <h2>Transparency</h2>
       <ul>
         {commitments.map((c) => (

@@ -6,7 +6,7 @@ import { Github, Send } from "lucide-react";
 
 import "./InkShell.css";
 import { FooterArt } from "./artwork";
-import { TokenFooterGroup, TokenHeaderControl } from "./tokenStatus";
+import { TokenFooterGroup, TokenHeaderControl, type TokenSection } from "./tokenStatus";
 
 
 export type Route = "overview" | "scanner" | "monitor" | "alerts" | "methodology" | "token" | "privacy" | "terms";
@@ -22,6 +22,26 @@ const nav = [
 ] as const;
 
 export type Theme = "light" | "dark";
+
+/** Go to the token page, then scroll to a section once its lazy chunk
+ *  has mounted (retries briefly; gives up silently at page top). */
+export function goTokenSection(go: Navigate, section: TokenSection) {
+  go("token");
+  let tries = 0;
+  const attempt = () => {
+    const el = document.getElementById(section);
+    if (el) {
+      el.scrollIntoView({
+        behavior: matchMedia("(prefers-reduced-motion: reduce)").matches
+          ? "auto" : "smooth",
+        block: "start",
+      });
+    } else if (++tries < 20) {
+      window.setTimeout(attempt, 100);
+    }
+  };
+  window.setTimeout(attempt, 50);
+}
 
 export function currentTheme(): Theme {
   return document.documentElement.dataset.theme === "dark" ? "dark" : "light";
@@ -190,7 +210,7 @@ export function InkHeader({ current, go, account }: { current: Route; go: Naviga
       <div className="is-actions">
       {/* Token status stays visible outside the mobile menu, beside
           the account controls. Pending only: no contract or buy link. */}
-      <TokenHeaderControl onSeeUtility={() => visit("token")} />
+      <TokenHeaderControl onSeeUtility={(s) => goTokenSection(visit, s)} />
       {account}
       <ThemeToggle />
       {onScanner ? (
@@ -345,7 +365,7 @@ export function InkFooter({
   return (
     <footer className="is-footer">
       <div className="is-footinner">
-        <TokenFooterGroup onSeeUtility={() => go("token")} />
+        <TokenFooterGroup onSeeUtility={(s) => goTokenSection(go, s)} />
         <div className="is-links">
           <div className="is-footbrand">
             <Brand />

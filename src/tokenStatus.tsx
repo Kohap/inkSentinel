@@ -46,20 +46,26 @@ export const TOKEN_PENDING_COPY =
   "Contract verification pending. Check back here for the official address.";
 export const TOKEN_ALLOCATION_COPY = "0% team allocation planned · 1,000,000,000 initial supply planned · zero developer buy · zero optional hook tax";
 
-function PendingActions({ variant }: { variant: "sheet" | "footer" }) {
+function PendingActions({ variant, describedBy }: {
+  variant: "sheet" | "footer"; describedBy?: string;
+}) {
   return (
     <div className={`tk-actions tk-actions-${variant}`}>
       <button type="button" className="tk-btn tk-btn-copy" disabled
+        aria-describedby={describedBy}
         title="Available only after the official contract is verified here">
         <Copy aria-hidden size={16} /> Copy CA
       </button>
       <button type="button" className="tk-btn tk-btn-buy" disabled
+        aria-describedby={describedBy}
         title="Available only after the official Hookit listing is verified here">
         Buy on Hookit
       </button>
     </div>
   );
 }
+
+export type TokenSection = "token-utility" | "tokenomics";
 
 export function TokenUtilityCopy() {
   return (
@@ -103,8 +109,17 @@ export function TokenUtilityCopy() {
 
 function TokenSheet({ onClose, onSeeUtility }: {
   onClose: () => void;
-  onSeeUtility: () => void;
+  onSeeUtility: (section: TokenSection) => void;
 }) {
+  const { config, serverNow } = useLaunchSync();
+  const display = deriveLaunchDisplay(config, serverNow ?? 0);
+  const noteId = useId();
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
+  const copyCa = async () => {
+    if (!display.actionsEnabled || !config.contract) return;
+    try { await navigator.clipboard.writeText(config.contract); setCopyState("copied"); }
+    catch { setCopyState("failed"); }
+  };
   const titleId = useId();
   const closeRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -152,28 +167,50 @@ function TokenSheet({ onClose, onSeeUtility }: {
         <div className="tk-sheet-head">
           <div>
             <p className="tk-eyebrow">InkSentinel token on Ink</p>
-            <h2 id={titleId}>Token status: pending</h2>
+            <h2 id={titleId}>Token status: {display.state}</h2>
           </div>
           <button ref={closeRef} type="button" className="tk-close"
             aria-label="Close token status" onClick={onClose}>
             <X aria-hidden size={20} />
           </button>
         </div>
-        <p role="status" className="tk-status">{TOKEN_STATUS_COPY}</p>
+        <p role="status" className="tk-status">
+          {display.state === "pending" ? TOKEN_STATUS_COPY : display.headline}
+        </p>
         <dl className="tk-facts">
           <div><dt>Network</dt><dd>Ink · 57073</dd></div>
-          <div><dt>Contract</dt><dd>Not published yet</dd></div>
+          <div><dt>Contract</dt><dd className="tk-contract">
+            {display.actionsEnabled && config.contract
+              ? config.contract : "Not published yet"}
+          </dd></div>
           <div><dt>Team allocation</dt><dd>{TOKEN_ALLOCATION_COPY}</dd></div>
         </dl>
-        <p className="tk-pending">{TOKEN_PENDING_COPY}</p>
-        <PendingActions variant="sheet" />
-        <p className="tk-note">
-          Copy CA and Buy on Hookit stay disabled until the exact contract
-          and listing are verified and approved here. Anyone selling an
-          InkSentinel token today is not us.
+        {!display.actionsEnabled && <p className="tk-pending">{TOKEN_PENDING_COPY}</p>}
+        {display.actionsEnabled && config.contract && config.listingUrl ? (
+          <div className="tk-actions tk-actions-sheet">
+            <button type="button" className="tk-btn tk-btn-copy tk-btn-live" onClick={copyCa}>
+              <Copy aria-hidden size={16} /> {copyState === "copied" ? "Copied" : "Copy CA"}
+            </button>
+            <a className="tk-btn tk-btn-buy tk-btn-live" href={config.listingUrl}
+              target="_blank" rel="noopener noreferrer">
+              Buy on Hookit
+            </a>
+          </div>
+        ) : (
+          <PendingActions variant="sheet" describedBy={noteId} />
+        )}
+        <p className="tk-note" id={noteId}>
+          {display.actionsEnabled
+            ? "Verify the full contract above before acting."
+            : "Copy CA and Buy on Hookit stay disabled until the exact contract and listing are verified and approved here. Anyone selling an InkSentinel token today is not us."}
         </p>
+        {copyState === "failed" && (
+          <p className="tk-note" role="status">
+            Copy failed. Select the contract above and copy it manually.
+          </p>
+        )}
         <TokenUtilityCopy />
-        <button type="button" className="tk-see" onClick={onSeeUtility}>
+        <button type="button" className="tk-see" onClick={() => onSeeUtility("token-utility")}>
           See utility
         </button>
       </div>
@@ -183,7 +220,11 @@ function TokenSheet({ onClose, onSeeUtility }: {
 
 /** Header control. Stays visible outside the mobile menu; in the
  *  pending state it shows status only, never a contract or price. */
-export function TokenHeaderControl({ onSeeUtility }: { onSeeUtility: () => void }) {
+export function TokenHeaderControl({ onSeeUtility }: {
+  onSeeUtility: (section: TokenSection) => void;
+}) {
+  const { config, serverNow } = useLaunchSync();
+  const display = deriveLaunchDisplay(config, serverNow ?? 0);
   const [open, setOpen] = useState(false);
   return (
     <span className="tk-header" role="group" aria-label="InkSentinel token on Ink">
@@ -197,12 +238,12 @@ export function TokenHeaderControl({ onSeeUtility }: { onSeeUtility: () => void 
         <Coins aria-hidden size={16} />
         <span className="tk-token-label">Token</span>
         <span className="tk-dot" aria-hidden />
-        <span className="tk-sr">status pending, no official contract published</span>
+        <span className="tk-sr">status {display.state}{display.actionsEnabled ? "" : ", no official contract published"}</span>
       </button>
       {open && (
         <TokenSheet
           onClose={() => setOpen(false)}
-          onSeeUtility={() => { setOpen(false); onSeeUtility(); }}
+          onSeeUtility={(section) => { setOpen(false); onSeeUtility(section); }}
         />
       )}
     </span>
@@ -212,14 +253,17 @@ export function TokenHeaderControl({ onSeeUtility }: { onSeeUtility: () => void 
 /** Compact footer token section: same backend config as header and
  *  token page. Pending shows status only; verified live replaces the
  *  countdown with full CA, Copy CA, Buy on Hookit and explorer link. */
-export function TokenFooterGroup({ onSeeUtility }: { onSeeUtility: () => void }) {
+export function TokenFooterGroup({ onSeeUtility }: {
+  onSeeUtility: (section: TokenSection) => void;
+}) {
   const { config, serverNow } = useLaunchSync();
   const display = deriveLaunchDisplay(config, serverNow ?? 0);
-  const [copied, setCopied] = useState(false);
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
+  const noteId = useId();
   const copyCa = async () => {
     if (!display.actionsEnabled || !config.contract) return;
-    try { await navigator.clipboard.writeText(config.contract); setCopied(true); }
-    catch { setCopied(false); }
+    try { await navigator.clipboard.writeText(config.contract); setCopyState("copied"); }
+    catch { setCopyState("failed"); }
   };
   return (
     <section className="tk-footer" aria-label="InkSentinel token on Ink">
@@ -248,10 +292,12 @@ export function TokenFooterGroup({ onSeeUtility }: { onSeeUtility: () => void })
           <div><dt>Allocation</dt><dd>{TOKEN_ALLOCATION_COPY}. Liquidity ownership and any creator fees will be disclosed separately before launch.</dd></div>
         </dl>
         <p className="tk-footer-links">
-          <button type="button" className="tk-see tk-see-footer" onClick={onSeeUtility}>
+          <button type="button" className="tk-see tk-see-footer"
+            onClick={() => onSeeUtility("token-utility")}>
             Token utility
           </button>
-          <button type="button" className="tk-see tk-see-footer" onClick={onSeeUtility}>
+          <button type="button" className="tk-see tk-see-footer"
+            onClick={() => onSeeUtility("tokenomics")}>
             Tokenomics
           </button>
           <a href={display.actionsEnabled && config.contract
@@ -267,7 +313,7 @@ export function TokenFooterGroup({ onSeeUtility }: { onSeeUtility: () => void })
         {display.actionsEnabled && config.contract && config.listingUrl ? (
           <div className="tk-actions tk-actions-footer">
             <button type="button" className="tk-btn tk-btn-copy" onClick={copyCa}>
-              <Copy aria-hidden size={16} /> {copied ? "Copied" : "Copy CA"}
+              <Copy aria-hidden size={16} /> {copyState === "copied" ? "Copied" : "Copy CA"}
             </button>
             <a className="tk-btn tk-btn-buy" href={config.listingUrl}
               target="_blank" rel="noopener noreferrer">
@@ -275,13 +321,18 @@ export function TokenFooterGroup({ onSeeUtility }: { onSeeUtility: () => void })
             </a>
           </div>
         ) : (
-          <PendingActions variant="footer" />
+          <PendingActions variant="footer" describedBy={noteId} />
         )}
-        <p className="tk-note">
+        <p className="tk-note" id={noteId}>
           {display.actionsEnabled
             ? "Verify the full contract above before acting. Holding or burning never changes any score."
             : "Disabled until the exact contract and Hookit listing are verified and approved here."}
         </p>
+        {copyState === "failed" && (
+          <p className="tk-note" role="status">
+            Copy failed. Select the contract and copy it manually.
+          </p>
+        )}
       </div>
     </section>
   );
