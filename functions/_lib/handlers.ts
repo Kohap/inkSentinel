@@ -1166,6 +1166,9 @@ export async function verifyPrivy(token: string, appId: string = PRIVY_APP_ID): 
     header = JSON.parse(new TextDecoder().decode(b64u(h))) as Row;
     payload = JSON.parse(new TextDecoder().decode(b64u(p))) as Row;
   } catch { invalid(); }
+  if (!header! || typeof header! !== "object" || Array.isArray(header!)
+      || !payload! || typeof payload! !== "object" || Array.isArray(payload!))
+    invalid();
   const nowSec = Math.floor(Date.now() / 1000);
   if (header!.alg !== "ES256" || typeof header!.kid !== "string"
       || header!.kid.length === 0 || header!.kid.length > 128) invalid();
@@ -1788,7 +1791,8 @@ async function setAlertRulePaused(ctx: Ctx, args: Args) {
   if (!row || row.deletedAt != null) throw new Error("That rule no longer exists.");
   let pauses = row.pauses;
   if (paused && row.active) {
-    pauses = [...pauses, { from: nowSec, to: null }];
+    // Bounded history: toggling pause must not grow the JSONB forever.
+    pauses = [...pauses.slice(-199), { from: nowSec, to: null }];
   } else if (!paused) {
     pauses = pauses.map((p) => p.to == null && p.mode !== "global"
       ? { ...p, to: nowSec }
@@ -2194,12 +2198,11 @@ export async function dispatch(
   if (!handler) throw new Error("Unknown action.");
   const clientIp = typeof meta.clientIp === "string" && meta.clientIp.length <= 64
     ? meta.clientIp : "unknown";
-  // Sensitive unauthenticated actions are limited by IP before any
-  // session verification or upstream call.
-  if (action === "privyLogin" || action === "refreshLaunches"
-      || action === "getTokenLogos") {
-    checkRateLimit(action, `ip:${clientIp}`);
-  }
+  // Every action is limited by IP before any session verification or
+  // upstream call, so garbage JWT-shaped tokens cannot force a
+  // Supabase Auth round-trip per request once over limit. The
+  // per-user bucket below still applies after verification.
+  checkRateLimit(action, `ip:${clientIp}`);
   const db = new Db(env);
   const rawToken = typeof args.sessionToken === "string" ? args.sessionToken : null;
   // Only JWT-shaped tokens reach Supabase Auth; anything else is an
@@ -2214,10 +2217,7 @@ export async function dispatch(
     user = await db.verifyUser(sessionToken);
     sessionInvalid = user == null;
   }
-  if (!(action === "privyLogin" || action === "refreshLaunches"
-      || action === "getTokenLogos")) {
-    checkRateLimit(action, user ? `user:${user.id}` : `ip:${clientIp}`);
-  }
+  if (user) checkRateLimit(action, `user:${user.id}`);
   const ctx: Ctx = { env, db, user, sessionInvalid, sessionToken };
   return handler(ctx, args);
 }

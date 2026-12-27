@@ -241,3 +241,19 @@ describe("staged RLS hardening migration", () => {
     expect(sql).toContain("on delete cascade");
   });
 });
+
+describe("audit 2026-12-27 backend fixes", () => {
+  test("IP rate limit runs before session verification for every action", () => {
+    const src = readFileSync(join(root, "functions/_lib/handlers.ts"), "utf8");
+    const dispatchBody = src.slice(src.indexOf("export async function dispatch"));
+    expect(dispatchBody.indexOf("checkRateLimit(action, `ip:${clientIp}`)"))
+      .toBeLessThan(dispatchBody.indexOf("db.verifyUser"));
+    expect(src).toContain("pauses.slice(-199)");
+  });
+
+  test("verifyPrivy rejects JSON null header/payload as invalid sign-in", async () => {
+    const b64 = (s: string) => Buffer.from(s).toString("base64url");
+    await expect(verifyPrivy(`${b64("null")}.${b64("null")}.${b64("x")}`))
+      .rejects.toThrow("Invalid sign-in.");
+  });
+});
