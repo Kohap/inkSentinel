@@ -1328,7 +1328,7 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
           : <div className="pv-art" aria-hidden="true"><HeroArt /></div>}
         <div className="pv-copy">
           <h1 className="pv-h1">Look inside<br />a&nbsp;Hookit<br />launch.</h1>
-          <p>Check liquidity, fees and creator history on Ink. See what moved the risk score.</p>
+          <p>One ticker can hide several contracts. Scan the contract, check liquidity, fees and creator history on Ink, and see what moved the risk score.</p>
           <div onFocus={() => setEyeFocus(true)} onBlur={() => setEyeFocus(false)}>
             <ScanForm id="landing-scan" initial="" onScan={submitScan} />
           </div>

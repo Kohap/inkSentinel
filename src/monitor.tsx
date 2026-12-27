@@ -14,6 +14,7 @@ import { actionFields } from "./fieldsShim";
 import type { Actions } from "./contract";
 import { api, type ApiResponse } from "./api";
 import { TokenLogo } from "./logo";
+import "./radar.css";
 import { ageLabel } from "../shared/age";
 import {
   RULE_PRESETS, UNVERIFIED_REASON_LABEL, summarizeRule,
@@ -1669,90 +1670,186 @@ export function AlertsPage({ onOpen, onScan, onToast }: {
 }
 
 /* Sentinel Radar: same signals as feed; radial rank = recency, angle = spacing.
-   Snapshot/API signals are labelled; chain signals link to Ink explorer. */
+   Snapshot/API signals are labelled; chain signals link to Ink explorer.
+   Look tightened 2026-12-27 (staging): legend, selected state in plot and
+   feed, divide-list feed, responsive toolbar; data/behaviour unchanged. */
 export function RadarPage({ onOpen }: { onOpen: (address: string) => void }) {
   const radar = useQuery({ queryKey: ["radar"], queryFn: () => api.getRadar({}), refetchInterval: 60_000, staleTime: 30_000 });
   const [filter, setFilter] = useState("all");
   const [search, setSearch] = useState("");
-  const [paused, setPaused] = useState(false);
+  const [paused, setPaused] = useState(() =>
+    typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   const [selected, setSelected] = useState<string | null>(null);
-  const signals = (radar.data?.signals ?? []).filter((s: any) =>
+  const all = radar.data?.signals ?? [];
+  const signals = all.filter((s: any) =>
     (filter === "all" || s.category === filter) &&
     (!search || `${s.name} ${s.ticker} ${s.address}`.toLowerCase().includes(search.toLowerCase())));
   const plotted = signals.slice(0, 16);
   const sel = signals.find((s: any) => s.id === selected) ?? signals[0];
-  const color: Record<string, string> = { launch: "var(--purple-text)", warning: "var(--amber)", critical: "var(--red)", reduced: "#2f9e6e", info: "var(--dim)" };
+  const color: Record<string, string> = { launch: "var(--purple-text)", warning: "var(--amber)", critical: "var(--red)", reduced: "var(--emerald)", info: "var(--dim)" };
+  const label: Record<string, string> = { all: "All", launch: "Launches", warning: "Warnings", critical: "Critical", reduced: "Reduced", info: "Info" };
+  const count = (f: string) => f === "all" ? all.length : all.filter((s: any) => s.category === f).length;
+  const pill = (cat: string) => (
+    <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface-2)] px-2 py-0.5 font-mono text-[11px] font-medium uppercase tracking-wide" style={{ color: color[cat] ?? color.info }}>
+      <span aria-hidden className="h-1.5 w-1.5 rounded-full" style={{ background: color[cat] ?? color.info }} />
+      {label[cat] ?? cat}
+    </span>
+  );
   return (
-    <div className="space-y-5">
-      <header>
-        <h1 className="text-[28px] font-semibold tracking-[-0.025em]">Hook Monitor & Sentinel Radar</h1>
-        <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">
-          Real launch and risk signals on Ink.
-        </p>
-        <div className="mt-2"><SnapshotLine snapshot={radar.data?.snapshot} /></div>
+    <div className="space-y-4 sm:space-y-5">
+      <header className="flex flex-wrap items-end justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-[clamp(24px,4vw,30px)] font-semibold leading-tight tracking-[-0.025em]">Hook Monitor & Sentinel Radar</h1>
+          <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">
+            Real launch and risk signals on Ink. Centre is newest; tap a signal to inspect it.
+          </p>
+          <div className="mt-2"><SnapshotLine snapshot={radar.data?.snapshot} /></div>
+        </div>
+        {radar.data && (
+          <p className="shrink-0 rounded-full border border-[var(--purple-line)] bg-[var(--purple-soft)] px-3 py-1 text-[13px] font-medium text-[var(--purple-text)]">
+            {signals.length} signal{signals.length === 1 ? "" : "s"} in view
+          </p>
+        )}
       </header>
       <div className="flex flex-wrap items-center gap-2">
-        {["all", "launch", "warning", "critical", "reduced"].map((f) => (
-          <button key={f} type="button" aria-pressed={filter === f} onClick={() => setFilter(f)}
-            className={filter === f ? btnDark : btnOutline}>{f}</button>
-        ))}
+        <div role="group" aria-label="Filter signals" className="flex flex-wrap gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-1">
+          {["all", "launch", "warning", "critical", "reduced"].map((f) => (
+            <button key={f} type="button" aria-pressed={filter === f} onClick={() => setFilter(f)}
+              className={`inline-flex min-h-9 items-center gap-1.5 rounded-lg px-3 text-sm font-medium transition-colors duration-150 ${filter === f ? "bg-[var(--solid-bg)] text-[var(--solid-fg)]" : "text-[var(--dim)] hover:bg-[var(--surface)] hover:text-[var(--text)]"}`}>
+              {label[f]}
+              <span className={`font-mono text-[11px] ${filter === f ? "opacity-70" : "text-[var(--faint)]"}`}>{count(f)}</span>
+            </button>
+          ))}
+        </div>
         <input aria-label="Search signals" placeholder="Search ticker or address" value={search}
           onChange={(e) => setSearch(e.target.value)}
-          className="min-h-11 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 text-sm" />
+          className="min-h-11 w-full min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 text-sm placeholder:text-[var(--faint)] focus:border-[var(--purple-line)] sm:w-auto sm:min-w-52" />
         <button type="button" className={btnGhost} aria-pressed={paused} onClick={() => setPaused(!paused)}>
           {paused ? "Resume motion" : "Pause motion"}
         </button>
       </div>
-      {radar.isPending && <p className="text-sm text-[var(--dim)]">Loading radar…</p>}
-      {radar.error && <p className="text-sm text-[var(--dim)]">Radar could not load. <button className="underline" onClick={() => void radar.refetch()}>Retry</button></p>}
+      {radar.isPending && (
+        <div aria-label="Loading radar" className="grid gap-4 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)]">
+          <div className="radar-skeleton aspect-square max-h-[420px] w-full rounded-2xl border border-[var(--border)] bg-[var(--surface-2)]" />
+          <div className="radar-skeleton min-h-64 rounded-2xl border border-[var(--border)] bg-[var(--surface-2)]" />
+        </div>
+      )}
+      {radar.error && (
+        <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 text-sm text-[var(--dim)]">
+          Radar could not load. <button className="font-medium text-[var(--purple-text)] underline" onClick={() => void radar.refetch()}>Retry</button>
+        </div>
+      )}
       {radar.data && (
-        <div className="grid gap-5 lg:grid-cols-2">
-          <section aria-label="Radar" className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5">
-            <svg viewBox="0 0 300 300" className="mx-auto w-full max-w-[420px]" role="img" aria-label={`${plotted.length} plotted signals`}>
-              {[140, 105, 70, 35].map((r) => <circle key={r} cx="150" cy="150" r={r} fill="none" stroke="var(--border)" />)}
-              {!paused && <line x1="150" y1="150" x2="150" y2="10" stroke="var(--purple-text)" opacity="0.5">
-                <animateTransform attributeName="transform" type="rotate" from="0 150 150" to="360 150 150" dur="8s" repeatCount="indefinite" />
-              </line>}
+        <div className="grid items-start gap-4 sm:gap-5 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)]">
+          <section aria-label="Radar" className="radar-panel rounded-2xl border border-[var(--border)] p-4 sm:p-5">
+            <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-[15px] font-semibold tracking-[-0.015em]">Sentinel Radar</h2>
+              <ul aria-label="Signal legend" className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-[var(--dim)]">
+                {["launch", "warning", "critical", "reduced"].map((c) => (
+                  <li key={c} className="inline-flex items-center gap-1.5">
+                    <span aria-hidden className="h-2 w-2 rounded-full" style={{ background: color[c] }} />{label[c]}
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <svg viewBox="0 0 300 300" className="mx-auto w-full max-w-[340px] sm:max-w-[420px]" role="img" aria-label={`${plotted.length} plotted signals`}>
+              <defs>
+                <linearGradient id="radar-sweep" x1="0" y1="1" x2="0" y2="0">
+                  <stop offset="0%" stopColor="var(--purple-text)" stopOpacity="0" />
+                  <stop offset="100%" stopColor="var(--purple-text)" stopOpacity="0.55" />
+                </linearGradient>
+              </defs>
+              {[140, 105, 70, 35].map((r, i) => (
+                <circle key={r} cx="150" cy="150" r={r} fill="none"
+                  stroke={i === 0 ? "var(--border-strong)" : "var(--border)"}
+                  strokeDasharray={i === 0 ? undefined : "3 5"} />
+              ))}
+              <line x1="10" y1="150" x2="290" y2="150" stroke="var(--border)" strokeDasharray="2 6" />
+              <line x1="150" y1="10" x2="150" y2="290" stroke="var(--border)" strokeDasharray="2 6" />
+              {!paused && (
+                <g>
+                  <path d="M150 150 L150 10 A140 140 0 0 1 219 29 Z" fill="var(--purple-text)" opacity="0.07" />
+                  <line x1="150" y1="150" x2="150" y2="10" stroke="url(#radar-sweep)" strokeWidth="2" strokeLinecap="round" />
+                  <animateTransform attributeName="transform" type="rotate" from="0 150 150" to="360 150 150" dur="8s" repeatCount="indefinite" />
+                </g>
+              )}
+              <circle cx="150" cy="150" r="4" fill="var(--purple-text)" />
+              <circle cx="150" cy="150" r="9" fill="none" stroke="var(--purple-line)" />
               {plotted.map((s: any, i: number) => {
-                const angle = (i / Math.max(plotted.length, 1)) * Math.PI * 2;
+                const angle = (i / Math.max(plotted.length, 1)) * Math.PI * 2 - Math.PI / 2;
                 const radius = 35 + (i / 16) * 105;
-                return <circle key={s.id} cx={150 + Math.cos(angle) * radius} cy={150 + Math.sin(angle) * radius} r="7"
-                  fill={color[s.category] ?? color.info} tabIndex={0} role="button" aria-label={s.title}
-                  onClick={() => setSelected(s.id)} onKeyDown={(e) => e.key === "Enter" && setSelected(s.id)} style={{ cursor: "pointer" }} />;
+                const cx = 150 + Math.cos(angle) * radius;
+                const cy = 150 + Math.sin(angle) * radius;
+                const isSel = sel?.id === s.id;
+                return (
+                  <g key={s.id} className="radar-dot" tabIndex={0} role="button" aria-label={s.title} aria-pressed={isSel}
+                    opacity={sel && !isSel ? 0.55 : 1}
+                    onClick={() => setSelected(s.id)} onKeyDown={(e) => e.key === "Enter" && setSelected(s.id)}>
+                    {isSel && <circle className="radar-halo" cx={cx} cy={cy} r="11" fill="none" stroke={color[s.category] ?? color.info} strokeWidth="1.5" />}
+                    {isSel && <circle cx={cx} cy={cy} r="11.5" fill="none" stroke={color[s.category] ?? color.info} strokeWidth="1.5" />}
+                    <circle className="radar-dot-core" cx={cx} cy={cy} r={isSel ? 8 : 6.5}
+                      fill={color[s.category] ?? color.info} stroke="var(--surface)" strokeWidth="2" />
+                  </g>
+                );
               })}
             </svg>
-            {signals.length === 0 && <p className="text-center text-sm text-[var(--dim)]">Quiet radar, no genuine events in this view.</p>}
+            {signals.length === 0 && <p className="py-2 text-center text-sm text-[var(--dim)]">Quiet radar, no genuine events in this view.</p>}
             {sel && (
-              <div className="mt-4 rounded-lg bg-[var(--surface-2)] p-4 text-sm">
-                <p className="font-medium">{sel.title}</p>
-                <p className="mt-1 text-[var(--dim)]">{sel.detail}</p>
+              <div className="mt-3 border-t border-[var(--border)] pt-4 text-sm">
+                <div className="flex flex-wrap items-center gap-2">
+                  {pill(sel.category)}
+                  <p className="min-w-0 font-medium leading-snug">{sel.title}</p>
+                </div>
+                <p className="mt-1.5 leading-relaxed text-[var(--dim)]">{sel.detail}</p>
                 <p className="mt-2 font-mono text-xs text-[var(--faint)]">
-                  {sel.category} · {sel.source} · {fmtTime(sel.at)}{sel.blockNumber ? ` · block ${sel.blockNumber}` : ""}
+                  {sel.source} · {fmtTime(sel.at)}{sel.blockNumber ? ` · block ${sel.blockNumber}` : ""}
                 </p>
-                {sel.evidence?.map((r: any) => <p key={r.label} className="font-mono text-xs">{r.label}: {r.before} → {r.after}</p>)}
+                {sel.evidence?.length > 0 && (
+                  <dl className="mt-3 space-y-1 rounded-lg bg-[var(--surface-2)] p-3 font-mono text-xs">
+                    {sel.evidence.map((r: any) => (
+                      <div key={r.label} className="flex flex-wrap justify-between gap-x-4 gap-y-0.5">
+                        <dt className="text-[var(--faint)]">{r.label}</dt>
+                        <dd className="break-all">{r.before} → {r.after}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                )}
                 <div className="mt-3 flex flex-wrap gap-2">
-                  {sel.address && <button className={btnOutline} onClick={() => onOpen(sel.address)}>View token</button>}
+                  {sel.address && <button className={btnDark} onClick={() => onOpen(sel.address)}>View token</button>}
                   {sel.txHash && <a className={btnOutline} href={`https://explorer.inkonchain.com/tx/${sel.txHash}`} target="_blank" rel="noreferrer">Ink explorer</a>}
                   <a className={btnGhost} href="#alerts">Create alert</a>
                 </div>
               </div>
             )}
           </section>
-          <section aria-label="Activity feed" className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5">
-            <h2 className="text-[15px] font-semibold">Activity feed</h2>
-            <ul className="mt-3 space-y-2">
-              {signals.map((s: any) => (
-                <li key={s.id}>
-                  <button type="button" onClick={() => setSelected(s.id)}
-                    className="w-full rounded-lg border border-[var(--border)] p-3 text-left text-sm hover:bg-[var(--surface-2)]">
-                    <span style={{ color: color[s.category] }} className="font-mono text-xs uppercase">{s.category}</span>{" "}
-                    <span className="font-medium">{s.title}</span>
-                    <span className="block font-mono text-xs text-[var(--faint)]">{s.source} · {fmtTime(s.at)}</span>
-                  </button>
-                </li>
-              ))}
+          <section aria-label="Activity feed" className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
+            <div className="flex items-baseline justify-between gap-2">
+              <h2 className="text-[15px] font-semibold tracking-[-0.015em]">Activity feed</h2>
+              <span className="font-mono text-[11px] text-[var(--faint)]">{signals.length} shown</span>
+            </div>
+            <ul className="radar-feed-scroll mt-2 max-h-[560px] divide-y divide-[var(--border)] overflow-y-auto lg:max-h-[640px]">
+              {signals.map((s: any) => {
+                const isSel = sel?.id === s.id;
+                return (
+                  <li key={s.id}>
+                    <button type="button" onClick={() => setSelected(s.id)} aria-pressed={isSel}
+                      className={`relative flex min-h-11 w-full items-start gap-3 rounded-r-lg py-3 pl-3 pr-2 text-left text-sm transition-colors duration-150 hover:bg-[var(--surface-2)] ${isSel ? "bg-[var(--purple-soft)]" : ""}`}>
+                      {isSel && <span aria-hidden className="absolute inset-y-2 left-0 w-[3px] rounded-full bg-[var(--purple-text)]" />}
+                      <span aria-hidden className="mt-[7px] h-2 w-2 shrink-0 rounded-full" style={{ background: color[s.category] ?? color.info }} />
+                      <span className="min-w-0 flex-1">
+                        <span className="block font-medium leading-snug">{s.title}</span>
+                        <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+                          {pill(s.category)}
+                          <span className="font-mono text-[11px] text-[var(--faint)]">{s.source}</span>
+                        </span>
+                      </span>
+                      <span className="shrink-0 pt-0.5 font-mono text-[11px] text-[var(--faint)]">{fmtTime(s.at)}</span>
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
-            {signals.length === 0 && <p className="text-sm text-[var(--dim)]">No events match.</p>}
+            {signals.length === 0 && <p className="py-4 text-sm text-[var(--dim)]">No events match. Try clearing the search or filter.</p>}
           </section>
         </div>
       )}
