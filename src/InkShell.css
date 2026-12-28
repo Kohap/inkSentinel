@@ -4,9 +4,17 @@
 .is-header a,.is-footer a{text-decoration:none;color:inherit;transition:color .18s,background .18s}
 .is-header a:hover{color:var(--purple-text)}
 .is-header a:focus-visible,.is-menu:focus-visible,.is-footer a:focus-visible,.is-top:focus-visible{outline:3px solid #8751fa;outline-offset:3px;border-radius:4px}
-.is-header{position:sticky;top:0;background:var(--header-bg);background:color-mix(in srgb,var(--header-bg) 86%,transparent);backdrop-filter:blur(12px) saturate(1.4);-webkit-backdrop-filter:blur(12px) saturate(1.4);z-index:40;padding:0 calc(clamp(16px,2.2vw,40px) + 8px);height:80px;display:flex;align-items:center;justify-content:space-between}
-.is-header nav{display:flex;align-items:center;gap:34px;position:absolute;left:50%;transform:translateX(-50%)}
-.is-header nav a{color:var(--ink-3);min-height:44px;display:inline-flex;align-items:center}
+/* No backdrop-filter/filter/transform on the header or its action
+   ancestors: any of them creates a containing block for fixed
+   descendants, which trapped the token dialog (and the mobile account
+   sheet) inside the 80px header box instead of the viewport. The
+   near-opaque background keeps the same read without the glass blur.
+   Brand, nav and actions each own a grid column, so the nav can never
+   paint over the actions the way the old absolute-centred nav did. */
+.is-header{position:sticky;top:0;background:var(--header-bg);background:color-mix(in srgb,var(--header-bg) 94%,transparent);z-index:40;padding:0 calc(clamp(16px,2.2vw,40px) + 8px);height:80px;display:grid;grid-template-columns:auto minmax(0,1fr) auto;column-gap:24px;align-items:center}
+.is-header>a{min-width:0}
+.is-header nav{display:flex;align-items:center;gap:34px;justify-self:center;min-width:0;flex-wrap:nowrap}
+.is-header nav a{color:var(--ink-3);min-height:44px;display:inline-flex;align-items:center;white-space:nowrap}
 .is-header nav a[aria-current=page]{font-weight:600;color:var(--purple-text)}
 .is-brand{display:inline-flex;align-items:center;gap:5px;min-height:44px;font:600 22px var(--font-display);letter-spacing:-.055em;color:var(--ink)}
 .is-brand svg{width:31px;height:34px;color:var(--purple-text)}
@@ -28,7 +36,7 @@
 .is-network{display:flex;align-items:center;gap:9px;font-size:15px;font-weight:500;letter-spacing:-.035em}
 .is-network small{font:500 13px var(--font-mono);color:var(--ink-3)}
 .is-network:before{content:'';width:15px;height:15px;border-radius:50%;background:repeating-linear-gradient(130deg,#7c31ea 0px 3px,#ebddff 3px 4px)}
-.is-actions{display:flex;align-items:center;gap:10px}
+.is-actions{display:flex;align-items:center;gap:10px;min-width:0;justify-self:end}
 .is-theme{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:50%;border:1px solid var(--line);background:var(--field);color:var(--ink);cursor:pointer;transition:background .18s,color .18s,border-color .18s;flex-shrink:0}
 .is-theme:hover{color:var(--purple-text);border-color:var(--purple-line)}
 .is-theme:focus-visible{outline:3px solid #8751fa;outline-offset:3px}
@@ -166,3 +174,35 @@ details.is-group .is-group-links a{min-height:44px}
 .is-token-link{gap:7px}
 .is-soon{padding:2px 8px;border-radius:999px;background:var(--purple-soft);border:1px solid var(--purple-line);color:var(--purple-text);font-size:11px;font-weight:600;letter-spacing:.01em;white-space:nowrap}
 @media(min-width:791px) and (max-width:1180px){.is-soon{display:none}}
+
+/* Launch-audit header fit (2026-12-28). Breakpoints are in em so
+   browser zoom and root text scaling collapse the header earlier, not
+   just narrow windows: at 200% zoom a 1363px window is ~681 CSS px
+   and a 2048px window is 1024 CSS px, both inside the menu range.
+   Shed order keeps every destination reachable: the Coming soon pill
+   first (Token stays), then the Open scanner CTA and Ink badge
+   (Scanner stays in the nav), then nav gaps, then the whole nav into
+   the menu before brand + nav + a long truncated account label
+   (max-w-36) + theme can collide. Worst-case widths are modelled in
+   tests/launch-audit-nav.test.ts. */
+@media(max-width:93.75em){.is-soon{display:none}}
+@media(max-width:87.5em){.is-solid{display:none}.is-network{display:none}}
+@media(max-width:73.75em){
+ .is-header{column-gap:16px}
+ .is-header nav{gap:12px}
+}
+@media(max-width:64em){
+ .is-menu{display:flex;align-items:center;justify-content:center;min-width:44px;height:44px;padding:0 4px;border:0;background:none;cursor:pointer;color:inherit}
+ .is-header nav{display:none;position:absolute;left:0;right:0;top:100%;transform:none;background:var(--header-bg);flex-direction:column;width:100%;padding:10px 24px 20px;border-bottom:1px solid var(--line);gap:0;align-items:stretch;box-shadow:var(--shadow-lg);z-index:41}
+ .is-header nav[data-open=true]{display:flex;animation:is-enter .17s ease-out}
+ .is-header nav a{padding:14px 4px;font-size:16px}
+ /* The menu has room for the pill the inline nav shed. */
+ .is-header nav a.is-token-link .is-soon{display:inline-flex}
+ @keyframes is-enter{from{opacity:.4;transform:translateY(-4px)}to{opacity:1;transform:none}}
+}
+@media(prefers-reduced-motion:reduce){
+ .is-header nav[data-open=true]{animation:none}
+}
+/* Telegram has no destination yet: an inactive label, never a link
+   to the homepage. */
+.is-socials .is-social-soon{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:50%;border:1px solid #ffffff30;color:#fff;background:#ffffff0d;opacity:.55;cursor:default}

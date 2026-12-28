@@ -7,10 +7,12 @@ import { useEffect, useId, useRef, useState } from "react";
 import { CalendarPlus, Check, Copy, ExternalLink } from "lucide-react";
 
 import {
-  calendarLinks, deriveLaunchDisplay, launchDateLabel,
+  calendarLinks, deriveLaunchDisplay, feeDisclosureBlocksActivation,
+  feeDisclosureLines, feeDisclosureSummary, formatBps, launchDateLabel,
   type LaunchConfig,
 } from "../shared/tokenLaunch";
 export { useLaunchSync } from "./launchSync";
+import { useLaunchSync } from "./launchSync";
 import { HeroMotion } from "./motion";
 import "./tokenPage.css";
 
@@ -72,8 +74,13 @@ export function LaunchCountdown({ config, serverNow }: {
 const PLANNED_FACTS: [string, (c: LaunchConfig) => string][] = [
   ["Initial supply", (c) => c.planned.supply],
   ["Team allocation", (c) => c.planned.teamAllocation],
-  ["Developer pre-buy", (c) => c.planned.developerPreBuy],
-  ["Additional hook tax", (c) => c.planned.additionalHookTax],
+  ["Developer pre-buy", (c) => "None"],
+  ["Additional hook tax", (c) =>
+    `${formatBps(c.feeDisclosure.hookTax.buyBps)} buy · ${formatBps(c.feeDisclosure.hookTax.sellBps)} sell`],
+  ["Hookit base fee", (c) => `${formatBps(c.feeDisclosure.baseFee.bps)} separate`],
+  ["Total before other charges", (c) =>
+    `${formatBps(c.feeDisclosure.totalBeforeOtherChargesBps.buy)} per swap`],
+  ["Fee recipients and split", () => "Not applicable: no hook tax"],
   ["Network", (c) => c.planned.network],
   ["Launch platform", (c) => c.planned.launchPlatform],
 ];
@@ -82,12 +89,16 @@ export function TokenHero({ config, serverNow, onExplore }: {
   config: LaunchConfig; serverNow: number | null; onExplore: () => void;
 }) {
   const display = deriveLaunchDisplay(config, serverNow);
+  // Fee verification pending blocks Copy CA / Buy even if identity is
+  // otherwise live: fee terms must be verified first.
+  const feeBlocked = feeDisclosureBlocksActivation(config.feeDisclosure);
+  const actionsEnabled = display.actionsEnabled && !feeBlocked;
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const noteId = useId();
   const copyTimer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(copyTimer.current), []);
   const copyCa = async () => {
-    if (!display.actionsEnabled || !config.contract) return;
+    if (!actionsEnabled || !config.contract) return;
     try {
       await navigator.clipboard.writeText(config.contract);
       setCopyState("copied");
@@ -114,7 +125,7 @@ export function TokenHero({ config, serverNow, onExplore }: {
           <button type="button" className="tp-btn tp-btn-primary" onClick={onExplore}>
             Explore utility
           </button>
-          {display.actionsEnabled && config.contract && config.listingUrl ? (
+          {actionsEnabled && config.contract && config.listingUrl ? (
             <>
               <button type="button" className="tp-btn" onClick={copyCa}>
                 <Copy aria-hidden size={15} /> {copyState === "copied" ? "Copied" : "Copy CA"}
@@ -137,13 +148,19 @@ export function TokenHero({ config, serverNow, onExplore }: {
             </>
           )}
         </div>
+        {/* Summary renders the concise breakdown beside Buy: 0% team
+            allocation planned, no developer pre-buy, 0% hook tax planned
+            (no additional hook tax), plus Hookit's separate 1% base fee. */}
         <p className="tp-hero-note" id={noteId}>
-          0% team allocation planned · No developer pre-buy · No paid scores.
-          {display.actionsEnabled
+          {feeDisclosureSummary(config.feeDisclosure)} No paid scores.
+          {actionsEnabled
             ? " Verify the contract below before acting."
-            : " No official contract has been published here. Anyone selling an InkSentinel token today is not us."}
+            : feeBlocked && display.actionsEnabled
+              ? " Fee verification is pending, so Copy CA and Buy on Hookit stay disabled."
+              : " No official contract has been published here. Anyone selling an InkSentinel token today is not us."}
+          {" "}<a href="#token-transparency">Full fee disclosure</a>
         </p>
-        {display.actionsEnabled && config.contract && (
+        {actionsEnabled && config.contract && (
           <p className="tp-ca" tabIndex={0}>{config.contract}</p>
         )}
         {copyState === "failed" && (
@@ -160,7 +177,7 @@ export function TokenHero({ config, serverNow, onExplore }: {
         </dl>
         <p className="tp-facts-note">
           Planned configuration, labelled as planned until independently
-          verified at launch.
+          verified at launch. {feeDisclosureLines(config.feeDisclosure)[3]}
         </p>
       </div>
     </section>
@@ -205,8 +222,11 @@ export function TokenUtilitySections({ config }: { config: LaunchConfig }) {
       <h2>Utility</h2>
       <p className="tp-section-sub">
         Future functionality is planned until implemented and verified.
-        Adaptive pricing reviews may only reduce the Pro minimum and burn
-        amount, with owner approval and seven days of public notice.
+        Token utility stays off while fee verification is pending. No
+        additional hook tax is planned; the Hookit base fee applies to
+        swaps only, never to holdings, scans or report burns. Adaptive pricing reviews may only reduce the Pro
+        minimum and burn amount, with owner approval and seven days of
+        public notice.
       </p>
       <div className="tp-tiers">
         {tiers.map((t) => (
@@ -226,6 +246,9 @@ export function TokenUtilitySections({ config }: { config: LaunchConfig }) {
 }
 
 export function TokenTransparency() {
+  // Same backend config as hero/footer: one versioned fee disclosure.
+  const { config } = useLaunchSync();
+  const d = config.feeDisclosure;
   const commitments = [
     "Zero planned team allocation",
     "Zero developer pre-buy",
@@ -233,7 +256,11 @@ export function TokenTransparency() {
     "No paid risk scores",
     "No mandatory staking",
     "No automatic token spending",
+    "0% planned hook tax, disclosed before launch",
     "Independent creator fee disclosure",
+    `No additional hook tax (${formatBps(d.hookTax.buyBps)} buys, ${formatBps(d.hookTax.sellBps)} sells); Hookit's ${formatBps(d.baseFee.bps)} base fee applies separately`,
+    "No hook-tax recipients or split: not applicable at a zero rate",
+    "No second fee collection by InkSentinel",
   ];
   return (
     <section aria-label="Transparency commitments" className="tp-transparency" id="token-transparency">
@@ -243,13 +270,16 @@ export function TokenTransparency() {
           <li key={c}><Check aria-hidden size={15} /> {c}</li>
         ))}
       </ul>
+      <h3>Fee disclosure</h3>
+      {feeDisclosureLines(d).map((line) => <p key={line}>{line}</p>)}
       <p>
         Holding or burning tokens never influences a project's risk score,
         position, warning or evidence. InkSentinel's own token, if launched,
-        is scored under the same published rules with affiliation disclosed.
-        Liquidity ownership and any creator fees are disclosed separately
-        before launch. No distribution percentages, valuations, holder
-        counts or burned figures are shown until they are verified.
+        is scored under the same published rules with affiliation disclosed,
+        using its observed fees like any other launch. Liquidity ownership
+        is disclosed separately before launch. No distribution percentages,
+        valuations, holder counts or burned figures are shown until they
+        are verified.
       </p>
     </section>
   );

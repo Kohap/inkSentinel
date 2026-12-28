@@ -2,7 +2,7 @@
 // token page and footer so every placement shows the same state. The
 // device clock alone is never trusted: offsets come from getTokenLaunch,
 // stale samples stop being trusted, and failure falls back to PENDING.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   PENDING_LAUNCH_CONFIG, estimateServerNow,
@@ -84,3 +84,96 @@ export function useLaunchSync(): LaunchSync & { serverNow: number | null } {
   };
 }
 
+
+/* ------------------------------------------------ publication sync
+ * Silent client/backend consistency (2026-12-28 audit: Alerts
+ * advanced to a new snapshot while Scanner kept serving the old
+ * board until reload). A lightweight revision check runs on focus,
+ * reconnect, route change and every 45s while visible; a changed
+ * revision invalidates the data queries so every surface converges
+ * on the same publication without a manual reload. This is backend
+ * sync only: no status/freshness UI is rendered from it (the owner
+ * removed internal status from the frontend). Out-of-order or
+ * older responses never win. */
+export interface PublicationRevision {
+  revision: string;
+  capturedAt: number; // unix seconds, latest accepted capture
+  fetchedAt?: number;
+  scoringVersion?: string;
+}
+
+export function acceptPublicationRevision(
+  prev: PublicationRevision | null,
+  next: PublicationRevision | null | undefined,
+): boolean {
+  if (!next || typeof next.revision !== "string" || !next.revision) return false;
+  if (!Number.isFinite(next.capturedAt) || next.capturedAt <= 0) return false;
+  if (!prev) return true;
+  if (next.capturedAt > prev.capturedAt) return true;
+  // Same capture, different revision (e.g. rescore): accept once.
+  return next.capturedAt === prev.capturedAt && next.revision !== prev.revision;
+}
+
+let knownRevision: PublicationRevision | null = null;
+let revisionSeq = 0;
+let revisionInflight: Promise<void> | null = null;
+let lastRevisionCheckMs = 0;
+
+export function checkPublicationRevision(
+  onChange: (next: PublicationRevision) => void,
+  force = false,
+): Promise<void> {
+  const now = Date.now();
+  if (revisionInflight) return revisionInflight;
+  if (!force && now - lastRevisionCheckMs < 10_000) return Promise.resolve();
+  lastRevisionCheckMs = now;
+  const seq = ++revisionSeq;
+  revisionInflight = api.getPublicationRevision()
+    .then((res) => {
+      if (seq !== revisionSeq) return; // superseded check: ignore
+      const next = res as PublicationRevision | null;
+      if (!acceptPublicationRevision(knownRevision, next)) return;
+      const first = knownRevision === null;
+      knownRevision = next;
+      // First sighting only records the baseline; the queries that
+      // just loaded are already on (or converging to) it.
+      if (!first && next) onChange(next);
+    })
+    .catch(() => { /* keep last good publication; next check retries */ })
+    .finally(() => { revisionInflight = null; });
+  return revisionInflight;
+}
+
+export function usePublicationSync(
+  onChange: (next: PublicationRevision) => void,
+  routeKey: string,
+): void {
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  useEffect(() => {
+    const check = (force = false) => {
+      if (!document.hidden) {
+        void checkPublicationRevision((next) => onChangeRef.current(next), force);
+      }
+    };
+    check();
+    const poll = window.setInterval(() => check(), 45_000);
+    const wake = () => check(true);
+    document.addEventListener("visibilitychange", wake);
+    window.addEventListener("focus", wake);
+    window.addEventListener("online", wake);
+    return () => {
+      window.clearInterval(poll);
+      document.removeEventListener("visibilitychange", wake);
+      window.removeEventListener("focus", wake);
+      window.removeEventListener("online", wake);
+    };
+  }, []);
+  // Route change: re-check (throttled inside) so navigating to a
+  // surface after a publication cannot serve the previous one.
+  useEffect(() => {
+    if (!document.hidden) {
+      void checkPublicationRevision((next) => onChangeRef.current(next));
+    }
+  }, [routeKey]);
+}

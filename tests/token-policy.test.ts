@@ -27,7 +27,9 @@ describe("token policy revision 3 proposal",()=>{
    expect(checkPolicyBalance(h+b,d).enoughForOne).toBe(true);}
  });
  test("genesis mismatch blocks",()=>{
+  expect(TOKEN_PROPOSAL.extraHookTaxBps).toBe(0);
   expect(genesisMatchesProposal({supplyWholeTokens:1000000000n,teamBps:0,devBuyWholeTokens:0n,extraHookTaxBps:0})).toBe(true);
+  expect(genesisMatchesProposal({supplyWholeTokens:1000000000n,teamBps:0,devBuyWholeTokens:0n,extraHookTaxBps:200})).toBe(false);
   expect(genesisMatchesProposal({supplyWholeTokens:999999999n,teamBps:0,devBuyWholeTokens:0n,extraHookTaxBps:0})).toBe(false);
   expect(genesisMatchesProposal({supplyWholeTokens:1000000000n,teamBps:0,devBuyWholeTokens:1n,extraHookTaxBps:0})).toBe(false);
  });

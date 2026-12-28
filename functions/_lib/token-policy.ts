@@ -1,8 +1,24 @@
 // Server-only InkSentinel token policy revision 3 (staging, switches OFF).
 // Proposal values are separate from the active launch record: nothing here
 // approves, enables, or transacts. Ported from token-kit policy.mjs/Pricing.md.
+import {
+  PLANNED_FEE_DISCLOSURE, feeDisclosureBlocksActivation, feeDisclosureErrors,
+  type FeeDisclosure,
+} from "../../shared/tokenLaunch";
+export { PLANNED_FEE_DISCLOSURE };
 export const TOKEN_PROPOSAL = Object.freeze({
   initialSupplyTokens: "1000000000", devBuyTokens: "0", extraHookTaxBps: 0,
+  // Direction-explicit fee terms, sourced from the one versioned
+  // disclosure (shared/tokenLaunch) so policy and copy cannot drift.
+  // extraHookTaxBps above is the legacy single-value alias of these.
+  feeDisclosureVersion: PLANNED_FEE_DISCLOSURE.version,
+  hookTaxBuyBps: PLANNED_FEE_DISCLOSURE.hookTax.buyBps,
+  hookTaxSellBps: PLANNED_FEE_DISCLOSURE.hookTax.sellBps,
+  hookitBaseFeeBps: PLANNED_FEE_DISCLOSURE.baseFee.bps,
+  totalFeeBeforeOtherChargesBps: PLANNED_FEE_DISCLOSURE.totalBeforeOtherChargesBps.buy,
+  feeSplitStatus: PLANNED_FEE_DISCLOSURE.split.status,
+  feeSettlementStatus: PLANNED_FEE_DISCLOSURE.split.settlement,
+  feeVerificationStatus: PLANNED_FEE_DISCLOSURE.status,
   proHoldTokens: "25000", burnTokensPerReport: "250", creditsPerBurn: 1,
   reviewDays: 30, noticeDays: 7, holdTargetUsdCents: 2500,
   burnTargetUsdCents: 25, reduceOnly: true, autoApply: false,
@@ -45,12 +61,33 @@ export function checkPolicyBalance(balanceBase: bigint, decimals: number, rate: 
   };
 }
 /** Genesis mismatch stops activation: Hookit Factory v3 plan is exactly 1B
- * whole tokens, 0% team, zero dev buy, zero optional hook tax. */
+ * whole tokens, 0% team, zero dev buy, 0% (0 bps) hook tax. */
 export function genesisMatchesProposal(q: {
   supplyWholeTokens: bigint; teamBps: number; devBuyWholeTokens: bigint; extraHookTaxBps: number;
 }): boolean {
   return q.supplyWholeTokens === INITIAL_SUPPLY && q.teamBps === 0 &&
     q.devBuyWholeTokens === 0n && q.extraHookTaxBps === 0;
+}
+/** Direction-explicit genesis fee check against the disclosure: buy and
+ * sell hook tax (both planned at zero) and the separate Hookit base
+ * fee must each match the planned bps. Any nonzero hook tax fails,
+ * and the base fee is never hidden behind the zero hook tax. Observed
+ * values come from read-only launch evidence; nothing is assumed. */
+export function genesisFeeMatchesDisclosure(q: {
+  teamBps: number; devBuyWholeTokens: bigint;
+  hookTaxBuyBps: number; hookTaxSellBps: number; hookitBaseFeeBps: number;
+}, d: FeeDisclosure = PLANNED_FEE_DISCLOSURE): boolean {
+  return feeDisclosureErrors(d).length === 0 &&
+    q.teamBps === d.teamAllocationBps &&
+    q.devBuyWholeTokens === BigInt(d.developerPreBuyTokens) &&
+    q.hookTaxBuyBps === d.hookTax.buyBps &&
+    q.hookTaxSellBps === d.hookTax.sellBps &&
+    q.hookitBaseFeeBps === d.baseFee.bps;
+}
+/** True only when fee terms and temporary fees are verified; while
+ * pending, Copy CA, Buy and utility stay blocked. */
+export function feeActivationReady(d: FeeDisclosure = PLANNED_FEE_DISCLOSURE): boolean {
+  return !feeDisclosureBlocksActivation(d);
 }
 /** 30-day reduce-only review proposal. Inputs must be 30 complete UTC days
  * of daily TWAP USD x genesis supply, rounded up, quality-gated upstream.

@@ -12,12 +12,13 @@ import {
 } from "recharts";
 import { actionFields } from "./fieldsShim";
 import type { Actions } from "./contract";
-import { api, type ApiResponse } from "./api";
+import { api, clearAlertIntent, readAlertIntent, saveAlertIntent, type ApiResponse } from "./api";
 import { TokenLogo } from "./logo";
 import "./radar.css";
 import { ageLabel } from "../shared/age";
 import {
-  RULE_PRESETS, UNVERIFIED_REASON_LABEL, summarizeRule,
+  RULE_PRESETS, UNVERIFIED_REASON_LABEL, liquidityRuleText,
+  matchesLaunchSearch, radarViewState, summarizeRule,
   type RuleConfig, type RulePreset,
 } from "../shared/monitor";
 
@@ -183,6 +184,17 @@ export function TimelineSection({ detail, onOpen }: {
             ))}
           </ul>
         </div>
+      )}
+      {detail.launch?.liquidityBasis?.verificationState === "unverified" && (
+        <p className="mt-3 text-xs leading-relaxed text-[var(--dim)]">
+          {detail.launch.liquidityBasis.ruleText}{" "}
+          Observed {detail.launch.liquidityBasis.observedCount} of{" "}
+          {detail.launch.liquidityBasis.requiredCount} required captures over{" "}
+          {(detail.launch.liquidityBasis.elapsedSec / 3600).toFixed(1)}h
+          {detail.launch.liquidityBasis.pending.length
+            ? <>; pending: {detail.launch.liquidityBasis.pending.join(", ")}</>
+            : null}.
+        </p>
       )}
       {detail.events.length > 0 && (
         <div className="mt-4">
@@ -603,8 +615,8 @@ function PrefsForm({ prefs }: { prefs: Alerts["prefs"] }) {
         exactly −30%. Alerts appear here only, InkSentinel sends no email
         or push notifications. A liquidity move that contradicts a stable
         market is held unverified instead of alerting until following
-        snapshots confirm the new level (3 in-tolerance snapshots at
-        dense cadence); it is labelled in the launch timeline.
+        snapshots confirm the new level. {liquidityRuleText(null)} It is
+        labelled in the launch timeline.
         Editing thresholds never rewrites earlier events.
       </p>
       <div className="mt-4 grid gap-4 sm:grid-cols-2">
@@ -1047,6 +1059,18 @@ export function AlertsPage({ onOpen, onScan, onToast }: {
   const [historyDays, setHistoryDays] = useState(7);
   const [hookToken, setHookToken] = useState("");
   const [evidence, setEvidence] = useState<GroupedEvent | null>(null);
+  // Alert handoff from Radar/detail, retained across sign-in in
+  // sessionStorage. Verified against the current snapshot before
+  // anything is prefilled; saving still needs explicit confirmation
+  // in the rule editor.
+  const [intent, setIntent] = useState(() => readAlertIntent());
+  const intentLaunch = useQuery({
+    queryKey: ["launch", intent?.contract],
+    queryFn: () => api.getLaunch({ address: intent!.contract }),
+    enabled: intent != null,
+    staleTime: 30_000,
+  });
+  const verifiedIntent = intentLaunch.data?.launch ?? null;
   const [editor, setEditor] = useState<EditorTarget | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Alerts["rules"][number] | null>(null);
   const [testTarget, setTestTarget] = useState<Alerts["rules"][number] | null>(null);
@@ -1161,6 +1185,56 @@ export function AlertsPage({ onOpen, onScan, onToast }: {
   return (
     <div className="mx-auto max-w-[1160px] space-y-6 py-4">
       {header}
+
+      {intent && (
+        <section aria-label="Alert setup" className="rounded-xl border border-[var(--purple-line)] bg-[var(--purple-soft)] p-5">
+          <h2 className="text-[15px] font-semibold">
+            Alert for {verifiedIntent
+              ? <>${verifiedIntent.ticker} · {verifiedIntent.name}</>
+              : intent.ticker
+                ? <>${intent.ticker}{intent.name ? <> · {intent.name}</> : null}</>
+                : "selected launch"}
+          </h2>
+          <p className="mt-1 break-all font-mono text-xs text-[var(--dim)]">
+            {intent.contract} · Ink (chain 57073)
+            {intent.eventId ? <> · event {intent.eventId}</> : null}
+          </p>
+          {intentLaunch.isPending && (
+            <p className="mt-2 text-sm text-[var(--dim)]">Verifying this launch against the current snapshot…</p>
+          )}
+          {intentLaunch.data && !verifiedIntent && (
+            <p className="mt-2 text-sm text-[var(--dim)]">
+              {intentLaunch.data.indexing?.state === "awaiting-hookit-indexing"
+                ? "Seen on Ink · awaiting Hookit indexing. An alert can be set once Hookit reports and scores it; your selection is kept here meanwhile."
+                : "This contract is not in the current Hookit snapshot, so an alert cannot be set for it yet."}
+            </p>
+          )}
+          {verifiedIntent && !d?.hasAccount && (
+            <p className="mt-2 text-sm text-[var(--dim)]">
+              Sign in from the account button at the top to set this alert.
+              Your selection is kept on this tab through sign-in.
+            </p>
+          )}
+          <div className="mt-3 flex flex-wrap gap-2">
+            {verifiedIntent && d?.hasAccount && (
+              <button type="button" className={btnDark}
+                onClick={() => setEditor(editorFor(intent.contract) ?? {
+                  address: intent.contract,
+                  name: verifiedIntent.name, ticker: verifiedIntent.ticker,
+                  preset: "essential",
+                  config: { ...RULE_PRESETS.essential.config },
+                  isNew: true,
+                })}>
+                Set up alert
+              </button>
+            )}
+            <button type="button" className={btnGhost}
+              onClick={() => { clearAlertIntent(); setIntent(null); }}>
+              Dismiss
+            </button>
+          </div>
+        </section>
+      )}
 
       {alerts.isPending && <p className="py-6 text-sm text-[var(--dim)]">Loading alerts…</p>}
       {alerts.error && (
@@ -1582,6 +1656,10 @@ export function AlertsPage({ onOpen, onScan, onToast }: {
       {editor && (
         <RuleEditor target={editor} onClose={() => setEditor(null)}
           onSaved={() => {
+            if (intent && editor.address === intent.contract) {
+              clearAlertIntent();
+              setIntent(null);
+            }
             setEditor(null);
             setView("rules");
             onToast("Rule saved. It applies to future hourly checks.");
@@ -1659,9 +1737,8 @@ export function AlertsPage({ onOpen, onScan, onToast }: {
                   <p className="text-sm leading-relaxed text-[var(--dim)]">
                     Reported liquidity moved sharply while the market stayed
                     broadly stable. InkSentinel holds this as unverified
-                    until following snapshots confirm or reverse it
-                    (3 in-tolerance snapshots at dense cadence at the
-                    new level).
+                    until following snapshots confirm or reverse it.{" "}
+                    {liquidityRuleText(null)}
                   </p>
                 )}
                 {testRule.data.matched.length > 0 && (
@@ -1696,8 +1773,15 @@ export function RadarPage({ onOpen }: { onOpen: (address: string) => void }) {
   const [selected, setSelected] = useState<string | null>(null);
   const all = radar.data?.signals ?? [];
   const signals = all.filter((s: any) =>
-    (filter === "all" || s.category === filter) &&
-    (!search || `${s.name} ${s.ticker} ${s.address}`.toLowerCase().includes(search.toLowerCase())));
+    (filter === "all" || s.category === filter)
+    && matchesLaunchSearch(s, search));
+  const viewState = radarViewState({
+    isPending: radar.isPending, hasData: radar.data != null,
+    error: Boolean(radar.error), total: all.length,
+    filtered: signals.length,
+    filtering: filter !== "all" || search.trim() !== "",
+    indexerStale: radar.data?.indexerStatus === "stale",
+  });
   const plotted = signals.slice(0, 16);
   const sel = signals.find((s: any) => s.id === selected) ?? signals[0];
   const color: Record<string, string> = { launch: "var(--purple-text)", warning: "var(--amber)", critical: "var(--red)", reduced: "var(--emerald)", info: "var(--dim)" };
@@ -1722,6 +1806,7 @@ export function RadarPage({ onOpen }: { onOpen: (address: string) => void }) {
         {radar.data && (
           <p className="shrink-0 rounded-full border border-[var(--purple-line)] bg-[var(--purple-soft)] px-3 py-1 text-[13px] font-medium text-[var(--purple-text)]">
             {signals.length} signal{signals.length === 1 ? "" : "s"} in view
+            {" "}· most recent {radar.data.signalLimit ?? 100} signals
           </p>
         )}
       </header>
@@ -1731,7 +1816,7 @@ export function RadarPage({ onOpen }: { onOpen: (address: string) => void }) {
             <button key={f} type="button" aria-pressed={filter === f} onClick={() => setFilter(f)}
               className={`inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3 text-sm font-medium transition-colors duration-150 ${filter === f ? "bg-[var(--solid-bg)] text-[var(--solid-fg)]" : "text-[var(--dim)] hover:bg-[var(--surface)] hover:text-[var(--text)]"}`}>
               {label[f]}
-              <span className={`font-mono text-[11px] ${filter === f ? "opacity-70" : "text-[var(--faint)]"}`}>{count(f)}</span>
+              <span className={`font-mono text-[11px] ${filter === f ? "opacity-70" : "text-[var(--faint)]"}`}>{radar.data ? count(f) : "…"}</span>
             </button>
           ))}
         </div>
@@ -1745,10 +1830,18 @@ export function RadarPage({ onOpen }: { onOpen: (address: string) => void }) {
           <div className="radar-skeleton min-h-64 rounded-2xl border border-[var(--border)] bg-[var(--surface-2)]" />
         </div>
       )}
-      {radar.error && (
+      {viewState === "error" && (
         <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 text-sm text-[var(--dim)]">
           Radar could not load. <button type="button" className="inline-flex min-h-11 items-center font-medium text-[var(--purple-text)] underline" onClick={() => void radar.refetch()}>Retry</button>
         </div>
+      )}
+      {viewState === "stale" && (
+        <p role="status" className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-5 py-3 text-sm text-[var(--dim)]">
+          {radar.error
+            ? "Showing the last loaded signals; the latest refresh failed."
+            : "Some very recent launches may not be indexed yet; signals below are the latest available."}{" "}
+          <button type="button" className="inline-flex min-h-11 items-center font-medium text-[var(--purple-text)] underline" onClick={() => void radar.refetch()}>Retry</button>
+        </p>
       )}
       {radar.data && (
         <div className="grid items-start gap-4 sm:gap-5 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)]">
@@ -1805,7 +1898,8 @@ export function RadarPage({ onOpen }: { onOpen: (address: string) => void }) {
                 );
               })}
             </svg>
-            {signals.length === 0 && <p className="py-2 text-center text-sm text-[var(--dim)]">Quiet radar, no genuine events in this view.</p>}
+            {viewState === "empty" && <p className="py-2 text-center text-sm text-[var(--dim)]">No genuine events in the most recent signals yet. New Ink launches and snapshot changes will appear here.</p>}
+            {viewState === "filtered-empty" && <p className="py-2 text-center text-sm text-[var(--dim)]">No signals in this category match. A category can be empty simply because no event of that kind occurred in the most recent signals.</p>}
             {sel && (
               <div className="mt-3 border-t border-[var(--border)] pt-4 text-sm">
                 <div className="flex flex-wrap items-center gap-2">
@@ -1829,7 +1923,17 @@ export function RadarPage({ onOpen }: { onOpen: (address: string) => void }) {
                 <div className="mt-3 flex flex-wrap gap-2">
                   {sel.address && <button type="button" className={btnDark} onClick={() => onOpen(sel.address)}>View token</button>}
                   {sel.txHash && <a className={btnOutline} href={`https://explorer.inkonchain.com/tx/${sel.txHash}`} target="_blank" rel="noreferrer">Ink explorer</a>}
-                  <a className={btnGhost} href="#alerts">Create alert</a>
+                  {sel.address && (
+                    <a className={btnGhost} href="#alerts"
+                      onClick={() => saveAlertIntent({
+                        contract: sel.address,
+                        eventId: String(sel.id),
+                        ticker: sel.ticker || undefined,
+                        name: sel.name && sel.name !== "On-chain launch" ? sel.name : undefined,
+                      })}>
+                      Create alert
+                    </a>
+                  )}
                 </div>
               </div>
             )}
@@ -1837,7 +1941,7 @@ export function RadarPage({ onOpen }: { onOpen: (address: string) => void }) {
           <section aria-label="Activity feed" className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
             <div className="flex items-baseline justify-between gap-2">
               <h2 className="text-[15px] font-semibold tracking-[-0.015em]">Activity feed</h2>
-              <span className="font-mono text-[11px] text-[var(--faint)]">{signals.length} shown</span>
+              <span className="font-mono text-[11px] text-[var(--faint)]">{signals.length} shown · radar plots newest 16 in view</span>
             </div>
             <ul className="radar-feed-scroll mt-2 max-h-[560px] divide-y divide-[var(--border)] overflow-y-auto lg:max-h-[640px]">
               {signals.map((s: any) => {
@@ -1861,7 +1965,16 @@ export function RadarPage({ onOpen }: { onOpen: (address: string) => void }) {
                 );
               })}
             </ul>
-            {signals.length === 0 && <p className="py-4 text-sm text-[var(--dim)]">No events match. Try clearing the search or filter.</p>}
+            {viewState === "filtered-empty" && (
+              <p className="py-4 text-sm text-[var(--dim)]">
+                No events match this filter or search.{" "}
+                <button type="button" className="inline-flex min-h-11 items-center font-medium text-[var(--purple-text)] underline"
+                  onClick={() => { setFilter("all"); setSearch(""); }}>
+                  Clear filter and search
+                </button>
+              </p>
+            )}
+            {viewState === "empty" && <p className="py-4 text-sm text-[var(--dim)]">No events yet in the most recent signals.</p>}
           </section>
         </div>
       )}

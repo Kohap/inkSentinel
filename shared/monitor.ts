@@ -291,10 +291,12 @@ export function activityCollapse(
  * while a denser series held score 13 on $264.2k. Sparse scheduled
  * refresh aliasing a flip-flopping series can land repeatedly on
  * inflated prints, and a gap over 6h dropped the episode entirely,
- * so the next inflated print read as verified. Acceptance now
- * always needs 3 in-tolerance snapshots at dense cadence (bucket
- * gaps of at most 2, captured gaps of at most 2.5h, spanning at
- * least 90 minutes) with no return to the prior level in between;
+ * so the next inflated print read as verified. Acceptance is
+ * direction-aware (see liquidityRuleText): a drop needs 3
+ * in-tolerance captures (dense over 90 minutes, or spanning 6h);
+ * a rise needs at least 12 in-tolerance captures spanning 24h at
+ * dense cadence (bucket gaps of at most 2, captured gaps of at
+ * most 2.5h), with no return to the prior level in between;
  * sparse candidate prints stay unverified evidence however many
  * accumulate, and scoring/display hold the last stable verified
  * level (or the conservative lower recent level) meanwhile. A
@@ -448,8 +450,8 @@ export function hookChanges(prev: SnapshotPoint, curr: SnapshotPoint): string[] 
  * How a liquidity discontinuity episode resolved against the
  * following snapshots. "unverified" = the new level has not met its
  * confirmation threshold yet; "oscillation" = the same, in a window
- * that already flip-flopped between levels; acceptance always
- * needs 3 in-tolerance snapshots at dense cadence; "correction" =
+ * that already flip-flopped between levels; acceptance is
+ * direction-aware (liquidityRuleText); "correction" =
  * the new level met that bar while the market stayed stable,
  * so the earlier figure was the wrong one; "glitch" = liquidity
  * bounced back to the prior level before the new level was
@@ -549,20 +551,20 @@ function diffResolved(
       ? ` The index move ${prev.score} → ${curr.score} is held with it.`
       : "";
     const runNote = episode
-      ? ` ${episode.candidateRun} candidate snapshot${episode.candidateRun === 1 ? "" : "s"} at the new level so far; acceptance needs sustained in-tolerance coverage at dense cadence (24h for a rise).`
-      : "";
+      ? ` ${episode.candidateRun} candidate snapshot${episode.candidateRun === 1 ? "" : "s"} at the new level so far. ${liquidityRuleText(disc.direction)}`
+      : ` ${liquidityRuleText(disc.direction)}`;
     const [title, detail] = cumulative && resolution === "correction"
       ? ["Cumulative liquidity rise confirmed",
-        `Reported liquidity rose ${move} and following snapshots held the new level${episode ? ` across ${episode.candidateRun} captures at dense cadence` : ""} for 24h, so the higher level is accepted. It was held unverified, scoring capped at the last stable verified level, until then.${indexNote}`]
+        `Reported liquidity rose ${move} and following snapshots held the new level${episode ? ` across ${episode.candidateRun} captures at dense cadence` : ""} meeting the rise rule (at least 12 in-tolerance captures spanning 24h), so the higher level is accepted. It was held unverified, scoring capped at the last stable verified level, until then.${indexNote}`]
       : cumulative && resolution === "glitch"
         ? ["Cumulative liquidity rise reversed, treated as a data glitch",
           `Reported liquidity rose ${move} then bounced back to the prior level before the new level was confirmed. No collapse alert fired.${indexNote}`]
         : cumulative && resolution === "oscillation"
           ? ["Liquidity oscillating, cumulative rise unverified",
-            `Reported liquidity rose ${move} and recent snapshots already flip-flopped between levels. Held as unverified until sustained in-tolerance coverage at dense cadence holds the new level for 24h with no return to the prior level; scoring and display use the last stable verified level meanwhile. No collapse alert fired.${runNote}${indexNote}`]
+            `Reported liquidity rose ${move} and recent snapshots already flip-flopped between levels. Held as unverified until at least 12 in-tolerance captures spanning 24h at dense cadence hold the new level with no return to the prior level; scoring and display use the last stable verified level meanwhile. No collapse alert fired.${runNote}${indexNote}`]
           : cumulative
             ? ["Cumulative liquidity rise unverified",
-              `Reported liquidity rose ${move}. Held as unverified, scoring capped at the last stable verified level, until 24h of sustained in-tolerance coverage at dense cadence accepts the new level; a gradual scope flip must not improve the score step by step.${runNote}${indexNote}`]
+              `Reported liquidity rose ${move}. Held as unverified, scoring capped at the last stable verified level, until at least 12 in-tolerance captures spanning 24h at dense cadence accept the new level; a gradual scope flip must not improve the score step by step.${runNote}${indexNote}`]
             : resolution === "correction"
               ? ["Liquidity level shift confirmed, treated as a data correction",
                 `Reported liquidity moved ${move} and following snapshots held the new level${episode ? ` across ${episode.candidateRun} captures at dense cadence` : ""}. The earlier figure looks like inflated aggregation, not an exit, so no collapse alert fired.${indexNote}`]
@@ -571,7 +573,7 @@ function diffResolved(
                   `Reported liquidity moved ${move} then bounced back to the prior level before the new level was confirmed. No collapse alert fired.${indexNote}`]
                 : resolution === "oscillation"
                   ? ["Liquidity oscillating, new level unverified",
-                    `Reported liquidity moved ${move} and recent snapshots already flip-flopped between levels. Held as unverified until ${episode?.required ?? 3} in-tolerance snapshots at dense cadence hold the new level with no return to the prior level; scoring and display use the last stable verified level meanwhile. No collapse alert fired.${runNote}${indexNote}`]
+                    `Reported liquidity moved ${move} and recent snapshots already flip-flopped between levels. Held as unverified until the applicable rule is met with no return to the prior level. ${liquidityRuleText(disc.direction)} scoring and display use the last stable verified level meanwhile. No collapse alert fired.${runNote}${indexNote}`]
                   : ["Liquidity move unverified",
                     `Reported liquidity moved ${move} Held as unverified, no collapse alert until following snapshots confirm the new level; this may be a data correction.${runNote}${indexNote}`];
     events.push({
@@ -725,8 +727,8 @@ export type UnverifiedReason =
 export const UNVERIFIED_REASON_LABEL: Record<UnverifiedReason, string> = {
   "reversed-glitch": "liquidity move reversed back to the prior level, treated as a data glitch",
   "superseded-by-correction": "superseded by a confirmed level shift, treated as a data correction",
-  "oscillation-unverified": "liquidity oscillating between levels (reported scope may be flipping), new level not confirmed; scoring caps at the last stable level until 24h of sustained dense coverage proves the scope",
-  "awaiting-confirmation": "liquidity move not yet confirmed (a rise needs 24h of sustained dense coverage); scoring caps at the last stable level meanwhile",
+  "oscillation-unverified": "liquidity oscillating between levels (reported scope may be flipping), new level not confirmed; scoring caps at the last stable level until the applicable rule is met (a rise needs at least 12 in-tolerance captures spanning 24h at dense cadence; a drop needs 3 in-tolerance captures, dense over 90 minutes or spanning 6 hours)",
+  "awaiting-confirmation": "liquidity move not yet confirmed (a rise needs at least 12 in-tolerance captures spanning 24h at dense cadence; a drop needs 3 in-tolerance captures, dense over 90 minutes or spanning 6 hours); scoring caps at the last stable level meanwhile",
 };
 
 export interface ClassifiedTimelinePoint {
@@ -752,8 +754,9 @@ function orderedAfter(a: SnapshotPoint, b: SnapshotPoint): boolean {
     && b.capturedAt > a.capturedAt;
 }
 
-/* Acceptance of a candidate level: 3 in-tolerance snapshots at
- * dense cadence. Bucket gaps of at most 2 (one missed hourly
+/* Drop acceptance of a candidate level: 3 in-tolerance captures at
+ * dense cadence (rises use the stricter 12-over-24h bar below).
+ * Bucket gaps of at most 2 (one missed hourly
  * refresh) and captured gaps of at most 2.5h keep the sampling
  * dense enough that a return to the prior level would be seen;
  * a span of at least 90 minutes stops three rapid manual refreshes
@@ -925,8 +928,8 @@ function cumulativeRise(
 
 /**
  * Analyse every liquidity-discontinuity episode in an ordered series.
- * Acceptance always needs 3 in-tolerance candidate snapshots at
- * dense cadence (hasDenseAcceptance), so a stable run is never
+ * Acceptance is direction-aware (liquidityRuleText: drop 3 captures,
+ * rise 12 captures over 24h dense), so a stable run is never
  * superseded by a shorter or sparser conflicting run. Episode
  * membership itself has no maximum gap: candidate prints hours
  * apart still belong to the episode and stay unverified, and a
@@ -1183,6 +1186,55 @@ export function classifyTimelinePoints(
   });
 }
 
+
+/* ------------------------------------------------ liquidity basis
+ * Authoritative, backend-computed description of which liquidity
+ * figure is scored/displayed and what would verify a new level.
+ * Every surface renders ruleText from here (via the API payload)
+ * instead of restating the rule, so detail, timeline, alerts,
+ * methodology and reports cannot drift apart (2026-12-28 audit:
+ * detail said "3 captures" for a rise that needs 12 over 24h).
+ * Economics/scoring are unchanged; this only names the rule that
+ * analyzeEpisodes already enforces. */
+export const LIQUIDITY_RULE_VERSION = "liquidity-basis-v1";
+export type LiquidityDirection = "rise" | "drop";
+
+export function liquidityRuleText(direction: LiquidityDirection | null): string {
+  const rise = "A higher level is accepted only after at least 12 in-tolerance captures spanning 24h at dense cadence (no capture gap over 2.5h and no return to the prior level); both the count and the duration must be met.";
+  const drop = "A lower level is accepted after 3 in-tolerance captures at dense cadence spanning at least 90 minutes, or 3 in-tolerance captures spanning at least 6 hours.";
+  return direction === "rise" ? rise : direction === "drop" ? drop : `${rise} ${drop}`;
+}
+
+export interface LiquidityBasis {
+  ruleVersion: string;
+  direction: LiquidityDirection | null;
+  verificationState: "verified" | "unverified";
+  reason: UnverifiedReason | null;
+  /** Figure scoring/display use. */
+  effectiveLiquidity: number;
+  /** Latest Hookit-reported figure (present input, not verified evidence). */
+  reportedLiquidity: number;
+  lastStableLiquidity: number | null;
+  requiredCount: number;
+  requiredDurationSec: number;
+  observedCount: number;
+  elapsedSec: number;
+  /** Which acceptance conditions are still unmet. */
+  pending: ("count" | "duration" | "dense-cadence")[];
+  candidateFirstCapturedAt: number | null;
+  candidateLastCapturedAt: number | null;
+  sourceCapturedAt: number | null;
+  ruleText: string;
+}
+
+function makeBasis(args: Omit<LiquidityBasis, "ruleVersion" | "ruleText">): LiquidityBasis {
+  return {
+    ...args,
+    ruleVersion: LIQUIDITY_RULE_VERSION,
+    ruleText: liquidityRuleText(args.direction),
+  };
+}
+
 export interface LiquidityStability {
   unstable: boolean;
   reportedLiquidity: number; // latest reported figure
@@ -1195,6 +1247,7 @@ export interface LiquidityStability {
   reason: UnverifiedReason | null;
   candidateRun: number;
   required: number;
+  basis: LiquidityBasis;
 }
 
 /** Stability of the latest point of a series, for board/detail/
@@ -1206,6 +1259,13 @@ export function liquidityStability(points: SnapshotPoint[]): LiquidityStability 
     return {
       unstable: false, reportedLiquidity: 0, effectiveLiquidity: 0,
       lastStableLiquidity: null, reason: null, candidateRun: 0, required: ACCEPT_RUN,
+      basis: makeBasis({
+        direction: null, verificationState: "verified", reason: null,
+        effectiveLiquidity: 0, reportedLiquidity: 0, lastStableLiquidity: null,
+        requiredCount: 0, requiredDurationSec: 0, observedCount: 0,
+        elapsedSec: 0, pending: [], candidateFirstCapturedAt: null,
+        candidateLastCapturedAt: null, sourceCapturedAt: null,
+      }),
     };
   }
   const classified = classifyTimelinePoints(points);
@@ -1216,6 +1276,15 @@ export function liquidityStability(points: SnapshotPoint[]): LiquidityStability 
       effectiveLiquidity: latest.liquidity,
       lastStableLiquidity: latest.liquidity, reason: null,
       candidateRun: 0, required: ACCEPT_RUN,
+      basis: makeBasis({
+        direction: null, verificationState: "verified", reason: null,
+        effectiveLiquidity: latest.liquidity,
+        reportedLiquidity: latest.liquidity,
+        lastStableLiquidity: latest.liquidity,
+        requiredCount: 0, requiredDurationSec: 0, observedCount: 0,
+        elapsedSec: 0, pending: [], candidateFirstCapturedAt: null,
+        candidateLastCapturedAt: null, sourceCapturedAt: latest.capturedAt,
+      }),
     };
   }
   let lastStableLiquidity: number | null = null;
@@ -1234,16 +1303,84 @@ export function liquidityStability(points: SnapshotPoint[]): LiquidityStability 
     .map((p) => p.liquidity)
     .filter((v) => v > 0);
   const conservative = recent.length ? Math.min(...recent) : latest.liquidity;
+  const effectiveLiquidity = lastStableLiquidity != null
+    ? Math.min(latest.liquidity, lastStableLiquidity)
+    : Math.min(latest.liquidity, conservative);
+  const direction: LiquidityDirection | null = episode?.direction
+    ?? (lastStableLiquidity != null
+      ? (latest.liquidity > lastStableLiquidity ? "rise" : "drop")
+      : null);
+  // Observed evidence against the applicable rule. For a rise both
+  // count and duration must hold inside one dense segment, so the
+  // best dense segment is the honest observed pair; sparse prints
+  // either side of a gap do not add up. For a drop either path
+  // counts, so the whole candidate run is observed.
+  let observedCount = episode?.candidateRun ?? 1;
+  let elapsedSec = 0;
+  let candidateFirstCapturedAt: number | null = null;
+  let candidateLastCapturedAt: number | null = null;
+  if (episode) {
+    const first = points[episode.start];
+    const last = points[episode.candidateEnd];
+    candidateFirstCapturedAt = first?.capturedAt ?? null;
+    candidateLastCapturedAt = last?.capturedAt ?? null;
+    if (direction === "rise") {
+      let segStart = episode.start;
+      let best = { count: 1, span: 0 };
+      for (let k = episode.start; k <= episode.candidateEnd; k++) {
+        const a = points[k]; const b = points[k + 1];
+        const denseNext = k < episode.candidateEnd && a != null && b != null
+          && b.hourBucket - a.hourBucket >= 1
+          && b.hourBucket - a.hourBucket <= ACCEPT_MAX_BUCKET_GAP
+          && b.capturedAt - a.capturedAt > 0
+          && b.capturedAt - a.capturedAt <= ACCEPT_MAX_GAP_SEC;
+        if (denseNext) continue;
+        const segFirst = points[segStart];
+        if (segFirst && a) {
+          const cand = { count: k - segStart + 1, span: a.capturedAt - segFirst.capturedAt };
+          if (cand.count > best.count || (cand.count === best.count && cand.span > best.span)) best = cand;
+        }
+        segStart = k + 1;
+      }
+      observedCount = best.count;
+      elapsedSec = best.span;
+    } else if (first && last) {
+      elapsedSec = Math.max(0, last.capturedAt - first.capturedAt);
+    }
+  }
+  const requiredCount = direction === "rise" ? RISE_ACCEPT_MIN_POINTS : ACCEPT_RUN;
+  const requiredDurationSec = direction === "rise" ? RISE_ACCEPT_SPAN_SEC : ACCEPT_MIN_SPAN_SEC;
+  const pending: LiquidityBasis["pending"] = [];
+  if (observedCount < requiredCount) pending.push("count");
+  if (direction === "rise") {
+    if (elapsedSec < RISE_ACCEPT_SPAN_SEC) pending.push("duration");
+    if (episode && observedCount < episode.candidateRun) pending.push("dense-cadence");
+  } else if (direction === "drop") {
+    // Sparse path: 3 captures spanning 6h also accepts, so duration
+    // is only pending while neither path's span is reached.
+    if (elapsedSec < ACCEPT_MIN_SPAN_SEC) pending.push("duration");
+    else if (elapsedSec < DROP_ACCEPT_MIN_SPAN_SEC && episode
+        && !hasDenseAcceptance(points, episode.start, episode.candidateEnd)) {
+      pending.push("dense-cadence");
+    }
+  }
   return {
     unstable: true,
     reportedLiquidity: latest.liquidity,
-    effectiveLiquidity: lastStableLiquidity != null
-      ? Math.min(latest.liquidity, lastStableLiquidity)
-      : Math.min(latest.liquidity, conservative),
+    effectiveLiquidity,
     lastStableLiquidity,
     reason: latestClass.unverifiedReason,
     candidateRun: episode?.candidateRun ?? 1,
-    required: episode?.required ?? ACCEPT_RUN,
+    required: episode?.required ?? requiredCount,
+    basis: makeBasis({
+      direction, verificationState: "unverified",
+      reason: latestClass.unverifiedReason,
+      effectiveLiquidity, reportedLiquidity: latest.liquidity,
+      lastStableLiquidity, requiredCount, requiredDurationSec,
+      observedCount, elapsedSec, pending,
+      candidateFirstCapturedAt, candidateLastCapturedAt,
+      sourceCapturedAt: latest.capturedAt,
+    }),
   };
 }
 
@@ -1344,6 +1481,7 @@ export interface ReportInput {
    *  stable level above because it is unverified. */
   reportedLiquidity?: number;
   liquidityUnstable?: boolean;
+  liquidityBasis?: LiquidityBasis;
   volume24h: number;
   trades24h: number;
   change24h: number;
@@ -1411,7 +1549,8 @@ export function buildReport(r: ReportInput): string {
   lines.push(`| ${metric("market cap", usd(r.marketCap))} | ${metric("liquidity", usd(r.liquidity))} | ${metric("24h volume", usd(r.volume24h))} | ${metric("24h trades", r.trades24h.toLocaleString("en-US"))} | ${metric("24h change", (r.change24h >= 0 ? "+" : "") + r.change24h.toFixed(1) + "%")} | ${feeText(r.effectiveFeeBps)} |`);
   lines.push("");
   if (r.liquidityUnstable) {
-    lines.push(`Liquidity is unstable/unverified: Hookit most recently reported ${usd(r.reportedLiquidity ?? r.liquidity)}, which is not presented as verified fact and does not improve the score. The table, score breakdown and timeline ranges use ${usd(r.liquidity)} (the last stable verified level, or the conservative lower recent level) until a new level is confirmed by sustained dense coverage (24h for a rise). Unverified points are kept as evidence in the timeline below.`);
+    const basis = r.liquidityBasis;
+    lines.push(`Liquidity is unstable/unverified: Hookit most recently reported ${usd(r.reportedLiquidity ?? r.liquidity)}, which is not presented as verified fact and does not improve the score. The table, score breakdown and timeline ranges use ${usd(r.liquidity)} (the last stable verified level, or the conservative lower recent level). ${basis ? basis.ruleText : liquidityRuleText(null)}${basis ? ` Observed so far: ${basis.observedCount} of ${basis.requiredCount} captures over ${(basis.elapsedSec / 3600).toFixed(1)}h; pending: ${basis.pending.join(", ") || "none"}.` : ""} Unverified points are kept as evidence in the timeline below.`);
     lines.push("");
   }
   lines.push("FDV is Hookit-reported on a launch/max-supply basis, not circulating market cap. Effective fee is the Hookit-reported hook tax, or the separate Evolve fee where it applies, not total trade cost.");
@@ -1479,4 +1618,187 @@ export function buildReport(r: ReportInput): string {
   lines.push("---");
   lines.push("InkSentinel: published weights, no paid scores. Scores describe risk signals and are not financial advice.");
   return lines.join("\n") + "\n";
+}
+
+/* ------------------------------------------------ search + radar states */
+
+/** Normalize a launch search: trim, drop one leading $ (ticker
+ *  convention), lowercase. Exact addresses stay exact (lowercased).
+ *  "$MIND", "Mind" and "mind" are the same search (2026-12-28 audit:
+ *  MIND resolved by address but not by symbol). */
+export function normalizeLaunchSearch(raw: string): string {
+  const q = String(raw ?? "").trim().toLowerCase();
+  return q.startsWith("$") ? q.slice(1).trim() : q;
+}
+
+/** Client-side signal match by symbol ($ optional), name or address.
+ *  Duplicate tickers are distinct rows: matching never merges them. */
+export function matchesLaunchSearch(
+  item: { name?: string; ticker?: string; address?: string },
+  rawQuery: string,
+): boolean {
+  const q = normalizeLaunchSearch(rawQuery);
+  if (!q) return true;
+  const ticker = normalizeLaunchSearch(item.ticker ?? "");
+  return ticker.includes(q)
+    || (item.name ?? "").toLowerCase().includes(q)
+    || (item.address ?? "").toLowerCase().includes(q);
+}
+
+export type RadarViewState =
+  | "loading" | "empty" | "filtered-empty" | "stale" | "error" | "ready";
+
+/** Distinct Radar states. Loading must never render as zero/empty;
+ *  last-good data under a failed refresh (or a stale indexer) is
+ *  "stale", not an error that blanks the page. */
+export function radarViewState(args: {
+  isPending: boolean; hasData: boolean; error: boolean;
+  total: number; filtered: number; filtering: boolean;
+  indexerStale: boolean;
+}): RadarViewState {
+  if (args.isPending && !args.hasData) return "loading";
+  if (args.error && !args.hasData) return "error";
+  if (args.hasData && args.total === 0) return "empty";
+  if (args.hasData && args.filtered === 0 && args.filtering) return "filtered-empty";
+  if (args.hasData && (args.error || args.indexerStale)) return "stale";
+  return "ready";
+}
+
+/* ------------------------------------------------ service health
+ * Feed freshness, comparison continuity and alert evaluation are
+ * different claims and are derived separately (2026-12-28 audit:
+ * two captures 8h apart read "operational" for Monitor/Alerts
+ * because only the latest capture's age was judged). A bucket gap
+ * is never consecutive evidence, elapsed time is reported beside
+ * bucket distance, and a healthy feed never proves alert delivery:
+ * alerts need evaluation evidence (self-check or heartbeat). */
+export type ServiceKey = "feed" | "ingestion" | "scoring" | "monitor" | "alerts";
+export type ServiceState = "operational" | "delayed" | "stale" | "unknown";
+
+export interface ServiceHealth {
+  key: ServiceKey;
+  state: ServiceState;
+  detail: string;
+  evidenceAt: number;
+  heartbeat: "unknown" | "operational" | "delayed" | "unavailable";
+}
+
+export interface DeriveServicesInput {
+  nowSec: number;
+  buckets: { bucket: number; count: number; capturedAt: number }[];
+  comparison: { matched: number; newInLatest: number; missingFromLatest: number; feeUnknown: number };
+  scoringVersion?: string | null;
+  prevScoringVersion?: string | null;
+  /** True only when an isolated alert-evaluation self-check passed. */
+  selfCheck?: boolean | null;
+  heartbeats?: Partial<Record<ServiceKey, ServiceHealth["heartbeat"]>>;
+}
+
+export interface DeriveServicesResult {
+  overall: ServiceState;
+  services: ServiceHealth[];
+  continuity: {
+    consecutive: boolean;
+    bucketGap: number | null;
+    missingBuckets: number;
+    elapsedSec: number | null;
+    comparedFrom: number;
+    comparedTo: number;
+  };
+}
+
+const FRESH_SEC = 75 * 60;
+const STALE_SEC = 3 * 3600;
+
+function fmtElapsed(sec: number): string {
+  if (sec < 3600) return `${Math.round(sec / 60)}m`;
+  const h = sec / 3600;
+  return `${Number.isInteger(h) ? h : h.toFixed(1)}h`;
+}
+
+export function deriveServices(input: DeriveServicesInput): DeriveServicesResult {
+  const buckets = [...input.buckets].sort((a, b) => a.bucket - b.bucket);
+  const latest = buckets[buckets.length - 1];
+  const prev = buckets[buckets.length - 2];
+  const hb = (key: ServiceKey) => input.heartbeats?.[key] ?? "unknown" as const;
+  if (!latest) {
+    return {
+      overall: "unknown",
+      services: (["feed", "ingestion", "scoring", "monitor", "alerts"] as ServiceKey[])
+        .map((key) => ({
+          key, state: "unknown" as const,
+          detail: "No accepted snapshot yet, so this service has no evidence.",
+          evidenceAt: 0, heartbeat: hb(key),
+        })),
+      continuity: {
+        consecutive: false, bucketGap: null, missingBuckets: 0,
+        elapsedSec: null, comparedFrom: 0, comparedTo: 0,
+      },
+    };
+  }
+  const ageSec = input.nowSec - latest.capturedAt;
+  const feedState: ServiceState = ageSec <= FRESH_SEC ? "operational"
+    : ageSec <= STALE_SEC ? "delayed" : "stale";
+  const bucketGap = prev ? latest.bucket - prev.bucket : null;
+  const missingBuckets = bucketGap != null ? Math.max(0, bucketGap - 1) : 0;
+  const elapsedSec = prev ? latest.capturedAt - prev.capturedAt : null;
+  const consecutive = bucketGap === 1 && elapsedSec != null && elapsedSec > 0
+    && elapsedSec <= 2.5 * 3600;
+  const continuity = {
+    consecutive, bucketGap, missingBuckets, elapsedSec,
+    comparedFrom: prev?.capturedAt ?? 0, comparedTo: latest.capturedAt,
+  };
+  const gapNote = !prev
+    ? "only one accepted capture exists, so no comparison continuity yet"
+    : consecutive
+      ? `consecutive captures ${fmtElapsed(elapsedSec!)} apart (adjacent hourly buckets)`
+      : `${missingBuckets} hourly bucket${missingBuckets === 1 ? "" : "s"} missing between captures ${elapsedSec != null ? fmtElapsed(elapsedSec) : "?"} apart; the gap is not consecutive evidence`;
+  const versionKnown = Boolean(input.scoringVersion);
+  const versionChanged = Boolean(input.scoringVersion && input.prevScoringVersion
+    && input.scoringVersion !== input.prevScoringVersion);
+  const matched = input.comparison.matched;
+
+  const monitorState: ServiceState = feedState === "stale" ? "stale"
+    : feedState !== "operational" || !consecutive || matched === 0 || versionChanged
+      ? "delayed" : "operational";
+  const evaluationEvidence = input.selfCheck === true || hb("alerts") === "operational";
+  const alertsState: ServiceState = feedState === "stale" ? "stale"
+    : monitorState !== "operational" || !evaluationEvidence
+      ? "delayed" : "operational";
+
+  const services: ServiceHealth[] = [
+    {
+      key: "feed", state: feedState, evidenceAt: latest.capturedAt, heartbeat: hb("feed"),
+      detail: `Latest accepted snapshot ${new Date(latest.capturedAt * 1000).toISOString()} (${fmtElapsed(Math.max(0, ageSec))} old).`,
+    },
+    {
+      key: "ingestion", state: feedState, evidenceAt: latest.capturedAt, heartbeat: hb("ingestion"),
+      detail: `${latest.count.toLocaleString()} launches in the latest accepted capture; ${gapNote}.`,
+    },
+    {
+      key: "scoring",
+      state: !versionKnown ? "unknown" : versionChanged && feedState === "operational" ? "delayed" : feedState,
+      evidenceAt: latest.capturedAt, heartbeat: hb("scoring"),
+      detail: !versionKnown
+        ? "Scoring version not recorded for the latest capture."
+        : versionChanged
+          ? `Scoring version changed ${input.prevScoringVersion} -> ${input.scoringVersion} between compared captures; index moves across the change are not like-for-like.`
+          : `Scoring v${input.scoringVersion} on the latest capture.`,
+    },
+    {
+      key: "monitor", state: monitorState, evidenceAt: latest.capturedAt, heartbeat: hb("monitor"),
+      detail: matched === 0 && prev
+        ? `No launches matched between the compared captures, so nothing was actually compared; ${gapNote}.`
+        : `${matched.toLocaleString()} launches matched between compared captures; ${gapNote}.`,
+    },
+    {
+      key: "alerts", state: alertsState, evidenceAt: latest.capturedAt, heartbeat: hb("alerts"),
+      detail: !evaluationEvidence
+        ? "No alert-evaluation evidence (self-check or heartbeat) is recorded; a fresh feed alone does not prove alerts were evaluated or delivered."
+        : `Alert evaluation evidenced; ${gapNote}; ${matched.toLocaleString()} matched launches compared.`,
+    },
+  ];
+  const overall: ServiceState = feedState === "stale" ? "stale"
+    : services.some((s) => s.state !== "operational") ? "delayed" : "operational";
+  return { overall, services, continuity };
 }

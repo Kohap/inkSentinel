@@ -12,12 +12,14 @@ import {
 } from "../../shared/scoring";
 import {
   DEFAULT_PREFS, HOOK_LABELS, RULE_PRESETS, buildReport,
-  classifyTimelinePoints, comparisonCounts, configAt, diffSnapshots,
-  evaluateRule, groupEvents, hookChangeRows, hourBucket, inGlobalInterval,
-  inPause, liquidityStability, reportTimelinePoints, seriesEvents,
+  classifyTimelinePoints, comparisonCounts, configAt, deriveServices,
+  diffSnapshots, evaluateRule, groupEvents, hookChangeRows, hourBucket,
+  inGlobalInterval, inPause, liquidityRuleText, liquidityStability,
+  normalizeLaunchSearch, reportTimelinePoints, seriesEvents,
   seriesEventsResolved, summarizeRule, usd,
-  type AlertPrefs, type MonitorEvent, type PauseInterval,
-  type RuleConfig, type RulePreset, type RuleRevision, type SnapshotPoint,
+  type AlertPrefs, type LiquidityBasis, type MonitorEvent,
+  type PauseInterval, type RuleConfig, type RulePreset,
+  type RuleRevision, type SnapshotPoint,
 } from "../../shared/monitor";
 import { MAX_LOGO_BYTES, isCid, sniffImage, thumbUrl } from "../../shared/logos";
 import { Db, eq, inList, type AuthUser, type Env } from "./supabase";
@@ -162,6 +164,30 @@ function toPoint(r: Row): SnapshotPoint {
 interface LaunchOverlay {
   liquidity: number; reportedLiquidity: number; liquidityUnstable: boolean;
   score: number; band: LaunchRow["band"]; flags: string[]; breakdown: Factor[];
+  liquidityBasis: LiquidityBasis;
+}
+
+/** Basis for a stored row when no episode analysis is available
+ *  (no snapshot points, or points no longer show the episode):
+ *  direction unknown, so the rule text names both directions
+ *  instead of guessing the 3-capture drop rule for a rise. */
+function storedBasis(row: LaunchRow): LiquidityBasis {
+  const unstable = row.liquidityUnstable;
+  return {
+    ruleVersion: "liquidity-basis-v1",
+    direction: null,
+    verificationState: unstable ? "unverified" : "verified",
+    reason: null,
+    effectiveLiquidity: row.liquidity,
+    reportedLiquidity: row.reportedLiquidity > 0 ? row.reportedLiquidity : row.liquidity,
+    lastStableLiquidity: unstable ? row.liquidity : row.liquidity,
+    requiredCount: 0, requiredDurationSec: 0,
+    observedCount: 0, elapsedSec: 0,
+    pending: unstable ? ["count", "duration"] : [],
+    candidateFirstCapturedAt: null, candidateLastCapturedAt: null,
+    sourceCapturedAt: row.fetchedAt || null,
+    ruleText: liquidityRuleText(null),
+  };
 }
 
 function poolFromRow(row: LaunchRow, liquidity: number): PoolInput {
@@ -205,6 +231,7 @@ function overlayLaunch(row: LaunchRow, points: SnapshotPoint[]): LaunchOverlay {
     liquidityUnstable: row.liquidityUnstable,
     score: row.score, band: row.band, flags: relabelFlags(row, row.flags),
     breakdown: row.breakdown,
+    liquidityBasis: storedBasis(row),
   };
   if (points.length === 0) return base;
   const stability = liquidityStability(points);
@@ -216,7 +243,7 @@ function overlayLaunch(row: LaunchRow, points: SnapshotPoint[]): LaunchOverlay {
   }
   const effective = stability.effectiveLiquidity;
   const note = ` Reported liquidity ${usd(reported)} is unstable/unverified`
-    + ` (${stability.candidateRun} candidate snapshot${stability.candidateRun === 1 ? "" : "s"} at the new level; acceptance needs sustained dense coverage, 24h for a rise; scoring caps at last stable until scope is proven);`
+    + ` (${stability.basis.observedCount} of ${stability.basis.requiredCount} required captures observed over ${(stability.basis.elapsedSec / 3600).toFixed(1)}h; pending: ${stability.basis.pending.join(", ") || "none"}. ${stability.basis.ruleText} Scoring caps at last stable until scope is proven);`
     + ` scored on ${usd(effective)}, the last stable verified / conservative level.`;
   const flags = base.flags.includes("Liquidity unstable (unverified)")
     ? base.flags
@@ -229,6 +256,7 @@ function overlayLaunch(row: LaunchRow, points: SnapshotPoint[]): LaunchOverlay {
     return {
       ...base, reportedLiquidity: reported, liquidityUnstable: true,
       flags, breakdown: withNote(base.breakdown),
+      liquidityBasis: stability.basis,
     };
   }
   const creatorLaunches = row.creator ? row.creatorLaunches : null;
@@ -268,6 +296,7 @@ function overlayLaunch(row: LaunchRow, points: SnapshotPoint[]): LaunchOverlay {
     liquidityUnstable: true, score, band: bandFor(score),
     flags: [...flags, ...liquidityFlags.filter((f) => !flags.includes(f))],
     breakdown,
+    liquidityBasis: stability.basis,
   };
 }
 
@@ -317,12 +346,18 @@ function toLaunch(row: LaunchRow, watched: Set<string>, overlay?: LaunchOverlay)
     flags: overlay?.flags ?? relabelFlags(row, row.flags),
     creatorLaunches: row.creatorLaunches,
     watched: watched.has(row.address),
-    liquidityProvenance: liquidityProvenance({
-      reportedLiquidity: overlay?.reportedLiquidity ?? row.reportedLiquidity,
-      lastStableLiquidity: overlay?.liquidityUnstable ? (overlay?.liquidity ?? row.liquidity) : null,
-      scoringLiquidity: overlay?.liquidity ?? row.liquidity,
-      unstable: overlay?.liquidityUnstable ?? row.liquidityUnstable,
-    }),
+    liquidityBasis: overlay?.liquidityBasis ?? storedBasis(row),
+    liquidityProvenance: {
+      ...liquidityProvenance({
+        reportedLiquidity: overlay?.reportedLiquidity ?? row.reportedLiquidity,
+        lastStableLiquidity: overlay?.liquidityUnstable ? (overlay?.liquidity ?? row.liquidity) : null,
+        scoringLiquidity: overlay?.liquidity ?? row.liquidity,
+        unstable: overlay?.liquidityUnstable ?? row.liquidityUnstable,
+      }),
+      // Authoritative basis fields ride along so every surface can
+      // render the same rule/observed/pending state.
+      basis: overlay?.liquidityBasis ?? storedBasis(row),
+    },
   };
 }
 
@@ -335,11 +370,41 @@ async function snapshotMeta(ctx: Ctx) {
   const health = await ctx.db.rpc<Row>("health_summary");
   const buckets = (health.buckets ?? []) as Row[];
   const latest = buckets[buckets.length - 1];
+  const capturedAt = num(latest?.capturedAt);
+  const bucket = num(latest?.bucket);
+  const launchesTracked = num(latest?.count);
   return {
     hoursTracked: buckets.length,
-    lastCapturedAt: num(latest?.capturedAt),
-    launchesTracked: num(latest?.count),
+    lastCapturedAt: capturedAt,
+    launchesTracked,
     retentionDays: 14,
+    // Durable publication identity shared by board/detail/monitor/
+    // radar/alerts so clients can detect a new snapshot and
+    // invalidate silently instead of serving a stale board.
+    publication: {
+      revision: capturedAt > 0 ? `pub-${bucket}-${capturedAt}-${launchesTracked}` : "",
+      capturedAt,
+      bucket: bucket || null,
+      launchesTracked,
+    },
+  };
+}
+
+/** Lightweight revision check for silent client sync. No upstream
+ *  ingestion, no private data: latest accepted capture + board
+ *  fetch identity only. */
+async function getPublicationRevision(ctx: Ctx) {
+  const [snapshot, meta] = await Promise.all([snapshotMeta(ctx), metaMap(ctx)]);
+  const fetchedAt = num(meta.get("fetchedAt"));
+  const scoringVersion = meta.get("scoringVersion") ?? SCORING_VERSION;
+  return {
+    revision: snapshot.publication.revision
+      || (fetchedAt > 0 ? `pub-board-${fetchedAt}` : ""),
+    capturedAt: snapshot.publication.capturedAt || fetchedAt,
+    fetchedAt,
+    scoringVersion,
+    launchesTracked: snapshot.launchesTracked,
+    serverNow: Math.floor(Date.now() / 1000),
   };
 }
 
@@ -385,9 +450,16 @@ async function getBoard(ctx: Ctx, args: Args) {
   const nowSec = Math.floor(Date.now() / 1000);
 
   const watched = await watchedAddresses(ctx);
-  const [stats, meta] = await Promise.all([
+  const [stats, meta, snapshot] = await Promise.all([
     ctx.db.rpc<Row>("board_stats"),
     metaMap(ctx),
+    // Publication identity must never take the board down with it:
+    // on failure the board still serves with its fetch identity.
+    snapshotMeta(ctx).catch(() => ({
+      hoursTracked: 0, lastCapturedAt: 0, launchesTracked: 0,
+      retentionDays: 14,
+      publication: { revision: "", capturedAt: 0, bucket: null, launchesTracked: 0 },
+    })),
   ]);
 
   const conditions: string[] = [];
@@ -400,7 +472,7 @@ async function getBoard(ctx: Ctx, args: Args) {
       ? inList("address", [...watched])
       : "address=eq.__none__");
   }
-  const q = search.trim().toLowerCase();
+  const q = normalizeLaunchSearch(search);
   if (isEvmAddress(q)) {
     conditions.push(`or=(creator.eq.${q},address.eq.${q})`);
   } else if (q) {
@@ -458,7 +530,20 @@ async function getBoard(ctx: Ctx, args: Args) {
         ?? { complete: 0, partial: 0, insufficient: 0 },
     },
     creators: (stats.creators ?? []) as Row[],
-    publication: publicationIdentity({ capturedAt: fetchedAt || null, scoringVersion: meta.get("scoringVersion") ?? SCORING_VERSION }),
+    // Same revision/capturedAt the alerts/monitor/radar payloads
+    // carry (latest accepted capture), plus the board fetch time:
+    // one publication identity across surfaces, not one per query.
+    publication: {
+      ...publicationIdentity({
+        capturedAt: snapshot.publication.capturedAt || fetchedAt || null,
+        scoringVersion: meta.get("scoringVersion") ?? SCORING_VERSION,
+      }),
+      revision: snapshot.publication.revision
+        || (fetchedAt > 0 ? `pub-board-${fetchedAt}` : ""),
+      capturedAt: snapshot.publication.capturedAt || fetchedAt,
+      fetchedAt,
+    },
+    snapshot,
     liquidityScope: "hookit-reported-pool",
     watchlist: ctx.user ? [...watched] : [],
     isOwner: false,
@@ -480,12 +565,41 @@ async function getLaunch(ctx: Ctx, args: Args) {
   );
   const row = rows[0] ? mapLaunch(rows[0]) : null;
   if (!row) {
+    // Distinguish a verified on-chain launch Hookit has not indexed
+    // yet from a genuine unknown: the chain event is evidence, the
+    // absence of a scored row is not a wrong-chain verdict and no
+    // provisional score is ever generated.
+    let chainEvent: Row | null = null;
+    try {
+      chainEvent = (await ctx.db.select<Row>(
+        "chain_events",
+        `select=*&event_type=eq.launch&${eq("token", address)}`
+          + "&order=block_number.desc,log_index.desc&limit=1",
+      ))[0] ?? null;
+    } catch { /* indexer table pending: genuine unknown below */ }
+    const snapshot = await snapshotMeta(ctx);
+    const seenAt = chainEvent
+      ? (chainEvent.block_timestamp
+          ? Math.floor(Date.parse(chainEvent.block_timestamp) / 1000)
+          : Math.floor(Date.parse(chainEvent.observed_at) / 1000))
+      : 0;
     return {
       launch: null, description: "", twitter: "", website: "", telegram: "",
       breakdown: [], modules: {}, markets: [], note: "",
       isOwner: false, hasAccount: ctx.user != null, accountsEnabled: true,
       creatorHistory: [], creatorHistoryTotal: 0,
-      timeline: [], events: [], snapshot: await snapshotMeta(ctx), snapshotAt: 0,
+      timeline: [], events: [], snapshot, snapshotAt: 0,
+      publication: snapshot.publication,
+      indexing: chainEvent
+        ? {
+            state: "awaiting-hookit-indexing" as const,
+            chainId: 57073, contract: address,
+            blockNumber: num(chainEvent.block_number),
+            txHash: String(chainEvent.tx_hash ?? ""),
+            seenAt: Number.isFinite(seenAt) ? seenAt : 0,
+            launchId: num(chainEvent.launch_id),
+          }
+        : { state: "unknown" as const, chainId: 57073, contract: address },
     };
   }
   const [watchRows, siblingRows, points] = await Promise.all([
@@ -546,6 +660,7 @@ async function getLaunch(ctx: Ctx, args: Args) {
       .sort((a, b) => b.at - a.at).slice(0, 30),
     snapshot: await snapshotMeta(ctx),
     snapshotAt: row.fetchedAt,
+    indexing: { state: "indexed" as const, chainId: 57073, contract: address },
   };
 }
 
@@ -653,12 +768,42 @@ async function getRadar(ctx: Ctx) {
   try { utility = (await ctx.db.select<Row>("token_utility_registry", "select=*&id=eq.1"))[0] ?? null; } catch { /* staging migration not run */ }
   const unified = unifyRegistries(token, utility, { env: ctx.env as Record<string, unknown> });
   const recent = await ctx.db.select<Row>("launches", "select=address,name,ticker,creator,launched_at,score,band&order=launched_at.desc&limit=50").catch(() => []);
-  const chainSignals = chainEvents.map((e) => ({
-    id: String(e.id), category: "launch", kind: "launch", address: String(e.token ?? ""), name: "On-chain launch", ticker: "",
-    at: e.block_timestamp ? Math.floor(Date.parse(e.block_timestamp) / 1000) : Math.floor(Date.parse(e.observed_at) / 1000),
-    title: `Launch #${e.launch_id} via ${e.factory_label}`, detail: "Confirmed TokenLaunched log on Ink.",
-    source: "ink-rpc", txHash: e.tx_hash, blockNumber: num(e.block_number), factory: e.factory, creator: e.creator, evidence: [],
-  }));
+  // Enrich chain events by exact contract (chain 57073): once
+  // Hookit indexes a launch its name/ticker must ride on the event
+  // so symbol/name search finds it (2026-12-28 audit: MIND opened
+  // from Radar but symbol search returned zero). Unindexed events
+  // stay labelled awaiting indexing, never given a provisional
+  // score. Duplicate tickers remain separate signals by address.
+  const chainAddresses = [...new Set(chainEvents
+    .map((e) => String(e.token ?? "").toLowerCase())
+    .filter((a) => isEvmAddress(a)))];
+  const indexedRows = chainAddresses.length
+    ? await ctx.db.selectAll<Row>(
+        "launches",
+        `select=address,name,ticker,creator,launched_at,score,band&${inList("address", chainAddresses)}`,
+      ).catch(() => [] as Row[])
+    : [];
+  const indexedByAddress = new Map(indexedRows.map((r) => [String(r.address).toLowerCase(), r]));
+  const chainSignals = chainEvents.map((e) => {
+    const address = String(e.token ?? "").toLowerCase();
+    const indexed = indexedByAddress.get(address);
+    return {
+      id: String(e.id), category: "launch", kind: "launch", address,
+      name: indexed ? String(indexed.name ?? "") : "On-chain launch",
+      ticker: indexed ? String(indexed.ticker ?? "") : "",
+      indexed: Boolean(indexed),
+      chainId: 57073,
+      at: e.block_timestamp ? Math.floor(Date.parse(e.block_timestamp) / 1000) : Math.floor(Date.parse(e.observed_at) / 1000),
+      title: indexed
+        ? `Launch #${e.launch_id} $${indexed.ticker ?? ""} via ${e.factory_label}`
+        : `Launch #${e.launch_id} via ${e.factory_label}`,
+      detail: indexed
+        ? "Confirmed TokenLaunched log on Ink; scored in the latest Hookit snapshot."
+        : "Seen on Ink · awaiting Hookit indexing. No score until Hookit reports it.",
+      source: "ink-rpc", txHash: e.tx_hash, blockNumber: num(e.block_number),
+      factory: e.factory, creator: e.creator, evidence: [],
+    };
+  });
   // Merge Hookit-reported recents the indexer has not reached yet
   // (deduped by token address) instead of suppressing them whenever
   // any chain row exists: a lagging/stalled indexer otherwise hides
@@ -670,6 +815,7 @@ async function getRadar(ctx: Ctx) {
       id: `api:${r.address}`, category: "launch", kind: "launch", address: String(r.address), name: String(r.name ?? ""), ticker: String(r.ticker ?? ""),
       at: num(r.launched_at), title: `New launch $${r.ticker ?? ""}`, detail: "Hookit-reported launch; on-chain confirmation not yet indexed.",
       source: "hookit-api", txHash: null, blockNumber: null, creator: r.creator, evidence: [],
+      indexed: true, chainId: 57073,
     }));
   const signals = [
     ...chainSignals,
@@ -679,6 +825,12 @@ async function getRadar(ctx: Ctx) {
   const checkpointAgeMs = checkpoint?.updated_at
     ? Date.now() - Date.parse(checkpoint.updated_at) : Infinity;
   return { snapshot: monitor.snapshot, signals, chainEventCount: chainEvents.length,
+    publication: monitor.snapshot.publication,
+    // Visible-window contract for the UI limit label, plus chain
+    // time vs last scored snapshot kept as separate fields.
+    signalLimit: 100,
+    chainLatestAt: chainSignals.reduce((m, x) => Math.max(m, x.at || 0), 0),
+    scoredSnapshotAt: monitor.snapshot.lastCapturedAt,
     checkpoint: checkpoint ? { blockNumber: num(checkpoint.block_number), updatedAt: checkpoint.updated_at } : null,
     indexerStatus: !chainEvents.length ? "initializing"
       : checkpointAgeMs > 30 * 60_000 ? "stale" : "publishing",
@@ -754,6 +906,7 @@ async function getCreator(ctx: Ctx, args: Args) {
         liquidity: o?.liquidity ?? r.liquidity, marketCap: r.marketCap,
         reportedLiquidity: o?.reportedLiquidity ?? r.reportedLiquidity,
         liquidityUnstable: o?.liquidityUnstable ?? r.liquidityUnstable,
+        liquidityBasis: o?.liquidityBasis ?? storedBasis(r),
         effectiveFeeBps: r.effectiveFeeBps,
       };
     }),
@@ -862,13 +1015,6 @@ async function getDataHealth(ctx: Ctx) {
   const nowSec = Math.floor(Date.now() / 1000);
   const fetchedAt = num(meta.get("fetchedAt"));
   const ageSec = latest ? nowSec - latest.capturedAt : Infinity;
-  const overall = !latest
-    ? "unknown" as const
-    : ageSec <= 75 * 60
-      ? "operational" as const
-      : ageSec <= 3 * 3600
-        ? "delayed" as const
-        : "stale" as const;
   const state = !latest
     ? "unavailable" as const
     : ageSec <= 35 * 60
@@ -963,25 +1109,43 @@ async function getDataHealth(ctx: Ctx) {
   }[] = [];
   for (let i = 1; i < buckets.length; i++) {
     const gap = buckets[i]!.bucket - buckets[i - 1]!.bucket - 1;
-    if (gap >= 3) {
+    if (gap >= 1) {
+      const elapsedH = ((buckets[i]!.capturedAt - buckets[i - 1]!.capturedAt) / 3600)
+        .toFixed(1);
       incidents.push({
         id: `gap-${buckets[i - 1]!.bucket}`,
         kind: "gap" as const,
         startedAt: (buckets[i - 1]!.bucket + 1) * 3600,
         endedAt: buckets[i]!.bucket * 3600,
         missingHours: gap,
-        detail: `${gap} hourly snapshots missing between accepted captures.`,
+        detail: `${gap} hourly snapshot${gap === 1 ? "" : "s"} missing between accepted captures ${elapsedH}h apart (elapsed time, not bucket labels).`,
       });
     }
   }
 
-  const serviceState = overall === "unknown" ? "unknown" as const : overall;
   let heartbeats: Row[] = [];
   try { heartbeats = await ctx.db.select<Row>("service_heartbeats", "select=*"); } catch { /* staging migration not run */ }
   const beatByService = new Map(heartbeats.map((h) => [String(h.service), h]));
-  const detail = latest
-    ? `Latest accepted snapshot ${new Date(latest.capturedAt * 1000).toISOString()}; hourly GitHub Actions refresh.`
-    : "No accepted snapshot yet. Run the hourly refresh workflow once.";
+  const heartbeatStates = Object.fromEntries(
+    (["feed", "ingestion", "scoring", "monitor", "alerts"] as const).map((key) => {
+      const beat = beatByService.get(key);
+      return [key, beat ? heartbeatStatus(beat, nowSec).state : "unknown" as const];
+    }),
+  );
+  // Feed freshness, comparison continuity and alert evaluation are
+  // derived separately: an 8h bucket gap is not consecutive
+  // evidence and a fresh feed never proves alert delivery. No
+  // per-bucket scorer version / self-check is stored yet, so those
+  // stay null (unknown) rather than assumed equal/passing; the
+  // alerts service then needs a heartbeat to read operational.
+  const derived = deriveServices({
+    nowSec, buckets, comparison,
+    scoringVersion: meta.get("scoringVersion") ?? SCORING_VERSION,
+    prevScoringVersion: null,
+    selfCheck: null,
+    heartbeats: heartbeatStates,
+  });
+  const overall = derived.overall;
   return {
     state,
     source: "Hookit public launches API",
@@ -1001,19 +1165,12 @@ async function getDataHealth(ctx: Ctx) {
     lastAttemptAt: fetchedAt,
     lastAttemptFailed: false,
     running: false,
-    services: (["feed", "ingestion", "scoring", "monitor", "alerts"] as const)
-      .map((key) => {
-        const beat = beatByService.get(key);
-        if (!beat) return { key, state: serviceState, detail, evidenceAt: latest?.capturedAt ?? 0, heartbeat: "unknown" as const };
-        const hb = heartbeatStatus(beat, nowSec);
-        return {
-          key,
-          state: hb.state === "operational" ? "operational" as const
-            : hb.state === "delayed" ? "delayed" as const
-            : hb.state === "unavailable" ? "stale" as const : "unknown" as const,
-          detail: hb.reason, evidenceAt: hb.lastSuccessAt ?? 0, heartbeat: hb.state,
-        };
-      }),
+    continuity: derived.continuity,
+    publication: {
+      revision: latest ? `pub-${latest.bucket}-${latest.capturedAt}-${latest.count}` : "",
+      capturedAt: latest?.capturedAt ?? 0,
+    },
+    services: derived.services,
     coverage: {
       matched: comparison.matched,
       denominator: latest?.count ?? 0,
@@ -1031,7 +1188,7 @@ async function getDataHealth(ctx: Ctx) {
       insufficient: num(coverage.insufficient),
     },
     history,
-    incidents,
+    incidents: incidents.slice(-50),
   };
 }
 
@@ -1734,6 +1891,19 @@ async function saveAlertRule(ctx: Ctx, args: Args) {
     `select=*&${eq("user_id", user.id)}&${eq("address", address)}`,
   );
   const existing = existingRows[0] ? mapRule(existingRows[0]) : null;
+  if (!existing) {
+    // Prefill/save only after verification: a new rule needs a
+    // launch in the current Hookit snapshot. An on-chain launch
+    // still awaiting indexing gets an honest error, not a rule
+    // against unscored data. Editing an existing rule stays allowed
+    // if the launch later delists.
+    const launchRows = await ctx.db.select<Row>(
+      "launches", `select=address&${eq("address", address)}`,
+    );
+    if (!launchRows[0]) {
+      throw new Error("That launch is not in the current Hookit snapshot yet, so an alert cannot be saved for it.");
+    }
+  }
   if (!existing
       && await countRows(ctx, "alert_rules", "address", eq("user_id", user.id)) >= MAX_ALERT_RULES) {
     throw new Error("Alert rule limit reached. Delete a rule first.");
@@ -2127,6 +2297,7 @@ const HANDLERS = new Map<string, (ctx: Ctx, args: Args) => Promise<unknown>>(Obj
   testAlertRule,
   markAlertsRead,
   getDataHealth: (ctx) => getDataHealth(ctx),
+  getPublicationRevision: (ctx) => getPublicationRevision(ctx),
   getCreator,
   reportMarkdown: async (ctx, args) => {
     const { markdown } = await reportFor(ctx, cleanAddress(args.address));

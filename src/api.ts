@@ -85,7 +85,7 @@ type ActionName =
   | "toggleWatch" | "setWatchNote" | "getMonitor" | "getRadar" | "getAlerts"
   | "setAlertPrefs" | "saveAlertRule" | "setAlertRulePaused"
   | "deleteAlertRule" | "testAlertRule" | "markAlertsRead"
-  | "getDataHealth" | "getCreator" | "reportMarkdown" | "saveReport"
+  | "getDataHealth" | "getPublicationRevision" | "getCreator" | "reportMarkdown" | "saveReport"
   | "listReports" | "getReport" | "deleteReport"
   | "signOut" | "privyLogin" | "getAccount" | "setAccountsEnabled"
   | "exportMyData" | "deleteMyData" | "getTokenLogos" | "getSentinelPro" | "tokenAdminTransition" | "getTokenLaunch";
@@ -105,3 +105,78 @@ export const api: ActionClient = new Proxy(
 export type ApiResponse<_T, _K> = any;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type ApiRequest<_T, _K> = any;
+
+/* ------------------------------------------------ alert intent handoff
+ * Radar/detail "Create alert" used to land on a bare #alerts with
+ * no launch context, and sign-in lost it entirely. The intended
+ * launch (public identity only: chain, contract, event id, ticker,
+ * name) is kept in sessionStorage across sign-in and back
+ * navigation. Never private notes, never session tokens, never in
+ * the URL. Expires after 24h; the alerts page verifies the launch
+ * against the current snapshot before prefilling anything and the
+ * user still confirms explicitly before a rule is saved. */
+export interface AlertIntent {
+  chainId: number;
+  contract: string;
+  eventId?: string;
+  ticker?: string;
+  name?: string;
+  createdAt: number; // unix seconds
+}
+
+const ALERT_INTENT_KEY = "inksentinel-alert-intent";
+const ALERT_INTENT_TTL_SEC = 24 * 3600;
+const EVM_ADDRESS_RE = /^0x[0-9a-f]{40}$/;
+
+export function serializeAlertIntent(intent: AlertIntent): string {
+  // Whitelist fields: anything else on the object (notes, tokens)
+  // can never reach storage.
+  const clean: AlertIntent = {
+    chainId: 57073,
+    contract: String(intent.contract ?? "").toLowerCase(),
+    createdAt: Math.floor(intent.createdAt),
+  };
+  if (intent.eventId) clean.eventId = String(intent.eventId).slice(0, 80);
+  if (intent.ticker) clean.ticker = String(intent.ticker).slice(0, 32);
+  if (intent.name) clean.name = String(intent.name).slice(0, 120);
+  return JSON.stringify(clean);
+}
+
+export function parseAlertIntent(raw: string | null, nowSec: number): AlertIntent | null {
+  if (!raw) return null;
+  let parsed: unknown;
+  try { parsed = JSON.parse(raw); } catch { return null; }
+  if (!parsed || typeof parsed !== "object") return null;
+  const o = parsed as Record<string, unknown>;
+  const contract = String(o.contract ?? "").toLowerCase();
+  const createdAt = Number(o.createdAt);
+  if (!EVM_ADDRESS_RE.test(contract)) return null;
+  if (!Number.isFinite(createdAt) || createdAt <= 0) return null;
+  if (nowSec - createdAt > ALERT_INTENT_TTL_SEC || createdAt - nowSec > 3600) return null;
+  const intent: AlertIntent = { chainId: 57073, contract, createdAt: Math.floor(createdAt) };
+  if (typeof o.eventId === "string" && o.eventId) intent.eventId = o.eventId.slice(0, 80);
+  if (typeof o.ticker === "string" && o.ticker) intent.ticker = o.ticker.slice(0, 32);
+  if (typeof o.name === "string" && o.name) intent.name = o.name.slice(0, 120);
+  return intent;
+}
+
+export function saveAlertIntent(intent: Omit<AlertIntent, "chainId" | "createdAt">): void {
+  try {
+    window.sessionStorage.setItem(ALERT_INTENT_KEY, serializeAlertIntent({
+      ...intent, chainId: 57073, createdAt: Math.floor(Date.now() / 1000),
+    }));
+  } catch { /* private mode: handoff simply will not persist */ }
+}
+
+export function readAlertIntent(): AlertIntent | null {
+  try {
+    return parseAlertIntent(
+      window.sessionStorage.getItem(ALERT_INTENT_KEY),
+      Math.floor(Date.now() / 1000),
+    );
+  } catch { return null; }
+}
+
+export function clearAlertIntent(): void {
+  try { window.sessionStorage.removeItem(ALERT_INTENT_KEY); } catch { /* noop */ }
+}

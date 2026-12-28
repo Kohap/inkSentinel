@@ -9,9 +9,19 @@ import { PrivyProvider, usePrivy } from "@privy-io/react-auth";
 import { DialogShell, usePrivateCacheReset } from "./account";
 import { api, setSessionToken } from "./api";
 
+// InkSentinel is EVM-only (Ink 57073). Align the client config so
+// Solana is never offered: the dashboard had Solana login enabled
+// without connectors, which logged an error in the guest chooser
+// (2026-12-28 audit). Dashboard side still needs the owner to
+// disable Solana login / embedded Solana wallets there to match;
+// linked identities are untouched by this client filter.
 const PRIVY_CONFIG = {
   loginMethods: ["wallet", "email"] as ("wallet" | "email")[],
-  embeddedWallets: { ethereum: { createOnLogin: "off" as const } },
+  appearance: { walletChainType: "ethereum-only" as const },
+  embeddedWallets: {
+    ethereum: { createOnLogin: "off" as const },
+    solana: { createOnLogin: "off" as const },
+  },
 };
 
 function SignInInner({ open, onClose, onToast }: {
@@ -47,7 +57,9 @@ function SignInInner({ open, onClose, onToast }: {
 
   const startPrivy = (loginMethods: ("wallet" | "email")[]) => {
     onClose();
-    window.setTimeout(() => privy.login({ loginMethods }), 50);
+    window.setTimeout(() => privy.login({
+      loginMethods, walletChainType: "ethereum-only",
+    }), 50);
   };
 
   return (

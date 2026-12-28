@@ -71,3 +71,20 @@
  .tk-sheet{animation:none}
  .tk-token-btn{transition:none}
 }
+
+/* Launch-audit dialog bounds (2026-12-28). The backdrop is fixed to
+   the viewport (the header no longer creates a containing block for
+   it; see InkShell.css), padded by the safe areas, and the sheet can
+   never exceed the backdrop's content box in either axis: it scrolls
+   internally instead, with the title/close head stuck to its top so
+   they stay reachable in short landscape viewports too. */
+.tk-backdrop{box-sizing:border-box;overscroll-behavior:contain;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+.tk-sheet{box-sizing:border-box;max-height:min(760px,100dvh);max-height:min(760px,100%);overscroll-behavior:contain;scrollbar-gutter:stable;padding-top:0}
+.tk-sheet-head{position:sticky;top:0;z-index:1;background:var(--field);padding:20px 0 10px}
+@media(min-width:641px){
+ .tk-backdrop{padding:max(20px,env(safe-area-inset-top)) max(20px,env(safe-area-inset-right)) max(20px,env(safe-area-inset-bottom)) max(20px,env(safe-area-inset-left))}
+}
+@media(max-width:420px){
+ .tk-sheet{padding-top:0}
+ .tk-sheet-head{padding-top:18px}
+}

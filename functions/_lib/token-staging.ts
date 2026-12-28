@@ -18,7 +18,12 @@
 // Existing scanner/scoring/alert features must not depend on this module.
 import { PRO_BENEFITS } from "./token-utility";
 import { TOKEN_PROPOSAL } from "./token-policy";
-export { TOKEN_PROPOSAL };
+import {
+  PLANNED_FEE_DISCLOSURE, feeDisclosureBlocksActivation, feeDisclosureErrors,
+  type FeeDisclosure,
+} from "../../shared/tokenLaunch";
+export { TOKEN_PROPOSAL, PLANNED_FEE_DISCLOSURE };
+export type { FeeDisclosure };
 
 export const TOKEN_CHAIN_ID = 57073;
 export const HOOKIT_HOST = "www.hookit.fun";
@@ -72,6 +77,11 @@ export interface TokenLaunchRecord {
   verifiedBurnMethod: string | null;
   /** Revision-3 proposal, separate from active terms. Never enables anything. */
   proposal: typeof TOKEN_PROPOSAL;
+  /** Versioned fee disclosure. Hook-tax split is not applicable at a
+   *  zero rate; invalid disclosure invalidates the
+   *  record, and activation stays blocked while verification is pending
+   *  (see feeDisclosureBlocksActivation). */
+  feeDisclosure: FeeDisclosure;
   /** Report contract lane, separate from token identity. Null until a
    * reviewed deployment exists; naming one creates no transaction path. */
   reportContract: string | null; reportIssuer: string | null;
@@ -91,6 +101,7 @@ export const PENDING_TOKEN_RECORD: TokenLaunchRecord = {
   canonicalBlockHash: null, listingUrl: null, minimumBaseUnits: null,
   burnBaseUnitsPerReport: null, verifiedBurnMethod: null,
   proposal: TOKEN_PROPOSAL,
+  feeDisclosure: structuredClone(PLANNED_FEE_DISCLOSURE),
   reportContract: null, reportIssuer: null, reportGovernor: null,
   reportEpoch: null, reportMode: "off",
   approvals: { identity: null, listing: null, pro: null, burns: null, policyReviews: null, fallback: null },
@@ -205,7 +216,7 @@ export type ValidationError =
   | "bad-launch-transaction" | "bad-pool" | "bad-decimals" | "bad-block-hash"
   | "bad-listing-url" | "bad-minimum" | "bad-burn-amount" | "bad-burn-method"
   | "switch-without-approval" | "dependency-off" | "paused-with-switch-on" | "bad-proposal"
-  | "bad-report-contract" | "bad-report-mode" | "offer-mode-conflict";
+  | "bad-report-contract" | "bad-report-mode" | "offer-mode-conflict" | "bad-fee-disclosure";
 /** Structural validation of a candidate record. An empty result means the
  * record is well-formed; it does not mean any control is approved. */
 export function validateRecord(r: TokenLaunchRecord): ValidationError[] {
@@ -218,6 +229,11 @@ export function validateRecord(r: TokenLaunchRecord): ValidationError[] {
   // Proposal must match revision 3 exactly; any drift is a material change
   // requiring a new reviewed revision, never silent activation.
   if (JSON.stringify(r.proposal) !== JSON.stringify(TOKEN_PROPOSAL)) errors.push("bad-proposal");
+  // Fee disclosure must be internally exact: legacy zero tax, missing
+  // direction or invented hook-tax recipients reject the record.
+  if (feeDisclosureErrors(r.feeDisclosure).length > 0) errors.push("bad-fee-disclosure");
+  if (r.feeDisclosure?.teamAllocationBps !== r.teamAllocationBps)
+    errors.push("bad-fee-disclosure");
   if (r.distribution !== null) {
     const d = r.distribution;
     if (!d || d.teamBps !== 0 || !Number.isSafeInteger(d.accountedBps) ||
@@ -405,6 +421,10 @@ export interface PublicTokenView {
   listingUrl: string | null; allocationLabel: string;
   minimumBaseUnits: string | null; burnBaseUnitsPerReport: string | null;
   switches: Record<TokenSwitch, boolean>; revision: number; reportMode: ReportMode;
+  /** Same versioned disclosure as the launch config; no hook-tax
+   *  recipients exist to publish at a zero rate. */
+  feeDisclosure: FeeDisclosure;
+  feeVerificationPending: boolean;
 }
 /** Status-only until identity is approved AND published. Candidate contract,
  * listing, minimum and burn amount never leak through this projection, and
@@ -418,15 +438,23 @@ export function publicTokenView(r: TokenLaunchRecord): PublicTokenView {
     minimumBaseUnits: null, burnBaseUnitsPerReport: null,
     switches: { publishIdentity: false, openListing: false, grantPro: false, acceptBurns: false, scheduleReviews: false, monthlyFallback: false },
     reportMode: "off",
+    // Invalid/conflicted records publish the canonical pending
+    // disclosure, never candidate fee terms.
+    feeDisclosure: structuredClone(PLANNED_FEE_DISCLOSURE),
+    feeVerificationPending: true,
     revision: Number.isSafeInteger(r?.revision) ? r.revision : 1,
   };
   if (!r || validateRecord(r).length > 0) return base;
-  if (r.state === "paused") return { ...base, state: "paused", reportMode: "paused",
+  const fee = {
+    feeDisclosure: structuredClone(r.feeDisclosure),
+    feeVerificationPending: feeDisclosureBlocksActivation(r.feeDisclosure),
+  };
+  if (r.state === "paused") return { ...base, ...fee, state: "paused", reportMode: "paused",
     copy: "Token actions are paused. The scanner and saved work remain available." };
   if (!r.switches.publishIdentity || !approvalCurrent(r, "identity") ||
       !controlEvidenceReady(r, "identity"))
-    return r.contract ? { ...base, state: "checking",
-      copy: "Contract verification pending. Check back here for the official address." } : base;
+    return r.contract ? { ...base, ...fee, state: "checking",
+      copy: "Contract verification pending. Check back here for the official address." } : { ...base, ...fee };
   const listingOn = r.switches.openListing && approvalCurrent(r, "listing") &&
     isAllowedHookitListing(r.listingUrl, r.contract);
   const proOn = r.switches.grantPro && approvalCurrent(r, "pro") && baseUnits(r.minimumBaseUnits) !== null;
@@ -446,6 +474,7 @@ export function publicTokenView(r: TokenLaunchRecord): PublicTokenView {
       scheduleReviews: proOn && r.switches.scheduleReviews && approvalCurrent(r, "policyReviews"),
       monthlyFallback: fallbackOn },
     reportMode: burnsOn ? "burn" : fallbackOn ? "fallback" : proOn ? "hold" : "off",
+    ...fee,
     revision: r.revision,
   };
 }

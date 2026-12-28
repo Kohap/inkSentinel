@@ -9,7 +9,7 @@ import {
   TriangleAlert, X,
 } from "lucide-react";
 import type { Actions } from "./contract";
-import { api, type ApiResponse } from "./api";
+import { api, saveAlertIntent, type ApiResponse } from "./api";
 import { Drop, InkFooter, InkHeader, type Route } from "./InkShell";
 import { HeroArt, ScannerArt } from "./artwork";
 import { HeroMotion, MOTION_KIT } from "./motion";
@@ -32,7 +32,8 @@ const SentinelProPanel = lazy(() => import("./pro").then((m) => ({ default: m.Se
 const TokenHero = lazy(() => import("./tokenPage").then((m) => ({ default: m.TokenHero })));
 const TokenUtilitySections = lazy(() => import("./tokenPage").then((m) => ({ default: m.TokenUtilitySections })));
 const TokenTransparency = lazy(() => import("./tokenPage").then((m) => ({ default: m.TokenTransparency })));
-import { useLaunchSync } from "./launchSync";
+import { useLaunchSync, usePublicationSync } from "./launchSync";
+import { feeDisclosureSummary } from "../shared/tokenLaunch";
 import { AccountMenu } from "./account";
 // Privy (wallet/email auth SDK) loads only when sign-in is requested;
 // guests and session-token holders never download it. Once loaded it
@@ -334,8 +335,9 @@ function LaunchRow({ launch, asOf, showWatch, selected = false, priority = false
         <span>
           <em className="pv-lab">Liquidity (Hookit pool)</em>{displayAmount(launch, "liquidity")}
           {launch.liquidityUnstable && (
-            <small className="block text-[11px] font-medium text-[var(--amber)]">
-              unstable · reported {usd(launch.reportedLiquidity)} unverified
+            <small className="block text-[11px] font-medium text-[var(--amber)]"
+              title={launch.liquidityBasis?.ruleText}>
+              unstable · reported {usd(launch.reportedLiquidity)} unverified · scoring last stable
             </small>
           )}
         </span>
@@ -449,6 +451,21 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
     queryKey: ["launch", address],
     queryFn: () => api.getLaunch({ address }),
   });
+  // Awaiting Hookit indexing: bounded background recheck (8 x 15s),
+  // cancelled on navigation/address change, resolves in place when
+  // the launch is scored. Manual Retry restarts the bound.
+  const [indexRechecks, setIndexRechecks] = useState(0);
+  const awaitingIndexing = detail.data?.indexing?.state === "awaiting-hookit-indexing";
+  useEffect(() => { setIndexRechecks(0); }, [address]);
+  useEffect(() => {
+    if (!awaitingIndexing || indexRechecks >= 8) return;
+    const t = window.setTimeout(() => {
+      setIndexRechecks((n) => n + 1);
+      void detail.refetch();
+    }, 15_000);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [awaitingIndexing, indexRechecks, address]);
   const [tab, setTab] = useState<DetailTab>("overview");
   const [noteDraft, setNoteDraft] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -762,11 +779,45 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
               <button type="button" onClick={() => void detail.refetch()} className={`${btnOutline} mt-4`}>Retry</button>
             </div>
           )}
-          {d && !launch && (
-            <p className="px-5 py-12 text-center text-sm text-[var(--dim)] sm:px-8">
-              This launch is not currently tracked. It may be on another chain,
-              delisted, or not yet indexed. Refresh and try again.
-            </p>
+          {d && !launch && d.indexing?.state === "awaiting-hookit-indexing" && (
+            <div className="px-5 py-12 text-center sm:px-8" role="status">
+              <p className="text-base font-semibold">Seen on Ink · awaiting Hookit indexing</p>
+              <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-[var(--dim)]">
+                This launch is confirmed on Ink (chain 57073) but Hookit has
+                not reported it yet, so there is no score to show. It will
+                appear here once indexed.
+              </p>
+              <p className="mt-3 break-all font-mono text-xs text-[var(--faint)]">{address}</p>
+              <p className="mt-1 font-mono text-xs text-[var(--faint)]">
+                {d.indexing.seenAt ? `${new Date(d.indexing.seenAt * 1000).toISOString().replace("T", " ").slice(0, 16)} UTC` : ""}
+                {d.indexing.blockNumber ? ` · block ${d.indexing.blockNumber.toLocaleString()}` : ""}
+              </p>
+              <div className="mt-4 flex flex-wrap justify-center gap-2">
+                <button type="button" className={btnOutline}
+                  onClick={() => { setIndexRechecks(0); void detail.refetch(); }}>
+                  Retry
+                </button>
+                <a className={btnGhost} target="_blank" rel="noreferrer"
+                  href={`https://explorer.inkonchain.com/address/${address}`}>
+                  Ink explorer
+                </a>
+              </div>
+              {indexRechecks >= 8 && (
+                <p className="mt-3 text-xs text-[var(--faint)]">
+                  Automatic rechecks paused after 2 minutes. Use Retry to check again.
+                </p>
+              )}
+            </div>
+          )}
+          {d && !launch && d.indexing?.state !== "awaiting-hookit-indexing" && (
+            <div className="px-5 py-12 text-center sm:px-8">
+              <p className="text-sm text-[var(--dim)]">
+                This contract is not in the current Hookit snapshot and no
+                Ink launch event was found for it. Check the full contract
+                address, or retry in case indexing is still catching up.
+              </p>
+              <button type="button" onClick={() => void detail.refetch()} className={`${btnOutline} mt-4`}>Retry</button>
+            </div>
           )}
 
           {launch && tab === "overview" && (
@@ -807,8 +858,16 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
                   <span>Liquidity unstable/unverified: Hookit most recently reported{" "}
                   {usd(launch.reportedLiquidity)}, which is not treated as verified fact
                   and does not improve the score. Showing and scoring{" "}
-                  {displayAmount(launch, "liquidity")}, the last stable verified level,
-                  until a new level is confirmed by 3 in-tolerance snapshots at dense cadence.</span>
+                  {displayAmount(launch, "liquidity")}, the last stable verified level.{" "}
+                  {launch.liquidityBasis
+                    ? <>{launch.liquidityBasis.ruleText}{" "}
+                        Observed {launch.liquidityBasis.observedCount} of{" "}
+                        {launch.liquidityBasis.requiredCount} required captures over{" "}
+                        {(launch.liquidityBasis.elapsedSec / 3600).toFixed(1)}h
+                        {launch.liquidityBasis.pending.length
+                          ? <>; pending: {launch.liquidityBasis.pending.join(", ")}</>
+                          : null}.</>
+                    : "A higher level needs at least 12 in-tolerance captures spanning 24h at dense cadence; a lower level needs 3 in-tolerance captures (dense over 90 minutes, or spanning 6 hours)."}</span>
                 </p>
               )}
               {launch.quoteAsset === "HKT" && (
@@ -1260,6 +1319,7 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
   onCreator: (wallet: string) => void;
   onNavigate: (route: Route) => void;
 }) {
+  const { config: launchConfig } = useLaunchSync();
   const stats = data?.stats;
   const top = data?.launches[0];
   const stale = stats != null && isStale(stats.fetchedAt);
@@ -1390,7 +1450,16 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
                 {evidence === "market" ? (
                   <span key="m1" className="pv-pop"><em>FDV</em><b>{displayAmount(launch, "marketCap")}</b></span>
                 ) : (
-                  <span key="r1" className="pv-pop"><em>Liquidity</em><b>{displayAmount(launch, "liquidity")}</b></span>
+                  <span key="r1" className="pv-pop">
+                    <em>{launch.liquidityUnstable ? "Liquidity (last stable)" : "Liquidity"}</em>
+                    <b>{displayAmount(launch, "liquidity")}</b>
+                    {launch.liquidityUnstable && (
+                      <small className="block text-[11px] font-medium text-[var(--amber)]"
+                        title={launch.liquidityBasis?.ruleText}>
+                        reported {usd(launch.reportedLiquidity)} unverified
+                      </small>
+                    )}
+                  </span>
                 )}
                 {evidence === "market" ? (
                   <span key="m2" className="pv-pop"><em>24h volume</em><b>{displayAmount(launch, "volume24h")}</b></span>
@@ -1591,8 +1660,8 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
             <h2 className="text-[24px] font-semibold tracking-[-0.02em]">Token &amp; pricing</h2>
             <p className="mt-2 text-[15px] leading-relaxed text-[var(--dim)]">
               InkSentinel is free to scan. No official token contract has
-              been published here. 0% team allocation planned. Anyone
-              selling an InkSentinel token today is not us.
+              been published here. {feeDisclosureSummary(launchConfig.feeDisclosure)}{" "}
+              Anyone selling an InkSentinel token today is not us.
             </p>
           </div>
           <button type="button" onClick={() => onNavigate("token")} className={btnOutline}>
@@ -1647,10 +1716,9 @@ function TokenPage({ onScan }: { onScan: () => void }) {
         <PanelHeader title="Where the money goes" description="Three streams, none of them touching the scoring code." />
         <div className="space-y-3 px-5 pb-5 pt-3 text-sm leading-relaxed text-[var(--dim)]">
           <p>
-            No token economics are active or approved. 0% team allocation
-            planned: no founder, team or controlled-wallet allocation,
-            prebuy, reserve, vesting or future team mint. Liquidity
-            ownership and any creator fees will be disclosed separately.
+            No token economics are active or approved.{" "}
+            {feeDisclosureSummary(config.feeDisclosure)} Liquidity ownership
+            will be disclosed separately.
             If a token is ever verified and approved, its exact contract,
             distribution and affiliation will be published here first, and
             it will be scored by the same published rules as every other
@@ -1704,7 +1772,7 @@ function WeightsPage({ onScan, onToken, version }: {
             <li><span className="font-semibold text-[var(--text)]">All scored fields present</span>, every scored field was reported.</li>
             <li><span className="font-semibold text-[var(--text)]">Partial assessment</span>, some non-critical fields are missing and listed.</li>
             <li><span className="font-semibold text-[var(--text)]">Insufficient data</span>, market cap, liquidity, hook settings or the effective fee could not be established. The index is floored at 60 so missing evidence never looks calm.</li>
-            <li><span className="font-semibold text-[var(--text)]">Unverified liquidity moves</span>, if reported liquidity halves between snapshots while FDV and 24h activity stay broadly stable, or rises by half or more in one step (even during a price pump, because a scope flip can coincide with one), the move is labelled unverified in the timeline and its collapse alert and index jump are held until following snapshots confirm the new level. A lower level is accepted after 3 in-tolerance snapshots at dense cadence; a higher level needs 24 hours of sustained dense coverage with no return to the prior level, because reported liquidity scope can flip to an inflated aggregate and dense inflated prints must not confirm each other. Sparse prints never supersede a stable run, however many accumulate. While liquidity is unstable, board, detail, score breakdown and reports show and score the last stable verified level (or the conservative lower recent level), flag the reported figure as unverified, and exclude unverified points from the timeline chart and report ranges while keeping them listed as evidence. A level that holds for the required run with a stable market is treated as a data correction, not an exit; a level that holds while the market falls with it still alerts as a collapse.</li>
+            <li><span className="font-semibold text-[var(--text)]">Unverified liquidity moves</span>, if reported liquidity halves between snapshots while FDV and 24h activity stay broadly stable, or rises by half or more in one step (even during a price pump, because a scope flip can coincide with one), the move is labelled unverified in the timeline and its collapse alert and index jump are held until following snapshots confirm the new level. A lower level is accepted after 3 in-tolerance captures at dense cadence spanning at least 90 minutes, or 3 captures spanning at least 6 hours; a higher level needs at least 12 in-tolerance captures spanning 24 hours at dense cadence with no return to the prior level (both the count and the duration must be met), because reported liquidity scope can flip to an inflated aggregate and dense inflated prints must not confirm each other. Sparse prints never supersede a stable run, however many accumulate. While liquidity is unstable, board, detail, score breakdown and reports show and score the last stable verified level (or the conservative lower recent level), flag the reported figure as unverified, and exclude unverified points from the timeline chart and report ranges while keeping them listed as evidence. A level that holds for the required run with a stable market is treated as a data correction, not an exit; a level that holds while the market falls with it still alerts as a collapse.</li>
             <li><span className="font-semibold text-[var(--text)]">Liquidity scope</span>, liquidity is the Hookit-reported pool figure for the canonical pool, not an aggregate across every pool or venue. External aggregators that sum all pools will differ; that difference alone is not a verified change. Reported, last stable verified, and the actual scoring input are labelled separately, and a conservative scoring input is never written back as last verified. For HKT-quoted pools the figure is denominated in HKT and converted to USD at the HKT price: a sale exits into HKT first, so it is not ETH/USD exit depth, and summed HKT-quoted depth can exceed what HKT's own pool can absorb.</li>
           </ul>
         </div>
@@ -1956,6 +2024,11 @@ export function App() {
   const pendingScroll = useRef<number | null>(null);
   const freshNav = useRef(false);
   const currentHash = useRef(window.location.hash);
+  // Intentional pagination only: the target page index whose results
+  // heading should take focus once its data lands. Back/Forward,
+  // drawer close and silent refresh never set it, so they keep scroll.
+  const pageIntent = useRef<number | null>(null);
+  const resultsHeading = useRef<HTMLHeadingElement>(null);
 
   const navigate = (patch: Partial<RouteState>, opts: { replace?: boolean } = {}) => {
     const next = { ...route, ...patch };
@@ -1988,6 +2061,7 @@ export function App() {
           : (scrollByHash.current.get(hash) ?? 0);
       }
       freshNav.current = false;
+      pageIntent.current = null; // Back/Forward/deep link: keep scroll
       if (!next.token) tokenPushed.current = false;
       if (!next.fullAnalysis) expandedPushed.current = false;
       prevPage.current = next.page;
@@ -2032,11 +2106,21 @@ export function App() {
     queryKey: ["board", boardParams],
     queryFn: () => api.getBoard(boardParams),
     enabled: true,
-    refetchInterval: route.page === "scanner" || route.page === "overview" ? 5 * 60_000 : false,
+    refetchInterval: route.page === "scanner" || route.page === "overview" ? 60_000 : false,
     staleTime: 30_000,
   });
   const data = board.data;
   const stats = data?.stats;
+  // Silent publication sync: when a new snapshot publishes, every
+  // data surface invalidates together (board, detail, alerts,
+  // monitor, radar, creator) instead of Scanner serving the old
+  // board while Alerts advances. No status UI is rendered from
+  // this; saved reports are immutable and are not invalidated.
+  usePublicationSync(() => {
+    for (const key of ["board", "launch", "alerts", "monitor", "radar", "creator", "data-health"]) {
+      void queryClient.invalidateQueries({ queryKey: [key] });
+    }
+  }, `${route.page}:${route.token ?? ""}`);
   const hasAccount = data?.hasAccount === true;
   // Private overlays (stars, notes, alerts, reports) are cached per
   // identity: when the verified viewer changes, drop every private
@@ -2092,6 +2176,29 @@ export function App() {
       void queryClient.invalidateQueries({ queryKey: ["data-health"] });
     }
   }, [boardFetchedAt, queryClient]);
+  const goPage = (pageIndex: number) => {
+    pageIntent.current = pageIndex;
+    navigate({ pageIndex }, { replace: true });
+  };
+  // A filter/sort change supersedes any pending pagination intent.
+  useEffect(() => { pageIntent.current = null; },
+    [route.search, route.band, route.view, route.sort]);
+  useEffect(() => {
+    if (pageIntent.current !== route.pageIndex || board.isFetching) return;
+    if (!data && !board.error) return;
+    pageIntent.current = null;
+    const heading = resultsHeading.current;
+    if (!heading) return;
+    heading.focus({ preventScroll: true });
+    // Reveal the first new row below the sticky header (the heading
+    // focus announces the range); empty/error pages reveal the heading.
+    const row = heading.parentElement?.querySelector(".pv-line");
+    const target = row ?? heading;
+    const headerH = document.querySelector(".is-header")?.getBoundingClientRect().height ?? 80;
+    window.scrollTo({
+      top: Math.max(0, target.getBoundingClientRect().top + window.scrollY - headerH - 12),
+    });
+  }, [route.pageIndex, data, board.isFetching, board.error]);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -2190,6 +2297,15 @@ export function App() {
     }
   };
   const openAlerts = () => {
+    // Retain the intended launch across sign-in/back navigation
+    // (sessionStorage, public identity only, never in the URL).
+    if (route.token) {
+      const known = data?.launches.find((l) => l.address === route.token);
+      saveAlertIntent({
+        contract: route.token,
+        ticker: known?.ticker, name: known?.name,
+      });
+    }
     tokenPushed.current = false;
     expandedPushed.current = false;
     navigate({ page: "alerts", token: null, fullAnalysis: false });
@@ -2417,6 +2533,11 @@ export function App() {
                   ) : null;
                 })()}
 
+                <h2 ref={resultsHeading} tabIndex={-1} className="sr-only outline-none">
+                  {data && data.total > 0
+                    ? `Results ${(route.pageIndex * PAGE_SIZE + 1).toLocaleString()} to ${Math.min(data.total, route.pageIndex * PAGE_SIZE + data.launches.length).toLocaleString()} of ${data.total.toLocaleString()}, page ${route.pageIndex + 1} of ${totalPages}`
+                    : "Results"}
+                </h2>
                 <div className="pv-columns pv-scgrid" aria-hidden="true">
                   <span>Launch</span>
                   <span className={route.sort === "newest" ? "pv-chosen" : ""}>Age</span>
@@ -2496,11 +2617,11 @@ export function App() {
                       {" "}of {data.total.toLocaleString()} · Page {route.pageIndex + 1} of {totalPages}
                     </span>
                     <button type="button" disabled={route.pageIndex === 0}
-                      onClick={() => navigate({ pageIndex: Math.max(0, route.pageIndex - 1) }, { replace: true })}>
+                      onClick={() => goPage(Math.max(0, route.pageIndex - 1))}>
                       ← Previous
                     </button>
                     <button type="button" disabled={route.pageIndex + 1 >= totalPages}
-                      onClick={() => navigate({ pageIndex: Math.min(totalPages - 1, route.pageIndex + 1) }, { replace: true })}>
+                      onClick={() => goPage(Math.min(totalPages - 1, route.pageIndex + 1))}>
                       Next →
                     </button>
                   </div>

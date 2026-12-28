@@ -16,6 +16,299 @@
 export type LaunchState =
   | "pending" | "scheduled" | "verifying" | "live" | "delayed" | "paused";
 
+/* ---------------------------------------------------- fee disclosure */
+/**
+ * One versioned fee disclosure, served inside the launch config by
+ * getTokenLaunch and rendered by every token surface (hero, tokenomics,
+ * transparency, header sheet, footer). Planned terms are owner-confirmed
+ * (2026-12-28): NO additional hook tax (0 bps on buys and 0 bps on
+ * sells), so there is no hook-tax pot and hook-tax recipients, split
+ * and settlement are not applicable. Hookit's documented standard
+ * (hookit.fun/docs, checked 2026-12-28): a mandatory 1% base fee on
+ * every swap, split 60% creator / 10% $HKT / 30% protocol; the creator
+ * share is 0.6% of swap volume, claimed by the launching wallet from
+ * FeeEscrow on Factory v3 (no payout router). That creator base-fee
+ * compensation is disclosed here; whether a redirect module changes
+ * the route for this launch is pending verification, as is every
+ * on-chain term until the actual factory, pool and fee settings are
+ * verified read-only on Ink 57073.
+ * The app only displays what Hookit charges: it adds no second fee
+ * collection, and this disclosure is never an input to the risk engine.
+ */
+export type FeeDisclosureStatus = "pending-verification" | "verified" | "mismatch";
+export interface FeeSplitShare {
+  recipient: string;
+  /** Share in bps of `basis`; module shares are of the hook pot. */
+  shareBps: number;
+  basis: "hook-pot" | "gross-volume" | "distributed-proceeds";
+  destination: string | null;
+}
+export interface TemporaryFee {
+  label: string;
+  direction: "buy" | "sell" | "both";
+  bps: number | null;
+  expiresAtUtcMs: number | null;
+  expiryLabel: string | null;
+}
+export interface FeeDisclosure {
+  version: 1;
+  status: FeeDisclosureStatus;
+  chainId: number;
+  teamAllocationBps: number;
+  /** Whole tokens; "0" = no developer pre-buy. */
+  developerPreBuyTokens: string;
+  hookTax: {
+    mode: "fixed";
+    buyBps: number;
+    sellBps: number;
+    /** Planned rate is zero in both directions; no hook charge. */
+    chargePerSwap: "once";
+    quoteOnly: boolean;
+  };
+  baseFee: {
+    bps: number;
+    separateFromHookTax: boolean;
+    /** Hookit documented split of the base fee itself, in bps of it. */
+    documentedSplitBps: { creator: number; hkt: number; protocol: number };
+    /** Where this launch's creator base share goes: not yet verified
+     *  (FeeEscrow, BuybackVault and the hook pot are distinct routes). */
+    creatorDestinationStatus: "pending" | "verified";
+    creatorDestination: string | null;
+  };
+  /** Base + hook tax per direction, before any other charges. */
+  totalBeforeOtherChargesBps: { buy: number; sell: number };
+  illustrative: { quoteBasis: number; base: number; hook: number; total: number };
+  split: {
+    /** Not applicable at a zero hook tax: no pot, no recipients. */
+    status: "not-applicable" | "pending" | "verified";
+    shares: FeeSplitShare[];
+    creatorShareBpsOfHookPot: number | null;
+    settlement: "not-applicable" | "pending" | "hookit-module" | "manual" | "separately-administered";
+    routing: "not-applicable" | "pending" | "hookit-module" | "manual" | "separately-administered" | "unsupported";
+  };
+  temporaryFees: {
+    status: "pending-verification" | "none-verified" | "active-verified";
+    charges: TemporaryFee[];
+  };
+  /** 0% team allocation does not mean no creator compensation. */
+  creatorRevenuePossible: boolean;
+  secondCollectionByApp: boolean;
+  verification: {
+    evidenceDigest: string | null;
+    verifiedAtUtcMs: number | null;
+    contract: string | null;
+    factory: string | null;
+    poolId: string | null;
+    launchTransaction: string | null;
+    mismatchReason: string | null;
+  };
+}
+
+export const PLANNED_FEE_DISCLOSURE: FeeDisclosure = {
+  version: 1,
+  status: "pending-verification",
+  chainId: 57073,
+  teamAllocationBps: 0,
+  developerPreBuyTokens: "0",
+  hookTax: { mode: "fixed", buyBps: 0, sellBps: 0, chargePerSwap: "once", quoteOnly: true },
+  baseFee: {
+    bps: 100, separateFromHookTax: true,
+    documentedSplitBps: { creator: 6_000, hkt: 1_000, protocol: 3_000 },
+    creatorDestinationStatus: "pending", creatorDestination: null,
+  },
+  totalBeforeOtherChargesBps: { buy: 100, sell: 100 },
+  illustrative: { quoteBasis: 100, base: 1, hook: 0, total: 1 },
+  split: {
+    status: "not-applicable", shares: [], creatorShareBpsOfHookPot: null,
+    settlement: "not-applicable", routing: "not-applicable",
+  },
+  temporaryFees: { status: "pending-verification", charges: [] },
+  creatorRevenuePossible: true,
+  secondCollectionByApp: false,
+  verification: {
+    evidenceDigest: null, verifiedAtUtcMs: null, contract: null,
+    factory: null, poolId: null, launchTransaction: null, mismatchReason: null,
+  },
+};
+
+/** 100 -> "1%", 60 -> "0.6%", 0 -> "0%". */
+export function formatBps(bps: number): string {
+  const pct = bps / 100;
+  return `${Number.isInteger(pct) ? pct : pct.toFixed(2).replace(/0+$/, "").replace(/\.$/, "")}%`;
+}
+
+const isBps = (x: unknown): x is number =>
+  Number.isSafeInteger(x) && (x as number) >= 0 && (x as number) <= 10_000;
+
+/**
+ * Structural + arithmetic validation. Any drift from the version-1
+ * planned terms (including any nonzero hook tax, a missing or
+ * one-sided direction, invented hook-tax recipients for a pot that
+ * does not exist, or a total that double-counts or drops the base
+ * fee) is an error, so the config collapses to
+ * pending instead of publishing contradictory fee claims.
+ */
+export function feeDisclosureErrors(d: FeeDisclosure): string[] {
+  const errors: string[] = [];
+  if (!d || typeof d !== "object") return ["bad-fee-disclosure"];
+  if (d.version !== 1) errors.push("bad-fee-disclosure-version");
+  if (!["pending-verification", "verified", "mismatch"].includes(d.status))
+    errors.push("bad-fee-disclosure-status");
+  if (d.chainId !== 57073) errors.push("fee-wrong-chain");
+  if (d.teamAllocationBps !== 0) errors.push("fee-team-allocation-nonzero");
+  if (d.developerPreBuyTokens !== "0") errors.push("fee-developer-prebuy-nonzero");
+  const hook = d.hookTax;
+  if (!hook || hook.mode !== "fixed" || hook.chargePerSwap !== "once" || hook.quoteOnly !== true)
+    errors.push("bad-hook-tax-mode");
+  // Both directions explicit and equal to the planned 0 bps. Any
+  // nonzero rate, a missing side, or a one-sided pair all fail here.
+  if (!isBps(hook?.buyBps) || !isBps(hook?.sellBps) ||
+      hook.buyBps !== 0 || hook.sellBps !== 0)
+    errors.push("fee-hook-tax-mismatch");
+  const base = d.baseFee;
+  if (!base || base.bps !== 100 || base.separateFromHookTax !== true)
+    errors.push("fee-base-mismatch");
+  const splitBps = base?.documentedSplitBps;
+  if (!splitBps || splitBps.creator !== 6_000 || splitBps.hkt !== 1_000 ||
+      splitBps.protocol !== 3_000 ||
+      splitBps.creator + splitBps.hkt + splitBps.protocol !== 10_000)
+    errors.push("fee-base-split-mismatch");
+  if (base?.creatorDestinationStatus === "pending" && base.creatorDestination !== null)
+    errors.push("fee-creator-destination-invented");
+  if (base?.creatorDestinationStatus === "verified" && !base.creatorDestination?.trim())
+    errors.push("fee-creator-destination-missing");
+  const total = d.totalBeforeOtherChargesBps;
+  if (!total || total.buy !== 100 || total.sell !== 100 ||
+      (isBps(hook?.buyBps) && isBps(base?.bps) && total.buy !== base.bps + hook.buyBps) ||
+      (isBps(hook?.sellBps) && isBps(base?.bps) && total.sell !== base.bps + hook.sellBps))
+    errors.push("fee-total-mismatch");
+  const ill = d.illustrative;
+  if (!ill || ill.quoteBasis !== 100 || ill.base !== 1 || ill.hook !== 0 || ill.total !== 1 ||
+      ill.base + ill.hook !== ill.total ||
+      ill.base * 10_000 !== ill.quoteBasis * (base?.bps ?? -1) ||
+      ill.hook * 10_000 !== ill.quoteBasis * (hook?.buyBps ?? -1))
+    errors.push("fee-illustrative-mismatch");
+  const split = d.split;
+  if (!split || split.status !== "not-applicable" ||
+      !Array.isArray(split.shares) || split.shares.length > 0 ||
+      split.creatorShareBpsOfHookPot !== null ||
+      split.settlement !== "not-applicable" || split.routing !== "not-applicable")
+    // At a zero hook tax there is no pot: any recipient, share,
+    // settlement or routing claim is invented and rejects the record.
+    errors.push("fee-split-not-applicable");
+  const temp = d.temporaryFees;
+  if (!temp || !["pending-verification", "none-verified", "active-verified"].includes(temp.status) ||
+      !Array.isArray(temp.charges))
+    errors.push("bad-temporary-fees");
+  else {
+    if (temp.status === "none-verified" && temp.charges.length > 0)
+      errors.push("temporary-fee-conflict");
+    if (temp.status === "active-verified" && temp.charges.length === 0)
+      errors.push("temporary-fee-missing");
+    for (const charge of temp.charges)
+      if (!charge?.label?.trim() || !["buy", "sell", "both"].includes(charge.direction) ||
+          !isBps(charge.bps) || charge.bps === 0 ||
+          (charge.expiresAtUtcMs === null && !charge.expiryLabel?.trim()))
+        errors.push("temporary-fee-invalid");
+  }
+  if (d.creatorRevenuePossible !== true) errors.push("fee-creator-revenue-hidden");
+  if (d.secondCollectionByApp !== false) errors.push("fee-second-collection");
+  const v = d.verification;
+  if (!v || typeof v !== "object") errors.push("bad-fee-verification");
+  else if (d.status === "verified") {
+    if (!v.evidenceDigest?.trim() || !Number.isSafeInteger(v.verifiedAtUtcMs) ||
+        !v.contract || !v.factory || !v.poolId || !v.launchTransaction ||
+        split?.status !== "not-applicable" || temp?.status === "pending-verification" ||
+        base?.creatorDestinationStatus !== "verified")
+      errors.push("fee-verified-without-evidence");
+  } else if (d.status === "mismatch" && !v.mismatchReason?.trim()) {
+    errors.push("fee-mismatch-unexplained");
+  }
+  return [...new Set(errors)];
+}
+
+/** Activation (Copy CA / Buy / utility) stays blocked until the fee
+ *  terms and temporary fees are verified against read-only launch
+ *  evidence. Hook-tax split is not applicable at a zero rate. */
+export function feeDisclosureBlocksActivation(d: FeeDisclosure): boolean {
+  return feeDisclosureErrors(d).length > 0 || d.status !== "verified" ||
+    d.split.status !== "not-applicable" ||
+    d.temporaryFees.status === "pending-verification";
+}
+
+/** Fixture reconciliation: components sum once, per direction. */
+export function feeReconciliation(d: FeeDisclosure, quoteBasis = 100) {
+  const part = (bps: number) => quoteBasis * bps / 10_000;
+  const side = (hookBps: number) => ({
+    base: part(d.baseFee.bps), hook: part(hookBps),
+    total: part(d.baseFee.bps) + part(hookBps),
+    totalBps: d.baseFee.bps + hookBps,
+  });
+  return { quoteBasis, buy: side(d.hookTax.buyBps), sell: side(d.hookTax.sellBps) };
+}
+
+/** Concise breakdown for beside the purchase action and in the footer. */
+export function feeDisclosureSummary(d: FeeDisclosure): string {
+  return `${formatBps(d.teamAllocationBps)} team allocation planned · No developer pre-buy · ` +
+    `No additional hook tax planned: ${formatBps(d.hookTax.buyBps)} on buys and ` +
+    `${formatBps(d.hookTax.sellBps)} on sells (${d.hookTax.buyBps} bps each). ` +
+    `Hookit's ${formatBps(d.baseFee.bps)} base fee applies separately: ` +
+    `${formatBps(d.totalBeforeOtherChargesBps.buy)} per swap before gas, price impact ` +
+    `and any temporary anti-snipe charge. The creator share of the base fee is ` +
+    `${formatBps(d.baseFee.documentedSplitBps.creator)} of it ` +
+    `(${formatBps(d.baseFee.bps * d.baseFee.documentedSplitBps.creator / 10_000)} of swap volume), ` +
+    `via the documented Factory v3 FeeEscrow route, pending verification.`;
+}
+
+/** Full disclosure lines for tokenomics / transparency / accessible text. */
+export function feeDisclosureLines(d: FeeDisclosure): string[] {
+  const ill = feeReconciliation(d, d.illustrative.quoteBasis);
+  const lines = [
+    `${formatBps(d.teamAllocationBps)} planned team allocation. No developer pre-buy. ` +
+      `Zero allocation does not mean no creator compensation: fees can produce creator revenue.`,
+    `No additional hook tax is planned: ${formatBps(d.hookTax.buyBps)} (${d.hookTax.buyBps} bps) ` +
+      `on buys and ${formatBps(d.hookTax.sellBps)} (${d.hookTax.sellBps} bps) on sells. ` +
+      `There is no hook-tax charge on transfers, scans, holdings or report burns.`,
+    `Hookit's base fee of ${formatBps(d.baseFee.bps)} applies separately on every swap ` +
+      `(documented split of the base fee: ${formatBps(d.baseFee.documentedSplitBps.creator)} creator, ` +
+      `${formatBps(d.baseFee.documentedSplitBps.hkt)} $HKT, ` +
+      `${formatBps(d.baseFee.documentedSplitBps.protocol)} protocol; the creator share of the base ` +
+      `fee is ${formatBps(d.baseFee.bps * d.baseFee.documentedSplitBps.creator / 10_000)} of swap ` +
+      `volume: creator compensation even at zero team allocation). On Factory v3 that share is ` +
+      `claimed by the launching wallet from FeeEscrow. Where this launch's creator base share ` +
+      `is paid is ` +
+      (d.baseFee.creatorDestinationStatus === "verified"
+        ? `verified: ${d.baseFee.creatorDestination}.`
+        : `pending verification against the actual launch configuration.`),
+    `The standard total is ${formatBps(d.totalBeforeOtherChargesBps.buy)} per swap before gas, ` +
+      `price impact and any temporary anti-snipe charge. Illustrative only: a ${ill.quoteBasis} ` +
+      `quote basis incurs ${ill.buy.base} base + ${ill.buy.hook} hook tax = ${ill.buy.total}, ` +
+      `on a buy or a sell. No trade or income is guaranteed.`,
+    `Hook-tax recipients, split and settlement are not applicable: at ` +
+      `${formatBps(d.hookTax.buyBps)} there is no hook-tax pot and no recipient to publish. ` +
+      `Creator compensation comes only from the base-fee share disclosed above.`,
+    d.temporaryFees.status === "active-verified"
+      ? `Temporary fees, shown separately: ` + d.temporaryFees.charges.map((c) =>
+          `${c.label} ${c.bps === null ? "" : formatBps(c.bps) + " "}on ${c.direction} swaps, ` +
+          `expiring ${c.expiryLabel ?? new Date(c.expiresAtUtcMs!).toISOString()}`).join("; ") + `.`
+      : d.temporaryFees.status === "none-verified"
+        ? `No temporary fee is active; that was verified against the launch configuration.`
+        : `Any temporary fee (such as an anti-snipe charge) would be separate from the ` +
+          `${formatBps(d.totalBeforeOtherChargesBps.buy)} above and shown here with its expiry. ` +
+          `Whether one applies is pending verification.`,
+    `InkSentinel displays what Hookit charges and adds no second fee collection. ` +
+      (d.status === "verified"
+        ? `Fee terms were verified against launch evidence ${d.verification.evidenceDigest}.`
+        : d.status === "mismatch"
+          ? `Fee verification found a mismatch: ${d.verification.mismatchReason}. ` +
+            `Copy CA, Buy on Hookit and token utility stay disabled.`
+          : `Fee verification is pending: Copy CA, Buy on Hookit and token utility stay ` +
+            `disabled until the contract, factory, pool and fee settings ` +
+            `are verified on Ink ${d.chainId}.`),
+  ];
+  return lines;
+}
+
 export interface LaunchConfig {
   revision: number;
   state: LaunchState;
@@ -29,6 +322,8 @@ export interface LaunchConfig {
   contract: string | null;
   listingUrl: string | null;
   chainId: number;
+  /** Versioned fee disclosure served with this config to all surfaces. */
+  feeDisclosure: FeeDisclosure;
   /** Planned terms (Token Kit V3 proposal), labelled planned until active. */
   planned: {
     supply: string; teamAllocation: string; developerPreBuy: string;
@@ -48,6 +343,7 @@ export const PENDING_LAUNCH_CONFIG: LaunchConfig = {
   contract: null,
   listingUrl: null,
   chainId: 57073,
+  feeDisclosure: structuredClone(PLANNED_FEE_DISCLOSURE),
   planned: {
     supply: "1,000,000,000", teamAllocation: "0%", developerPreBuy: "0%",
     additionalHookTax: "0%", network: "Ink", launchPlatform: "Hookit",
@@ -100,7 +396,21 @@ export function launchConfigErrors(c: LaunchConfig): string[] {
     errors.push("live-without-verification");
   if (c.verifiedLive && c.state !== "live" && c.state !== "paused")
     errors.push("verified-but-not-live");
-  return errors;
+  // Fee disclosure drift (nonzero hook tax, missing direction, invented
+  // recipients, bad totals) invalidates the whole config: surfaces fall
+  // back to the pending disclosure instead of contradictory fee claims.
+  errors.push(...feeDisclosureErrors(c.feeDisclosure));
+  const d = c.feeDisclosure;
+  if (d && typeof d === "object") {
+    if (c.planned?.additionalHookTax !== formatBps(d.hookTax?.buyBps ?? -1) ||
+        d.hookTax?.buyBps !== d.hookTax?.sellBps)
+      errors.push("fee-planned-tax-drift");
+    if (c.planned?.teamAllocation !== formatBps(d.teamAllocationBps ?? -1))
+      errors.push("fee-planned-team-drift");
+    if (d.developerPreBuyTokens !== "0" || c.planned?.developerPreBuy !== "0%")
+      errors.push("fee-planned-prebuy-drift");
+  }
+  return [...new Set(errors)];
 }
 
 export interface CountdownParts {
