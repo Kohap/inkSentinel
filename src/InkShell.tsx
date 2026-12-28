@@ -2,7 +2,7 @@
 // preview, adapted to the app's routes (token, privacy, terms and the
 // owner watchlist stay reachable).
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { Github, Send } from "lucide-react";
+import { Send } from "lucide-react";
 
 import "./InkShell.css";
 import { FooterArt } from "./artwork";
@@ -388,9 +388,6 @@ export function InkFooter({
                 title="Telegram coming soon">
                 <Send aria-hidden size={19} />
               </span>
-              <a href="https://github.com/Kohap/inkSentinel" target="_blank" rel="noreferrer" aria-label="InkSentinel on GitHub">
-                <Github aria-hidden size={19} />
-              </a>
             </div>
           </div>
           <div className="is-groups">

@@ -147,7 +147,9 @@ describe("footer socials and nav labels are honest", () => {
     expect(shellCss).toContain(".is-socials .is-social-soon{");
     // Confirmed destinations stay exact.
     expect(shell).toContain('href="https://x.com/InkSentinel_"');
-    expect(shell).toContain('href="https://github.com/Kohap/inkSentinel"');
+    // Owner hid the GitHub profile from the site (2026-12-28).
+    expect(shell).not.toContain('github.com/Kohap');
+    expect(shell).not.toContain('InkSentinel on GitHub');
   });
 
   test("no stray trailing 0 on Monitor/Alerts nav labels", () => {
