@@ -181,7 +181,9 @@ export function deriveLaunchDisplay(
       };
     }
     return {
-      state: "scheduled", headline: "Token launch on Ink",
+      // Name the token explicitly: a bare "Token launch on Ink" reads
+      // as the Hookit/HKT token, which this countdown is not for.
+      state: "scheduled", headline: "InkSentinel token launch",
       parts: config.countdownVisible
         ? countdownParts(config.launchAtUtcMs, serverNowMs) : null,
       showCalendar: true, actionsEnabled: false,

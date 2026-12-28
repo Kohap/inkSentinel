@@ -101,9 +101,10 @@ export function TokenHero({ config, serverNow, onExplore }: {
         <HeroMotion pulseKey={0} />
       </div>
       <div className="tp-hero-copy">
-        <p className="tp-eyebrow">
-          InkSentinel token <span className="tp-soon">Coming soon</span>
-        </p>
+        {/* No Coming soon pill here: the header already carries it
+            (nav on desktop, Token pill on phones), so repeating it in
+            the hero showed the same pill twice on one screen. */}
+        <p className="tp-eyebrow">InkSentinel token</p>
         <h1>Hold for Pro.<br />Burn by choice.</h1>
         <p className="tp-sub">
           The utility token powering advanced research on InkSentinel.

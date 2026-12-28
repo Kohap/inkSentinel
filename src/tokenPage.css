@@ -6,7 +6,6 @@
 .tp-hero-art .mk-eye{left:auto;right:4%;top:46%;width:min(30%,300px);transform:translateY(-50%)}
 .tp-hero-copy{position:relative;z-index:1;max-width:640px}
 .tp-eyebrow{display:flex;align-items:center;gap:10px;margin:0;font:600 12px var(--font-mono);letter-spacing:.07em;text-transform:uppercase;color:var(--purple-text)}
-.tp-soon{padding:2px 9px;border-radius:999px;background:var(--purple-soft);border:1px solid var(--purple-line);letter-spacing:.02em;text-transform:none;font-family:var(--font-sans)}
 .tp-hero h1{margin:16px 0 0;font-family:var(--font-display);font-size:clamp(38px,6vw,64px);line-height:1.04;letter-spacing:-.03em;color:var(--text)}
 .tp-sub{margin:16px 0 0;font-size:17px;line-height:1.55;color:var(--dim);max-width:520px}
 .tp-count-status{margin:30px 0 0;font:600 clamp(18px,2.6vw,24px) var(--font-sans);letter-spacing:-.02em;color:var(--text)}

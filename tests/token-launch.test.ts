@@ -79,6 +79,7 @@ describe("countdown states", () => {
     const c = cfg({ state: "scheduled", launchAtUtcMs: NOW + 90_061_000, countdownVisible: true });
     const d = deriveLaunchDisplay(c, NOW);
     expect(d.state).toBe("scheduled");
+    expect(d.headline).toBe("InkSentinel token launch");
     expect(d.parts).toEqual({ days: 1, hours: 1, minutes: 1, seconds: 1, totalSeconds: 90_061 });
     expect(calendarLinks(c, NOW)?.google).toContain("calendar.google.com");
     expect(calendarLinks(c, NOW)?.ics).toContain("BEGIN:VEVENT");

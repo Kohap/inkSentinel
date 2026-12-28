@@ -30,6 +30,22 @@ describe("token frontend fixes", () => {
     expect(shellCss).not.toMatch(/@media\(max-width:(790|640|430)px\)\{[^}]*tk-token-label/);
   });
 
+  test("countdown heading names InkSentinel, never reads as HKT/Hookit", () => {
+    const launch = read("shared/tokenLaunch.ts");
+    expect(launch).toContain('headline: "InkSentinel token launch"');
+    expect(launch).not.toContain('headline: "Token launch on Ink"');
+  });
+
+  test("no duplicate Coming soon pill: hero drops it, header keeps one", () => {
+    expect(page).not.toContain("tp-soon");
+    expect(page).not.toContain(">Coming soon<");
+    expect(pageCss).not.toContain(".tp-soon");
+    // The single remaining pill is the header nav entry.
+    expect(shell.match(/Coming soon/g)).toHaveLength(1);
+    // Phones: menu must not repeat Token under the header pill.
+    expect(shellCss).toContain(".is-header nav a.is-token-link{display:none}");
+  });
+
   test("footer utility and tokenomics go to distinct sections", () => {
     expect(status).toContain('onSeeUtility("token-utility")');
     expect(status).toContain('onSeeUtility("tokenomics")');
