@@ -12,8 +12,9 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Coins, Copy, ExternalLink, X } from "lucide-react";
 
 import {
-  PLANNED_FEE_DISCLOSURE, deriveLaunchDisplay, feeDisclosureBlocksActivation,
-  feeDisclosureSummary, formatBps, launchDateLabel,
+  PLANNED_FEE_DISCLOSURE, allocationCopy, deriveLaunchDisplay,
+  feeDisclosureSummary, formatBps, launchDateLabel, launchStatusCopy,
+  type LaunchConfig, type LaunchDisplay,
 } from "../shared/tokenLaunch";
 import { useLaunchSync } from "./launchSync";
 import "./tokenStatus.css";
@@ -29,6 +30,7 @@ export const TOKEN_LAUNCH = {
   proposal: { supply: "1,000,000,000", proHold: "25,000", burn: "250" },
   // Fee verification pending: activation blocked.
   feeVerificationPending: true,
+  indexed: false,
   switches: {
     publishIdentity: false,
     openListing: false,
@@ -58,54 +60,99 @@ export const TOKEN_ALLOCATION_COPY =
   `1,000,000,000 initial supply planned · zero developer buy · ` +
   `${formatBps(PLANNED_FEE_DISCLOSURE.hookTax.buyBps)} hook tax planned`;
 
-function PendingActions({ variant, describedBy }: {
+/** Independent gate actions: Copy, Buy and Scan open separately.
+ *  Scan appears only when the indexed flag is set; before that a
+ *  published identity shows the awaiting-indexing state instead. */
+export function GateActions({ variant, describedBy, config, display, copyState, onCopy }: {
   variant: "sheet" | "footer"; describedBy?: string;
+  config: LaunchConfig; display: LaunchDisplay;
+  copyState: "idle" | "copied" | "failed"; onCopy: () => void;
 }) {
+  const g = display.gates;
   return (
     <div className={`tk-actions tk-actions-${variant}`}>
-      <button type="button" className="tk-btn tk-btn-copy" disabled
-        aria-describedby={describedBy}
-        title="Available only after the official contract is verified here">
-        <Copy aria-hidden size={16} /> Copy CA
-      </button>
-      <button type="button" className="tk-btn tk-btn-buy" disabled
-        aria-describedby={describedBy}
-        title="Available only after the official Hookit listing is verified here">
-        Buy on Hookit
-      </button>
+      {g.copy && config.contract ? (
+        <button type="button" className="tk-btn tk-btn-copy tk-btn-live" onClick={onCopy}>
+          <Copy aria-hidden size={16} /> {copyState === "copied" ? "Copied" : "Copy CA"}
+        </button>
+      ) : (
+        <button type="button" className="tk-btn tk-btn-copy" disabled
+          aria-describedby={describedBy}
+          title="Available only after the official contract is verified here">
+          <Copy aria-hidden size={16} /> Copy CA
+        </button>
+      )}
+      {g.buy && config.listingUrl ? (
+        <a className="tk-btn tk-btn-buy tk-btn-live" href={config.listingUrl}
+          target="_blank" rel="noopener noreferrer">
+          Buy on Hookit
+        </a>
+      ) : (
+        <button type="button" className="tk-btn tk-btn-buy" disabled
+          aria-describedby={describedBy}
+          title="Available only after the official Hookit listing is verified here">
+          Buy on Hookit
+        </button>
+      )}
+      {g.scan && config.contract && (
+        <a className="tk-btn tk-btn-scan"
+          href={`#scanner?token=${config.contract.toLowerCase()}`}>
+          Scan our token
+        </a>
+      )}
+      {display.awaitingIndexing && (
+        <p className="tk-pending" role="status">
+          Seen on Ink · awaiting Hookit indexing. Scanning opens once
+          Hookit reports the official token.
+        </p>
+      )}
     </div>
   );
 }
 
 export type TokenSection = "token-utility" | "tokenomics";
 
-export function TokenUtilityCopy() {
+export function TokenUtilityCopy({ config, display }: {
+  config: LaunchConfig; display: LaunchDisplay;
+}) {
+  const proTag = display.gates.pro ? "Active"
+    : display.state === "paused" ? "Paused" : "Planned";
+  const advTag = display.gates.burns || display.gates.monthlyFallback
+    ? "Active" : display.state === "paused" ? "Paused" : "Planned";
   return (
     <div className="tk-utility">
       <section aria-label="InkSentinel Pro">
-        <h3>InkSentinel Pro <span>Planned</span></h3>
+        <h3>InkSentinel Pro <span>{proTag}</span></h3>
         <p>
-          Proposed initial minimum: hold 25,000 tokens (exactly 25,000 would
-          qualify). A future verified holding may unlock extra workspace
+          {display.gates.pro ? "Minimum" : "Proposed initial minimum"}: hold{" "}
+          {config.planned.proHold} tokens (exactly {config.planned.proHold}{" "}
+          would qualify). A {display.gates.pro ? "verified" : "future verified"}{" "}
+          holding may unlock extra workspace
           tools such as extra lists, rules and saved radar filters. Your
           tokens would stay in your wallet:
           no lockup, spending approval or transfer, and never spent to unlock Pro. Existing free features
-          stay free. This amount is a proposal, not approved or active.
+          stay free.{display.gates.pro ? "" : " This amount is a proposal, not approved or active."}
         </p>
       </section>
       <section aria-label="InkSentinel Advanced Mode">
-        <h3>InkSentinel Advanced Mode <span>Planned</span></h3>
+        <h3>InkSentinel Advanced Mode <span>{advTag}</span></h3>
         <p>
-          Proposed: a voluntary 250-token burn for one
+          {display.gates.burns ? "Voluntary" : "Proposed: a voluntary"}{" "}
+          {config.planned.burnPerReport}-token burn for one
           nontransferable, nonexpiring report credit. At launch terms that would need at
-          least 25,250 tokens before a first burn so 25,000 remain. Earned
+          least {config.planned.firstReportMinimum} tokens before a first
+          burn so {config.planned.proHold} remain. Earned
           credits would stay usable below the Pro minimum, reopening a
           saved report would be free, and a burn provides no operating
           revenue. If a reviewed burn path is unavailable, a fallback of
           one included Advanced Mode report per eligible account and wallet
           per rolling 30 days is proposed instead, with no charge or burn
           and no rollover. The two offers would never run at the same time.
-          No amount is approved and no burn or fallback path is available.
+          {display.gates.burns
+            ? "The burn path is active; the monthly fallback is not."
+            : display.gates.monthlyFallback
+              ? "The monthly fallback is active; no burn path is available."
+              : "No amount is approved and no burn or fallback path is available."}
           Terms may only be reduced at a 30-day review, with owner approval
           and seven days of public notice.
         </p>
@@ -113,10 +160,12 @@ export function TokenUtilityCopy() {
       <p className="tk-note">
         Holding or paying would never change any score, position, warning
         or evidence. InkSentinel would be scored under the same published
-        rules, with affiliation disclosed. Token utility stays off while
-        fee verification is pending. No additional hook tax is planned;
-        the Hookit base fee applies to swaps only, never to holdings,
-        scans or report burns.
+        rules, with affiliation disclosed.
+        {display.gates.pro || display.gates.burns || display.gates.monthlyFallback
+          ? " Only the utility gates marked active above are open."
+          : " Token utility stays off while fee verification is pending."}{" "}
+        No additional hook tax is planned; the Hookit base fee applies
+        to swaps only, never to holdings, scans or report burns.
       </p>
     </div>
   );
@@ -128,12 +177,10 @@ function TokenSheet({ onClose, onSeeUtility }: {
 }) {
   const { config, serverNow } = useLaunchSync();
   const display = deriveLaunchDisplay(config, serverNow);
-  const feeBlocked = feeDisclosureBlocksActivation(config.feeDisclosure);
   const noteId = useId();
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const copyCa = async () => {
-    if (!display.actionsEnabled || !config.contract) return;
-    if (feeBlocked) return; // fee verification pending blocks Copy CA
+    if (!display.gates.copy || !config.contract) return;
     try { await navigator.clipboard.writeText(config.contract); setCopyState("copied"); }
     catch { setCopyState("failed"); }
   };
@@ -192,7 +239,7 @@ function TokenSheet({ onClose, onSeeUtility }: {
           </button>
         </div>
         <p role="status" className="tk-status">
-          {display.state === "pending" ? TOKEN_STATUS_COPY : display.headline}
+          {launchStatusCopy(config, display)}
         </p>
         {display.parts && config.launchAtUtcMs && (
           <p className="tk-pending">
@@ -206,28 +253,19 @@ function TokenSheet({ onClose, onSeeUtility }: {
         <dl className="tk-facts">
           <div><dt>Network</dt><dd>Ink · 57073</dd></div>
           <div><dt>Contract</dt><dd className="tk-contract">
-            {display.actionsEnabled && !feeBlocked && config.contract
-              ? config.contract : "Not published yet"}
+            {(display.gates.copy || display.gates.scan || display.awaitingIndexing) && config.contract
+              ? config.contract
+              : display.state === "unavailable" ? "Status unavailable" : "Not published yet"}
           </dd></div>
-          <div><dt>Team allocation</dt><dd>{TOKEN_ALLOCATION_COPY}</dd></div>
+          <div><dt>Team allocation</dt><dd>{allocationCopy(config)}</dd></div>
           <div><dt>Fees</dt><dd>{feeDisclosureSummary(config.feeDisclosure)}</dd></div>
         </dl>
-        {!display.actionsEnabled && <p className="tk-pending">{TOKEN_PENDING_COPY}</p>}
-        {display.actionsEnabled && config.contract && config.listingUrl && !feeBlocked ? (
-          <div className="tk-actions tk-actions-sheet">
-            <button type="button" className="tk-btn tk-btn-copy tk-btn-live" onClick={copyCa}>
-              <Copy aria-hidden size={16} /> {copyState === "copied" ? "Copied" : "Copy CA"}
-            </button>
-            <a className="tk-btn tk-btn-buy tk-btn-live" href={config.listingUrl}
-              target="_blank" rel="noopener noreferrer">
-              Buy on Hookit
-            </a>
-          </div>
-        ) : (
-          <PendingActions variant="sheet" describedBy={noteId} />
-        )}
+        {!display.gates.copy && !display.awaitingIndexing &&
+          <p className="tk-pending">{TOKEN_PENDING_COPY}</p>}
+        <GateActions variant="sheet" describedBy={noteId} config={config}
+          display={display} copyState={copyState} onCopy={copyCa} />
         <p className="tk-note" id={noteId}>
-          {display.actionsEnabled && !feeBlocked
+          {display.gates.copy
             ? "Verify the full contract above before acting."
             : "Copy CA and Buy on Hookit stay disabled until the exact contract, listing and fee terms are verified and approved here. Anyone selling an InkSentinel token today is not us."}
         </p>
@@ -236,7 +274,7 @@ function TokenSheet({ onClose, onSeeUtility }: {
             Copy failed. Select the contract above and copy it manually.
           </p>
         )}
-        <TokenUtilityCopy />
+        <TokenUtilityCopy config={config} display={display} />
         <button type="button" className="tk-see" onClick={() => onSeeUtility("token-utility")}>
           See utility
         </button>
@@ -265,7 +303,7 @@ export function TokenHeaderControl({ onSeeUtility }: {
         <Coins aria-hidden size={16} />
         <span className="tk-token-label">Token</span>
         <span className="tk-dot" aria-hidden />
-        <span className="tk-sr">status {display.state}{display.actionsEnabled ? "" : ", no official contract published"}</span>
+        <span className="tk-sr">status {display.state}{display.gates.copy ? "" : ", no official contract published"}</span>
       </button>
       {open && (
         <TokenSheet
@@ -285,12 +323,10 @@ export function TokenFooterGroup({ onSeeUtility }: {
 }) {
   const { config, serverNow } = useLaunchSync();
   const display = deriveLaunchDisplay(config, serverNow);
-  const feeBlocked = feeDisclosureBlocksActivation(config.feeDisclosure);
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const noteId = useId();
   const copyCa = async () => {
-    if (!display.actionsEnabled || !config.contract) return;
-    if (feeBlocked) return; // fee verification pending blocks Copy CA
+    if (!display.gates.copy || !config.contract) return;
     try { await navigator.clipboard.writeText(config.contract); setCopyState("copied"); }
     catch { setCopyState("failed"); }
   };
@@ -299,7 +335,7 @@ export function TokenFooterGroup({ onSeeUtility }: {
       <div className="tk-footer-main">
         <p className="tk-eyebrow">InkSentinel Token</p>
         <p role="status" className="tk-status">
-          {display.state === "pending" ? TOKEN_STATUS_COPY : display.headline}
+          {launchStatusCopy(config, display)}
         </p>
         {display.parts && config.launchAtUtcMs && (
           <p className="tk-pending">
@@ -310,18 +346,21 @@ export function TokenFooterGroup({ onSeeUtility }: {
             {launchDateLabel(config.launchAtUtcMs)}
           </p>
         )}
-        {display.state === "pending" && <p className="tk-pending">{TOKEN_PENDING_COPY}</p>}
+        {!display.gates.copy && !display.awaitingIndexing &&
+          <p className="tk-pending">{TOKEN_PENDING_COPY}</p>}
         <dl className="tk-facts tk-facts-footer">
           <div><dt>Network</dt><dd>Ink · 57073</dd></div>
           <div>
             <dt>Contract</dt>
             <dd className="tk-contract">
-              {display.actionsEnabled && !feeBlocked && config.contract
+              {(display.gates.copy || display.gates.scan || display.awaitingIndexing) && config.contract
                 ? config.contract
-                : "Not published yet. No contract address exists to copy."}
+                : display.state === "unavailable"
+                  ? "Status unavailable."
+                  : "Not published yet. No contract address exists to copy."}
             </dd>
           </div>
-          <div><dt>Allocation</dt><dd>{TOKEN_ALLOCATION_COPY}. Liquidity ownership will be disclosed separately before launch.</dd></div>
+          <div><dt>Allocation</dt><dd>{allocationCopy(config)}. Liquidity ownership will be disclosed separately before launch.</dd></div>
           <div><dt>Fees</dt><dd>{feeDisclosureSummary(config.feeDisclosure)}</dd></div>
         </dl>
         <p className="tk-footer-links">
@@ -333,31 +372,20 @@ export function TokenFooterGroup({ onSeeUtility }: {
             onClick={() => onSeeUtility("tokenomics")}>
             Tokenomics
           </button>
-          <a href={display.actionsEnabled && !feeBlocked && config.contract
+          <a href={(display.gates.copy || display.gates.scan) && config.contract
               ? `https://explorer.inkonchain.com/address/${config.contract}`
               : "https://explorer.inkonchain.com/"}
             target="_blank" rel="noopener noreferrer">
-            {display.actionsEnabled && !feeBlocked ? "View on Ink Explorer" : "Ink explorer"}{" "}
+            {display.gates.copy || display.gates.scan ? "View on Ink Explorer" : "Ink explorer"}{" "}
             <ExternalLink aria-hidden size={13} />
           </a>
         </p>
       </div>
       <div className="tk-footer-side">
-        {display.actionsEnabled && config.contract && config.listingUrl && !feeBlocked ? (
-          <div className="tk-actions tk-actions-footer">
-            <button type="button" className="tk-btn tk-btn-copy" onClick={copyCa}>
-              <Copy aria-hidden size={16} /> {copyState === "copied" ? "Copied" : "Copy CA"}
-            </button>
-            <a className="tk-btn tk-btn-buy" href={config.listingUrl}
-              target="_blank" rel="noopener noreferrer">
-              Buy on Hookit
-            </a>
-          </div>
-        ) : (
-          <PendingActions variant="footer" describedBy={noteId} />
-        )}
+        <GateActions variant="footer" describedBy={noteId} config={config}
+          display={display} copyState={copyState} onCopy={copyCa} />
         <p className="tk-note" id={noteId}>
-          {display.actionsEnabled && !feeBlocked
+          {display.gates.copy
             ? "Verify the full contract above before acting. Holding or burning never changes any score."
             : "Disabled until the exact contract, Hookit listing and fee terms are verified and approved here."}
         </p>

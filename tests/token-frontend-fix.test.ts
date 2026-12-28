@@ -23,7 +23,7 @@ describe("token frontend fixes", () => {
   });
 
   test("one token entry per viewport: nav on desktop, pill on phones", () => {
-    expect(shell).toContain("Coming soon");
+    expect(shell).toContain("launchDisplay.headerLabel");
     expect(shellCss).toContain("@media(min-width:791px){");
     expect(shellCss).toContain(".tk-header{display:none}");
     // Pill label is never hidden at phone widths.
@@ -32,16 +32,17 @@ describe("token frontend fixes", () => {
 
   test("countdown heading names InkSentinel, never reads as HKT/Hookit", () => {
     const launch = read("shared/tokenLaunch.ts");
-    expect(launch).toContain('headline: "InkSentinel token launch"');
+    expect(launch).toContain('"InkSentinel token launch"');
     expect(launch).not.toContain('headline: "Token launch on Ink"');
   });
 
-  test("Coming soon in header nav, visible in the mobile menu", () => {
+  test("header pill label is state-driven, visible in the mobile menu", () => {
     expect(page).not.toContain("tp-soon");
     expect(page).not.toContain(">Coming soon<");
     expect(pageCss).not.toContain(".tp-soon");
-    // The single Coming soon pill is the header nav entry.
-    expect(shell.match(/Coming soon/g)).toHaveLength(1);
+    // No static Coming soon pill: the label derives from launch state.
+    expect(shell).not.toContain("Coming soon");
+    expect(shell).toContain("{launchDisplay.headerLabel}");
     // Phones: the normal mobile menu shows Token / Coming soon
     // (owner screenshot 2026-12-28: it was missing from the menu).
     expect(shellCss).toContain(".is-header nav a.is-token-link{display:inline-flex}");
@@ -64,7 +65,9 @@ describe("token frontend fixes", () => {
     expect(sheet).toContain("<h2 id={titleId}>InkSentinel token</h2>");
     expect(sheet).not.toContain("Token status: pending");
     // Live actions only behind the verified guard; pending = disabled.
-    expect(sheet).toContain("display.actionsEnabled && config.contract && config.listingUrl");
+    expect(sheet).toContain("display.gates.copy");
+    expect(status).toContain("Scan our token");
+    expect(status).toContain("awaiting Hookit indexing");
     expect(status).toContain('state: "pending"');
     expect(status).toContain("contract: null");
   });

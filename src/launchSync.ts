@@ -5,39 +5,63 @@
 import { useEffect, useRef, useState } from "react";
 
 import {
-  PENDING_LAUNCH_CONFIG, estimateServerNow,
+  PENDING_LAUNCH_CONFIG, acceptLaunchConfig, estimateServerNow,
   type LaunchConfig, type TimeSample,
 } from "../shared/tokenLaunch";
 import { api } from "./api";
 
-interface LaunchSync { config: LaunchConfig; sample: TimeSample | null }
+export type LaunchSyncStatus = "loading" | "ready" | "unavailable";
+interface LaunchSync {
+  config: LaunchConfig; sample: TimeSample | null;
+  status: LaunchSyncStatus;
+}
 // Header/footer/page share one sync: placements never disagree and the
-// backend sees one pull per minute, not one per placement.
-let shared: LaunchSync = { config: PENDING_LAUNCH_CONFIG, sample: null };
+// backend sees one pull per minute, not one per placement. Starts
+// UNAVAILABLE (loading), never pending: pending is an announced state,
+// not a placeholder for "not fetched yet".
+let shared: LaunchSync = {
+  config: PENDING_LAUNCH_CONFIG, sample: null, status: "loading",
+};
 let inflight: Promise<LaunchSync> | null = null;
 async function pullShared(force = false): Promise<LaunchSync> {
   const age = shared.sample?.receivedMonoMs !== undefined
     ? performance.now() - shared.sample.receivedMonoMs
     : shared.sample ? Date.now() - shared.sample.receivedLocalMs : Infinity;
-  if (age < 30_000 && !force) return shared;
+  if (age < 30_000 && !force && shared.status === "ready") return shared;
   // Focus/visibility/online storms must not spam the backend.
-  if (force && age < 10_000) return shared;
+  if (force && age < 10_000 && shared.status === "ready") return shared;
   if (!inflight) {
     const sent = Date.now();
     const sentMono = performance.now();
     inflight = api.getTokenLaunch().then((res) => {
-      if (res?.config && typeof res.serverNowMs === "number") {
+      if (res?.status === "unavailable") {
+        // Server cannot vouch for the record: close every gate now
+        // rather than keep showing the last good live state.
+        shared = { ...shared, status: "unavailable" };
+        return shared;
+      }
+      // Revision guard: older/invalid/same-revision-different configs
+      // never replace the last good record.
+      const accepted = res?.config
+        ? acceptLaunchConfig(shared.config, res.config) : null;
+      if (accepted && typeof res.serverNowMs === "number") {
         shared = {
-          config: res.config as LaunchConfig,
+          config: accepted, status: "ready",
           sample: {
             serverMs: res.serverNowMs, sentLocalMs: sent,
             receivedLocalMs: Date.now(),
             sentMonoMs: sentMono, receivedMonoMs: performance.now(),
           },
         };
+      } else if (shared.status !== "ready") {
+        shared = { ...shared, status: "unavailable" };
       }
       return shared;
-    }).catch(() => shared).finally(() => { inflight = null; });
+    }).catch(() => {
+      if (shared.status === "loading")
+        shared = { ...shared, status: "unavailable" };
+      return shared;
+    }).finally(() => { inflight = null; });
   }
   return inflight;
 }
@@ -80,7 +104,12 @@ export function useLaunchSync(): LaunchSync & { serverNow: number | null } {
 
   return {
     ...sync,
-    serverNow: estimateServerNow(sync.sample, Date.now(), 5 * 60_000, performance.now()),
+    // Unavailable/loading yields no trusted time, so every placement
+    // derives the unavailable state with all gates closed. A ready
+    // record whose sample goes stale does the same after 5 minutes.
+    serverNow: sync.status === "ready"
+      ? estimateServerNow(sync.sample, Date.now(), 5 * 60_000, performance.now())
+      : null,
   };
 }
 

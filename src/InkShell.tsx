@@ -7,6 +7,8 @@ import { Github, Send } from "lucide-react";
 import "./InkShell.css";
 import { FooterArt } from "./artwork";
 import { TokenFooterGroup, TokenHeaderControl, type TokenSection } from "./tokenStatus";
+import { useLaunchSync } from "./launchSync";
+import { deriveLaunchDisplay } from "../shared/tokenLaunch";
 
 
 export type Route = "overview" | "scanner" | "monitor" | "alerts" | "methodology" | "token" | "privacy" | "terms";
@@ -150,6 +152,8 @@ function Link({
 }
 
 export function InkHeader({ current, go, account }: { current: Route; go: Navigate; account?: ReactNode }) {
+  const { config: launchConfig, serverNow: launchNow } = useLaunchSync();
+  const launchDisplay = deriveLaunchDisplay(launchConfig, launchNow);
   const [open, setOpen] = useState(false);
   const btn = useRef<HTMLButtonElement>(null);
   const header = useRef<HTMLElement>(null);
@@ -203,7 +207,7 @@ export function InkHeader({ current, go, account }: { current: Route; go: Naviga
                 e.preventDefault(); visit("token");
               }
             }}>
-            Token <span className="is-soon">Coming soon</span>
+            Token <span className="is-soon">{launchDisplay.headerLabel}</span>
           </a>
         ) : (
           <Link key={to} to={to} label={label} go={visit} current={current} />

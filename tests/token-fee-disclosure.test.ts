@@ -130,7 +130,7 @@ describe("planned disclosure terms", () => {
     }
     const handlers = read("functions/_lib/handlers.ts");
     expect(handlers).toContain("getTokenLaunch");
-    expect(handlers).toContain("publicLaunchConfig(CURRENT_LAUNCH_RECORD)");
+    expect(handlers).toContain("publicLaunchConfig(record)");
   });
 });
 
@@ -161,7 +161,7 @@ describe("drift fails closed", () => {
     expect(feeDisclosureErrors(badIllustrative)).toContain("fee-illustrative-mismatch");
     const driftedCopy = cfgWith(clone(), "1%");
     expect(launchConfigErrors(driftedCopy)).toContain("fee-planned-tax-drift");
-    expect(deriveLaunchDisplay(driftedCopy, NOW).state).toBe("pending");
+    expect(deriveLaunchDisplay(driftedCopy, NOW).state).toBe("unavailable");
   });
 
   test("invented hook-tax recipients/split for a pot that does not exist", () => {
@@ -277,9 +277,12 @@ describe("surfaces render the one disclosure and stay blocked", () => {
     const status = read("src/tokenStatus.tsx");
     for (const src of [page, status]) {
       expect(src).toContain("feeDisclosureSummary(config.feeDisclosure)");
-      expect(src).toContain("feeDisclosureBlocksActivation(config.feeDisclosure)");
       expect(src).toContain("No additional hook tax");
     }
+    // Fee blocking is enforced in the shared gate derivation; the
+    // hero also reads it directly for its explanatory note.
+    expect(page).toContain("feeDisclosureBlocksActivation(config.feeDisclosure)");
+    expect(status).toContain("display.gates.copy");
     expect(page).toContain("feeDisclosureLines(d)");
     expect(page).toContain("Not applicable: no hook tax");
     expect(page).toContain("Total before other charges");

@@ -5,8 +5,9 @@
 // persist {config, audit} atomically. A timestamp alone can never move
 // the config to live: that transition demands verified identity evidence.
 import {
-  PENDING_LAUNCH_CONFIG, SCHEDULED_LAUNCH_CONFIG, launchConfigErrors,
-  type LaunchConfig, type LaunchState,
+  LAUNCH_GATES_OFF, PENDING_LAUNCH_CONFIG, SCHEDULED_LAUNCH_CONFIG,
+  feeDisclosureBlocksActivation, launchConfigErrors, normalizeLaunchConfig,
+  type FeeDisclosure, type LaunchConfig, type LaunchGates, type LaunchState,
 } from "../../shared/tokenLaunch";
 
 export interface LaunchAuditEntry {
@@ -51,6 +52,14 @@ export interface LaunchPatch {
   pauseMessage?: string | null;
   contract?: string | null;
   listingUrl?: string | null;
+  /** Independent gates; merged over current, each approved separately. */
+  gates?: Partial<LaunchGates>;
+  /** Hookit indexing confirmed for the official contract. */
+  indexed?: boolean;
+  /** Full replacement fee disclosure (verified evidence included).
+   *  Validated by launchConfigErrors; live requires it unblocked. */
+  feeDisclosure?: FeeDisclosure;
+  planned?: Partial<LaunchConfig["planned"]>;
   /** Evidence digest of independent verification; required for live. */
   verificationEvidenceDigest?: string;
   note?: string;
@@ -90,6 +99,11 @@ export function applyLaunchChange(
       ? clean(patch.pauseMessage) : cur.pauseMessage,
     contract: patch.contract !== undefined ? patch.contract : cur.contract,
     listingUrl: patch.listingUrl !== undefined ? patch.listingUrl : cur.listingUrl,
+    gates: { ...cur.gates, ...(patch.gates ?? {}) },
+    indexed: patch.indexed ?? cur.indexed,
+    feeDisclosure: patch.feeDisclosure !== undefined
+      ? structuredClone(patch.feeDisclosure) : structuredClone(cur.feeDisclosure),
+    planned: { ...cur.planned, ...(patch.planned ?? {}) },
     verifiedLive: cur.verifiedLive,
   };
   if (next.state === "scheduled") {
@@ -100,12 +114,32 @@ export function applyLaunchChange(
   if (next.state === "pending") {
     next.launchAtUtcMs = null; next.countdownVisible = false;
     next.verifiedLive = false;
+    next.gates = { ...LAUNCH_GATES_OFF }; next.indexed = false;
+  }
+  // Opening any gate (or claiming indexing) is itself an approval of
+  // verified identity: it needs the evidence digest, and the fee
+  // disclosure must name the same contract.
+  const openingGate = Object.values(next.gates).some(Boolean) || next.indexed;
+  if (openingGate) {
+    if (!patch.verificationEvidenceDigest?.trim() || !next.contract)
+      throw new Error(INVALID);
+    next.verifiedLive = true;
+    const feeContract = next.feeDisclosure.verification.contract;
+    if (feeContract !== null && feeContract !== next.contract)
+      throw new Error(INVALID);
   }
   if (next.state === "delayed" && !next.delayMessage) throw new Error(INVALID);
   if (next.state === "live") {
     // Explicit approval of verified identity; time passing is not enough.
-    if (!patch.verificationEvidenceDigest?.trim() ||
-        !next.contract || !next.listingUrl) throw new Error(INVALID);
+    if (!patch.verificationEvidenceDigest?.trim() || !next.contract ||
+        (next.gates.openListing && !next.listingUrl)) throw new Error(INVALID);
+    // Live additionally requires the fee disclosure verified against
+    // this contract, with the same evidence digest the owner approved.
+    if (feeDisclosureBlocksActivation(next.feeDisclosure) ||
+        next.feeDisclosure.verification.contract !== next.contract ||
+        next.feeDisclosure.verification.evidenceDigest !==
+          patch.verificationEvidenceDigest.trim())
+      throw new Error(INVALID);
     next.verifiedLive = true; next.countdownVisible = false;
   } else if (cur.state === "live" && next.state !== "paused") {
     next.verifiedLive = false; // leaving live revokes the live claim
@@ -166,26 +200,63 @@ export function rollbackLaunch(
   };
 }
 
-/** Public projection: candidate contract/listing never leak pre-live.
- *  Paused only keeps the identity when it was already verified live
- *  (the contract is public by then); a pre-live pause must strip it
- *  like every other non-live state. The fee disclosure's verification
- *  identity fields are stripped on the same rule. */
+/** Public projection: candidate contract/listing never leak before
+ *  the publishIdentity gate opens. With identity published but the
+ *  listing gate closed, the contract shows and the listing does not
+ *  (independent gates). Fee-disclosure identity follows the same rule. */
 export function publicLaunchConfig(record: LaunchAdminRecord): LaunchConfig {
-  const c = record.config;
+  const c = normalizeLaunchConfig(record.config) ?? record.config;
   if (launchConfigErrors(c).length > 0) return structuredClone(PENDING_LAUNCH_CONFIG);
-  if (c.state === "live" || (c.state === "paused" && c.verifiedLive))
-    return structuredClone(c);
   const pub = structuredClone(c);
-  pub.contract = null;
-  pub.listingUrl = null;
-  pub.verifiedLive = false;
-  pub.feeDisclosure.verification.contract = null;
-  pub.feeDisclosure.verification.factory = null;
-  pub.feeDisclosure.verification.poolId = null;
-  pub.feeDisclosure.verification.launchTransaction = null;
-  pub.feeDisclosure.baseFee.creatorDestination = null;
-  if (pub.feeDisclosure.baseFee.creatorDestinationStatus === "verified")
-    pub.feeDisclosure.baseFee.creatorDestinationStatus = "pending";
+  const identityPublic = c.gates.publishIdentity && c.verifiedLive &&
+    ["verifying", "live", "paused"].includes(c.state);
+  if (!identityPublic) {
+    // A live record whose identity gate is closed projects as
+    // verifying: valid config, no identity, no purchase claim.
+    if (pub.state === "live") { pub.state = "verifying"; pub.countdownVisible = false; }
+    pub.contract = null;
+    pub.listingUrl = null;
+    pub.verifiedLive = false;
+    pub.gates = { ...LAUNCH_GATES_OFF };
+    pub.indexed = false;
+    pub.feeDisclosure.verification.contract = null;
+    pub.feeDisclosure.verification.factory = null;
+    pub.feeDisclosure.verification.poolId = null;
+    pub.feeDisclosure.verification.launchTransaction = null;
+    pub.feeDisclosure.baseFee.creatorDestination = null;
+    if (pub.feeDisclosure.baseFee.creatorDestinationStatus === "verified")
+      pub.feeDisclosure.baseFee.creatorDestinationStatus = "pending";
+    if (pub.feeDisclosure.status === "verified")
+      pub.feeDisclosure.status = "pending-verification";
+    pub.feeDisclosure.verification.evidenceDigest = null;
+    pub.feeDisclosure.verification.verifiedAtUtcMs = null;
+  } else if (!c.gates.openListing || c.state !== "live") {
+    pub.listingUrl = null;
+  }
   return pub;
+}
+
+/** Meta key holding the persisted launch record (existing meta table;
+ *  no migration needed). Written only by the admin action. */
+export const LAUNCH_RECORD_META_KEY = "tokenLaunchRecord";
+
+/** Parse a persisted record. Throws on anything invalid or older than
+ *  the shipped schedule, so callers surface UNAVAILABLE instead of
+ *  silently falling back to a stale shipped state. */
+export function parsePersistedLaunchRecord(value: string): LaunchAdminRecord {
+  let raw: unknown;
+  try { raw = JSON.parse(value); } catch { throw new Error(INVALID); }
+  if (!raw || typeof raw !== "object") throw new Error(INVALID);
+  const rec = raw as LaunchAdminRecord;
+  const config = normalizeLaunchConfig(rec.config);
+  if (!config || launchConfigErrors(config).length > 0 ||
+      config.revision < SCHEDULED_LAUNCH_CONFIG.revision ||
+      !Array.isArray(rec.audit))
+    throw new Error(INVALID);
+  const previous = rec.previous == null ? null
+    : normalizeLaunchConfig(rec.previous);
+  if (rec.previous != null &&
+      (!previous || launchConfigErrors(previous).length > 0))
+    throw new Error(INVALID);
+  return { config, audit: rec.audit, previous };
 }

@@ -309,6 +309,21 @@ export function feeDisclosureLines(d: FeeDisclosure): string[] {
   return lines;
 }
 
+/** Independent post-launch gates. Each switch is approved separately:
+ *  publishing the contract does not open the listing, indexing does not
+ *  grant Pro, and Pro does not accept burns. All ship OFF. */
+export interface LaunchGates {
+  publishIdentity: boolean;
+  openListing: boolean;
+  grantPro: boolean;
+  acceptBurns: boolean;
+  monthlyFallback: boolean;
+}
+export const LAUNCH_GATES_OFF: LaunchGates = {
+  publishIdentity: false, openListing: false, grantPro: false,
+  acceptBurns: false, monthlyFallback: false,
+};
+
 export interface LaunchConfig {
   revision: number;
   state: LaunchState;
@@ -322,6 +337,11 @@ export interface LaunchConfig {
   contract: string | null;
   listingUrl: string | null;
   chainId: number;
+  /** Independent approval gates; every one ships OFF. */
+  gates: LaunchGates;
+  /** True only when Hookit has indexed the official token, so the
+   *  scanner can actually resolve it. Set by server approval only. */
+  indexed: boolean;
   /** Versioned fee disclosure served with this config to all surfaces. */
   feeDisclosure: FeeDisclosure;
   /** Planned terms (Token Kit V3 proposal), labelled planned until active. */
@@ -343,6 +363,8 @@ export const PENDING_LAUNCH_CONFIG: LaunchConfig = {
   contract: null,
   listingUrl: null,
   chainId: 57073,
+  gates: { ...LAUNCH_GATES_OFF },
+  indexed: false,
   feeDisclosure: structuredClone(PLANNED_FEE_DISCLOSURE),
   planned: {
     supply: "1,000,000,000", teamAllocation: "0%", developerPreBuy: "0%",
@@ -392,10 +414,35 @@ export function launchConfigErrors(c: LaunchConfig): string[] {
     } catch { ok = false; }
     if (!ok) errors.push("bad-listing");
   }
-  if (c.state === "live" && !(c.verifiedLive && c.contract && c.listingUrl))
+  // Live needs verified identity; the listing is required only when
+  // its independent gate is open (identity/scan may precede listing).
+  if (c.state === "live" && !(c.verifiedLive && c.contract &&
+      (!c.gates?.openListing || c.listingUrl)))
     errors.push("live-without-verification");
-  if (c.verifiedLive && c.state !== "live" && c.state !== "paused")
+  // Identity can be verified while still verifying (publish/scan
+  // gates may open before the listing); never in pre-launch states.
+  if (c.verifiedLive && !["verifying", "live", "paused"].includes(c.state))
     errors.push("verified-but-not-live");
+  const gates = c.gates;
+  const gateKeys = ["publishIdentity", "openListing", "grantPro",
+    "acceptBurns", "monthlyFallback"] as const;
+  if (!gates || gateKeys.some((k) => typeof gates[k] !== "boolean"))
+    errors.push("bad-gates");
+  else {
+    if ((gates.openListing || gates.grantPro || gates.acceptBurns ||
+        gates.monthlyFallback) && !gates.publishIdentity)
+      errors.push("gate-without-identity");
+    if (gates.acceptBurns && gates.monthlyFallback)
+      errors.push("burns-and-fallback");
+    const anyGate = gateKeys.some((k) => gates[k]);
+    if (anyGate && !(c.verifiedLive && c.contract))
+      errors.push("gate-without-verification");
+    if (anyGate && !["verifying", "live", "paused"].includes(c.state))
+      errors.push("gate-before-verification");
+  }
+  if (typeof c.indexed !== "boolean") errors.push("bad-indexed-flag");
+  else if (c.indexed && !(gates?.publishIdentity && c.verifiedLive && c.contract))
+    errors.push("indexed-without-identity");
   // Fee disclosure drift (nonzero hook tax, missing direction, invented
   // recipients, bad totals) invalidates the whole config: surfaces fall
   // back to the pending disclosure instead of contradictory fee claims.
@@ -411,6 +458,31 @@ export function launchConfigErrors(c: LaunchConfig): string[] {
       errors.push("fee-planned-prebuy-drift");
   }
   return [...new Set(errors)];
+}
+
+/** Fill defaults for records persisted before gates/indexed existed.
+ *  Missing gates default OFF, never on. Returns null for non-objects. */
+export function normalizeLaunchConfig(raw: unknown): LaunchConfig | null {
+  if (!raw || typeof raw !== "object") return null;
+  const c = structuredClone(raw) as LaunchConfig;
+  c.gates = { ...LAUNCH_GATES_OFF, ...(c.gates ?? {}) };
+  if (typeof c.indexed !== "boolean") c.indexed = false;
+  return c;
+}
+
+/** Client revision guard: an older revision, an invalid config, or a
+ *  same-revision config with different content never replaces the
+ *  last good record. Equal revision + identical content is a refresh. */
+export function acceptLaunchConfig(
+  prev: LaunchConfig, nextRaw: unknown,
+): LaunchConfig | null {
+  const next = normalizeLaunchConfig(nextRaw);
+  if (!next || launchConfigErrors(next).length > 0) return null;
+  if (next.revision < prev.revision) return null;
+  if (next.revision === prev.revision &&
+      JSON.stringify(next) !== JSON.stringify(normalizeLaunchConfig(prev)))
+    return null;
+  return next;
 }
 
 export interface CountdownParts {
@@ -430,76 +502,171 @@ export function countdownParts(launchAtUtcMs: number, nowMs: number): CountdownP
   };
 }
 
+export type LaunchDisplayState = LaunchState | "unavailable";
+export interface EffectiveGates {
+  copy: boolean; buy: boolean; scan: boolean;
+  pro: boolean; burns: boolean; monthlyFallback: boolean;
+}
+export const EFFECTIVE_GATES_OFF: EffectiveGates = {
+  copy: false, buy: false, scan: false,
+  pro: false, burns: false, monthlyFallback: false,
+};
 export interface LaunchDisplay {
-  state: LaunchState;
+  state: LaunchDisplayState;
   headline: string;
+  /** Short header pill label, derived from state (never static). */
+  headerLabel: string;
   /** Countdown digits only when a confirmed future date is approved. */
   parts: CountdownParts | null;
   showCalendar: boolean;
-  /** Actions (Copy CA / Buy) only in verified live state. */
+  /** Legacy all-actions flag: Copy CA and Buy both enabled. */
   actionsEnabled: boolean;
+  /** Independent effective gates for this state. */
+  gates: EffectiveGates;
+  /** Identity published but Hookit has not indexed it yet: show the
+   *  awaiting state instead of a Scan CTA that cannot resolve. */
+  awaitingIndexing: boolean;
+}
+
+const HEADER_LABELS: Record<LaunchDisplayState, string> = {
+  pending: "Coming soon", scheduled: "Coming soon",
+  verifying: "Verifying", live: "Live", delayed: "Delayed",
+  paused: "Paused", unavailable: "Unavailable",
+};
+
+/**
+ * Effective gates: copy/scan may open during verifying once identity
+ * is published (scan also needs the indexed flag); buy/Pro/burns/
+ * fallback need live state plus their own gate. Fee verification
+ * blocks copy/buy/utility, never the read-only scan. Paused keeps
+ * copy/scan (the contract is already public) and closes the rest.
+ */
+export function effectiveGates(
+  config: LaunchConfig, displayState: LaunchDisplayState,
+): EffectiveGates {
+  if (!["verifying", "live", "paused"].includes(displayState))
+    return { ...EFFECTIVE_GATES_OFF };
+  const feeBlocked = feeDisclosureBlocksActivation(config.feeDisclosure);
+  const identity = config.gates.publishIdentity && config.verifiedLive &&
+    !!config.contract;
+  const copy = identity && !feeBlocked;
+  const live = displayState === "live";
+  return {
+    copy,
+    buy: live && copy && config.gates.openListing && !!config.listingUrl,
+    scan: identity && config.indexed,
+    pro: live && copy && config.gates.grantPro,
+    burns: live && copy && config.gates.acceptBurns,
+    monthlyFallback: live && copy && config.gates.monthlyFallback,
+  };
 }
 
 /**
  * What every placement renders. `serverNowMs` must come from backend
  * synchronization (see estimateServerNow), not the raw device clock.
+ * No trusted time or an invalid config is UNAVAILABLE, never pending:
+ * pending is a real announced state, and dressing a sync failure as
+ * "launch date to be announced" misleads after a date is set.
  */
 export function deriveLaunchDisplay(
   config: LaunchConfig, serverNowMs: number | null,
 ): LaunchDisplay {
-  const pending: LaunchDisplay = {
-    state: "pending", headline: "Launch date to be announced.",
-    parts: null, showCalendar: false, actionsEnabled: false,
-  };
-  // No trusted backend time (never synced, stale sample, offline):
-  // every placement falls back to pending. Substituting epoch zero
-  // here once rendered a 20,816-day countdown in the footer.
-  if (serverNowMs === null || !Number.isFinite(serverNowMs)) return pending;
-  if (launchConfigErrors(config).length > 0) return pending;
-  if (config.state === "paused") {
+  const base = (state: LaunchDisplayState, headline: string): LaunchDisplay => {
+    const gates = effectiveGates(config, state);
     return {
-      state: "paused",
-      headline: config.pauseMessage?.trim() ||
-        "Token launch paused. The scanner and saved work remain available.",
-      parts: null, showCalendar: false, actionsEnabled: false,
+      state, headline, headerLabel: HEADER_LABELS[state],
+      parts: null, showCalendar: false,
+      actionsEnabled: gates.copy && gates.buy, gates,
+      awaitingIndexing: ["verifying", "live", "paused"].includes(state) &&
+        config.gates.publishIdentity && config.verifiedLive &&
+        !!config.contract && !config.indexed,
     };
+  };
+  const unavailable = (): LaunchDisplay => ({
+    state: "unavailable",
+    headline: "Token status unavailable. Check back shortly.",
+    headerLabel: HEADER_LABELS.unavailable, parts: null,
+    showCalendar: false, actionsEnabled: false,
+    gates: { ...EFFECTIVE_GATES_OFF }, awaitingIndexing: false,
+  });
+  if (serverNowMs === null || !Number.isFinite(serverNowMs))
+    return unavailable();
+  const normalized = normalizeLaunchConfig(config);
+  if (!normalized || launchConfigErrors(normalized).length > 0)
+    return unavailable();
+  config = normalized;
+  if (config.state === "paused") {
+    return base("paused", config.pauseMessage?.trim() ||
+      "Token launch paused. The scanner and saved work remain available.");
   }
   if (config.state === "live") {
-    return {
-      state: "live", headline: "InkSentinel token is live on Ink.",
-      parts: null, showCalendar: false, actionsEnabled: true,
-    };
+    return base("live", "InkSentinel token is live on Ink.");
   }
   if (config.state === "delayed") {
     const future = config.launchAtUtcMs !== null &&
       config.launchAtUtcMs > serverNowMs && config.countdownVisible;
+    const d = base("delayed", config.delayMessage?.trim() ||
+      "Launch delayed. A new date will be announced here.");
     return {
-      state: "delayed",
-      headline: config.delayMessage?.trim() ||
-        "Launch delayed. A new date will be announced here.",
+      ...d, gates: { ...EFFECTIVE_GATES_OFF }, actionsEnabled: false,
+      awaitingIndexing: false,
       parts: future ? countdownParts(config.launchAtUtcMs!, serverNowMs) : null,
-      showCalendar: future, actionsEnabled: false,
+      showCalendar: future,
     };
   }
   if (config.state === "scheduled" || config.state === "verifying") {
-    if (config.launchAtUtcMs === null) return pending;
-    if (serverNowMs >= config.launchAtUtcMs) {
+    if (config.state === "verifying" || config.launchAtUtcMs === null ||
+        serverNowMs >= config.launchAtUtcMs) {
+      if (config.state === "scheduled" && config.launchAtUtcMs === null)
+        return unavailable();
       // Zero never declares live; verification decides.
-      return {
-        state: "verifying", headline: "Launch verification in progress.",
-        parts: null, showCalendar: false, actionsEnabled: false,
-      };
+      return base("verifying", "Launch verification in progress.");
     }
+    const d = base("scheduled", "InkSentinel token launch");
     return {
-      // Name the token explicitly: a bare "Token launch on Ink" reads
-      // as the Hookit/HKT token, which this countdown is not for.
-      state: "scheduled", headline: "InkSentinel token launch",
+      ...d,
       parts: config.countdownVisible
         ? countdownParts(config.launchAtUtcMs, serverNowMs) : null,
-      showCalendar: true, actionsEnabled: false,
+      showCalendar: true,
     };
   }
-  return pending;
+  return base("pending", "Launch date to be announced.");
+}
+
+/** Config-driven allocation line (supply/team/tax from the record). */
+export function allocationCopy(config: LaunchConfig): string {
+  return `${formatBps(config.feeDisclosure.teamAllocationBps)} team allocation ` +
+    `${config.verifiedLive ? "verified" : "planned"} · ` +
+    `${config.planned.supply} initial supply ` +
+    `${config.verifiedLive ? "verified" : "planned"} · zero developer buy · ` +
+    `${formatBps(config.feeDisclosure.hookTax.buyBps)} hook tax ` +
+    `${config.feeDisclosure.status === "verified" ? "verified" : "planned"}`;
+}
+
+/** Config-driven status sentence for header sheet/footer/homepage. */
+export function launchStatusCopy(
+  config: LaunchConfig, display: LaunchDisplay,
+): string {
+  switch (display.state) {
+    case "unavailable":
+      return "Token status is temporarily unavailable. The scanner stays free; check back here for the official contract.";
+    case "live":
+      if (display.awaitingIndexing)
+        return "InkSentinel token is live on Ink. The official contract is published here; awaiting Hookit indexing.";
+      return display.gates.copy
+        ? "InkSentinel token is live on Ink. Verify the full contract here before acting."
+        : "InkSentinel token is live on Ink. Contract publication is not open here yet.";
+    case "verifying":
+      return display.awaitingIndexing
+        ? "Launch verification in progress. The official contract is published here; awaiting Hookit indexing."
+        : "Launch verification in progress. No purchase action is open here yet.";
+    case "paused":
+      return "Token actions are paused. The scanner and saved work remain available.";
+    case "delayed":
+      return display.headline;
+    default:
+      return "InkSentinel is free to scan. No official token contract has been published here.";
+  }
 }
 
 /* ------------------------------------------------ backend time sync */

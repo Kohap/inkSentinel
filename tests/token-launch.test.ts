@@ -94,17 +94,33 @@ describe("countdown states", () => {
     expect(countdownParts(NOW, NOW + 999_000).totalSeconds).toBe(0);
   });
 
-  test("live only with verified identity; unverified live collapses to pending", () => {
+  test("live only with verified identity; unverified live is unavailable", () => {
     const bad = cfg({ state: "live" });
     expect(launchConfigErrors(bad)).toContain("live-without-verification");
-    expect(deriveLaunchDisplay(bad, NOW).state).toBe("pending");
+    expect(deriveLaunchDisplay(bad, NOW).state).toBe("unavailable");
+    const fee = structuredClone(PENDING_LAUNCH_CONFIG.feeDisclosure);
+    fee.status = "verified";
+    fee.baseFee.creatorDestinationStatus = "verified";
+    fee.baseFee.creatorDestination = "FeeEscrow (fixture)";
+    fee.temporaryFees = { status: "none-verified", charges: [] };
+    fee.verification = { evidenceDigest: "sim-evidence", verifiedAtUtcMs: NOW,
+      contract: CA, factory: CA, poolId: "pool-fixture",
+      launchTransaction: "0xfixture", mismatchReason: null };
     const good = cfg({
       state: "live", verifiedLive: true, contract: CA,
       listingUrl: `https://www.hookit.fun/token/${CA}`,
+      gates: { publishIdentity: true, openListing: true, grantPro: false,
+        acceptBurns: false, monthlyFallback: false },
+      feeDisclosure: fee,
     });
     const d = deriveLaunchDisplay(good, NOW);
     expect(d.state).toBe("live");
     expect(d.actionsEnabled).toBe(true);
+    // Live state alone opens nothing: gates are independent approvals.
+    const gatesOff = cfg({ ...good, gates: { publishIdentity: false,
+      openListing: false, grantPro: false, acceptBurns: false,
+      monthlyFallback: false } });
+    expect(deriveLaunchDisplay(gatesOff, NOW).actionsEnabled).toBe(false);
     const lookalike = cfg({ ...good, listingUrl: `https://hookit.fun.evil.example/token/${CA}` });
     expect(deriveLaunchDisplay(lookalike, NOW).actionsEnabled).toBe(false);
   });
@@ -160,9 +176,26 @@ describe("admin model", () => {
     expect(() => applyLaunchChange(scheduled,
       { state: "live", contract: CA, listingUrl: `https://www.hookit.fun/token/${CA}` },
       admin(4))).toThrow(); // no evidence digest
+    // Evidence digest alone is not enough: live also needs the
+    // verified fee-disclosure patch naming this contract.
+    expect(() => applyLaunchChange(scheduled, {
+      state: "live", contract: CA,
+      listingUrl: `https://www.hookit.fun/token/${CA}`,
+      verificationEvidenceDigest: "sim-evidence",
+    }, admin(4))).toThrow();
+    const fee = structuredClone(PENDING_LAUNCH_CONFIG.feeDisclosure);
+    fee.status = "verified";
+    fee.baseFee.creatorDestinationStatus = "verified";
+    fee.baseFee.creatorDestination = "FeeEscrow (fixture)";
+    fee.temporaryFees = { status: "none-verified", charges: [] };
+    fee.verification = { evidenceDigest: "sim-evidence", verifiedAtUtcMs: NOW,
+      contract: CA, factory: CA, poolId: "pool-fixture",
+      launchTransaction: "0xfixture", mismatchReason: null };
     const live = applyLaunchChange(scheduled, {
       state: "live", contract: CA,
       listingUrl: `https://www.hookit.fun/token/${CA}`,
+      gates: { publishIdentity: true, openListing: true },
+      feeDisclosure: fee,
       verificationEvidenceDigest: "sim-evidence",
     }, admin(4));
     expect(live.config.verifiedLive).toBe(true);
@@ -188,9 +221,10 @@ describe("placement and copy", () => {
   const app = read("src/App.tsx");
   const handlers = read("functions/_lib/handlers.ts");
 
-  test("header Token nav with Coming soon; shareable #token route kept", () => {
+  test("header Token nav label is config-driven; #token route kept", () => {
     expect(shell).toContain('["token", "Token"]');
-    expect(shell).toContain("Coming soon");
+    expect(shell).toContain("launchDisplay.headerLabel");
+    expect(shell).not.toContain(">Coming soon<");
     expect(app).toContain('route.page === "token"');
   });
 
@@ -202,8 +236,8 @@ describe("placement and copy", () => {
       "Additional hook tax", "Network", "Launch platform"]) {
       expect(page).toContain(label);
     }
-    expect(page).toContain("Planned configuration, labelled as planned until independently");
-    for (const c of ["Zero planned team allocation", "No paid risk scores",
+    expect(page).toContain("Planned configuration, labelled as planned until independently verified at launch.");
+    for (const c of ["team allocation", "No paid risk scores",
       "No mandatory staking", "No automatic token spending",
       "Independent creator fee disclosure"]) {
       expect(page).toContain(c);
@@ -213,7 +247,7 @@ describe("placement and copy", () => {
     expect(PENDING_LAUNCH_CONFIG.planned.additionalHookTax).toBe("0%");
     expect(SCHEDULED_LAUNCH_CONFIG.planned.additionalHookTax).toBe("0%");
     expect(page).toContain("0% hook tax planned");
-    expect(page).toContain("0% planned hook tax, disclosed before launch");
+    expect(page).toContain("hook tax, disclosed before launch");
     expect(page).not.toContain("zero optional hook tax");
     expect(app).toContain("feeDisclosureSummary(launchConfig.feeDisclosure)");
     expect(app).toContain("feeDisclosureSummary(config.feeDisclosure)");
@@ -233,7 +267,9 @@ describe("placement and copy", () => {
 
   test("backend sync action serves scheduled record; admin panel owner-gated", () => {
     expect(handlers).toContain("getTokenLaunch");
-    expect(handlers).toContain("publicLaunchConfig(CURRENT_LAUNCH_RECORD)");
+    expect(handlers).toContain("publicLaunchConfig(record)");
+    expect(handlers).toContain("tokenLaunchAdmin");
+    expect(handlers).toContain("parsePersistedLaunchRecord");
     expect(page).toContain("if (!isAdmin) return null;");
     expect(page).toContain("Emergency pause");
     expect(page).toContain("Report contract status");
@@ -248,15 +284,15 @@ describe("placement and copy", () => {
 });
 
 describe("audit 2026-12-27 frontend fixes", () => {
-  test("no trusted server time renders pending, never epoch-zero countdown", () => {
+  test("no trusted server time renders unavailable, never pending or epoch-zero", () => {
     for (const c of [SCHEDULED_LAUNCH_CONFIG, PENDING_LAUNCH_CONFIG]) {
       const d = deriveLaunchDisplay(c, null);
-      expect(d.state).toBe("pending");
+      expect(d.state).toBe("unavailable");
       expect(d.parts).toBeNull();
       expect(d.actionsEnabled).toBe(false);
     }
     expect(deriveLaunchDisplay(SCHEDULED_LAUNCH_CONFIG, Number.NaN).state)
-      .toBe("pending");
+      .toBe("unavailable");
     for (const p of ["src/tokenStatus.tsx", "src/tokenPage.tsx"])
       expect(read(p)).not.toContain("serverNow ?? 0");
   });

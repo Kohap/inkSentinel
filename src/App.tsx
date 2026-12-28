@@ -33,7 +33,7 @@ const TokenHero = lazy(() => import("./tokenPage").then((m) => ({ default: m.Tok
 const TokenUtilitySections = lazy(() => import("./tokenPage").then((m) => ({ default: m.TokenUtilitySections })));
 const TokenTransparency = lazy(() => import("./tokenPage").then((m) => ({ default: m.TokenTransparency })));
 import { useLaunchSync, usePublicationSync } from "./launchSync";
-import { feeDisclosureSummary } from "../shared/tokenLaunch";
+import { deriveLaunchDisplay, feeDisclosureSummary, launchStatusCopy } from "../shared/tokenLaunch";
 import { AccountMenu } from "./account";
 // Privy (wallet/email auth SDK) loads only when sign-in is requested;
 // guests and session-token holders never download it. Once loaded it
@@ -1335,7 +1335,8 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
   onCreator: (wallet: string) => void;
   onNavigate: (route: Route) => void;
 }) {
-  const { config: launchConfig } = useLaunchSync();
+  const { config: launchConfig, serverNow: launchNow } = useLaunchSync();
+  const launchDisplay = deriveLaunchDisplay(launchConfig, launchNow);
   const stats = data?.stats;
   const top = data?.launches[0];
   const stale = stats != null && isStale(stats.fetchedAt);
@@ -1675,9 +1676,10 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
           <div className="max-w-2xl">
             <h2 className="text-[24px] font-semibold tracking-[-0.02em]">Token &amp; pricing</h2>
             <p className="mt-2 text-[15px] leading-relaxed text-[var(--dim)]">
-              InkSentinel is free to scan. No official token contract has
-              been published here. {feeDisclosureSummary(launchConfig.feeDisclosure)}{" "}
-              Anyone selling an InkSentinel token today is not us.
+              {launchStatusCopy(launchConfig, launchDisplay)}{" "}
+              {feeDisclosureSummary(launchConfig.feeDisclosure)}
+              {!launchDisplay.gates.copy &&
+                " Anyone selling an InkSentinel token today is not us."}
             </p>
           </div>
           <button type="button" onClick={() => onNavigate("token")} className={btnOutline}>
@@ -1694,6 +1696,7 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
 
 function TokenPage({ onScan }: { onScan: () => void }) {
   const { config, serverNow } = useLaunchSync();
+  const display = deriveLaunchDisplay(config, serverNow);
   const explore = () => {
     document.getElementById("token-utility")?.scrollIntoView({
       behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
@@ -1715,7 +1718,7 @@ function TokenPage({ onScan }: { onScan: () => void }) {
         </p>
       </div>
       <Suspense fallback={<LazyFallback label="Loading token utility…" />}>
-        <TokenUtilitySections config={config} />
+        <TokenUtilitySections config={config} serverNow={serverNow} />
         <TokenTransparency />
       </Suspense>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -1724,7 +1727,7 @@ function TokenPage({ onScan }: { onScan: () => void }) {
         </button>
         <p className="text-xs text-[var(--dim)]">
           <span className="font-medium text-[var(--text)]">Free today.</span>{" "}
-          No official contract published yet. Copy CA and Buy on Hookit stay disabled until verification.
+          {launchStatusCopy(config, display)}
         </p>
       </div>
       <Suspense fallback={<LazyFallback label="Loading Sentinel Pro…" />}><SentinelProPanel state="pending-launch" /></Suspense>
@@ -1732,7 +1735,9 @@ function TokenPage({ onScan }: { onScan: () => void }) {
         <PanelHeader title="Where the money goes" description="Three streams, none of them touching the scoring code." />
         <div className="space-y-3 px-5 pb-5 pt-3 text-sm leading-relaxed text-[var(--dim)]">
           <p>
-            No token economics are active or approved.{" "}
+            {display.gates.pro || display.gates.burns || display.gates.monthlyFallback
+              ? "Only the token utility gates shown as active above are approved."
+              : "No token economics are active or approved."}{" "}
             {feeDisclosureSummary(config.feeDisclosure)} Liquidity ownership
             will be disclosed separately.
             If a token is ever verified and approved, its exact contract,

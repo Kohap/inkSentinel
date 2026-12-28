@@ -293,8 +293,12 @@ describe("audit 2026-12-28 leak fixes", () => {
     expect(pub.contract).toBeNull();
     expect(pub.listingUrl).toBeNull();
     expect(pub.feeDisclosure.verification.contract).toBeNull();
-    // Paused after verified live keeps the already-public identity.
+    // Paused after verified live keeps the already-public identity,
+    // but only once the publishIdentity gate has opened.
     config.verifiedLive = true;
+    expect(publicLaunchConfig({ config, audit: [], previous: null }).contract)
+      .toBeNull();
+    config.gates.publishIdentity = true;
     const pubLive = publicLaunchConfig({ config, audit: [], previous: null });
     expect(pubLive.contract).toBe(ca);
   });

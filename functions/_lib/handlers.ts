@@ -28,7 +28,12 @@ import { heartbeatStatus, liquidityProvenance, publicationIdentity } from "../..
 import { unifyRegistries, guardedTransition } from "./token-host";
 import { tokenUtilityEnabled, PRO_BENEFITS } from "./token-utility";
 import { alertOutboxEnabled, idempotencyKey, selectFreshAlertEvents } from "./alert-outbox";
-import { CURRENT_LAUNCH_RECORD, publicLaunchConfig } from "./token-launch-admin";
+import {
+  CURRENT_LAUNCH_RECORD, LAUNCH_RECORD_META_KEY, applyLaunchChange,
+  emergencyPauseLaunch, parsePersistedLaunchRecord, publicLaunchConfig,
+  rollbackLaunch, type LaunchAdminRecord, type LaunchPatch,
+} from "./token-launch-admin";
+import { PENDING_LAUNCH_CONFIG } from "../../shared/tokenLaunch";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Row = Record<string, any>;
@@ -2244,8 +2249,84 @@ async function deleteMyData(ctx: Ctx) {
  *  2026-12-29 19:00 UTC) with no contract/listing and every financial
  *  switch off; candidate identity never leaks through
  *  publicLaunchConfig. Core scanner reads never depend on this action. */
-async function getTokenLaunch() {
-  return { config: publicLaunchConfig(CURRENT_LAUNCH_RECORD), serverNowMs: Date.now() };
+async function loadLaunchRecord(ctx: Ctx): Promise<LaunchAdminRecord> {
+  const rows = await ctx.db.select<Row>(
+    "meta", `select=value&${eq("key", LAUNCH_RECORD_META_KEY)}`);
+  if (!rows[0]) return CURRENT_LAUNCH_RECORD;
+  return parsePersistedLaunchRecord(String(rows[0].value));
+}
+
+async function getTokenLaunch(ctx: Ctx) {
+  try {
+    const record = await loadLaunchRecord(ctx);
+    return {
+      config: publicLaunchConfig(record), serverNowMs: Date.now(),
+      status: "ready" as const,
+    };
+  } catch {
+    // Persisted record unreadable/invalid: say unavailable instead of
+    // dressing a stale shipped schedule up as current truth.
+    return {
+      config: structuredClone(PENDING_LAUNCH_CONFIG),
+      serverNowMs: Date.now(), status: "unavailable" as const,
+    };
+  }
+}
+
+/** Persisted owner approval for the launch config. Allowlist-only
+ *  (TOKEN_ADMIN_USER_IDS; unset = nobody), revision-checked, audited
+ *  in the meta table (no migration). Switches ship OFF: this endpoint
+ *  changes nothing until the owner calls it. A timestamp alone still
+ *  authorizes nothing; gate/live transitions need evidence digests
+ *  enforced by applyLaunchChange. */
+async function tokenLaunchAdmin(ctx: Ctx, args: Args) {
+  const user = requireUser(ctx);
+  const admins = String(ctx.env.TOKEN_ADMIN_USER_IDS ?? "").split(",")
+    .map((x) => x.trim()).filter(Boolean);
+  if (!admins.includes(user.id)) throw new Error("Not authorized.");
+  if (args.freshAdminConfirmation !== true)
+    throw new Error("Fresh admin confirmation required.");
+  const current = await loadLaunchRecord(ctx);
+  const adminCtx = {
+    isAuthorizedAdmin: true, actorId: user.id,
+    expectedRevision: num(args.expectedRevision, -1),
+    reauthenticated: true, now: Date.now(),
+  };
+  const action = String(args.action ?? "change");
+  let next: LaunchAdminRecord;
+  if (action === "change") {
+    const patch = (args.patch ?? {}) as LaunchPatch;
+    next = applyLaunchChange(current, patch, adminCtx);
+  } else if (action === "pause") {
+    next = emergencyPauseLaunch(current, adminCtx,
+      typeof args.message === "string" ? args.message : undefined);
+  } else if (action === "rollback") {
+    next = rollbackLaunch(current, adminCtx);
+  } else {
+    throw new Error("Unknown launch action.");
+  }
+  // Audit snapshot first under a revision+content key: a concurrent
+  // or repeated write for the same revision collides instead of
+  // silently overwriting, and an identical retry can proceed.
+  const body = JSON.stringify(next);
+  let hash = 5381;
+  for (let i = 0; i < body.length; i++)
+    hash = ((hash << 5) + hash + body.charCodeAt(i)) >>> 0;
+  const auditKey = `${LAUNCH_RECORD_META_KEY}:audit:${next.config.revision}:${hash.toString(16)}`;
+  try {
+    await ctx.db.insert("meta", { key: auditKey, value: body });
+  } catch {
+    const rows = await ctx.db.select<Row>(
+      "meta", `select=value&${eq("key", auditKey)}`);
+    if (!rows[0] || String(rows[0].value) !== body)
+      throw new Error("Launch configuration change rejected");
+  }
+  await ctx.db.upsert("meta",
+    { key: LAUNCH_RECORD_META_KEY, value: body }, "key");
+  return {
+    revision: next.config.revision, state: next.config.state,
+    config: publicLaunchConfig(next),
+  };
 }
 
 // ------------------------------------------------- sentinel pro (pending)
@@ -2366,7 +2447,8 @@ const HANDLERS = new Map<string, (ctx: Ctx, args: Args) => Promise<unknown>>(Obj
   deleteMyData: (ctx) => deleteMyData(ctx),
   getTokenLogos,
   getSentinelPro: (ctx) => getSentinelPro(ctx),
-  getTokenLaunch: () => getTokenLaunch(),
+  getTokenLaunch: (ctx) => getTokenLaunch(ctx),
+  tokenLaunchAdmin,
   tokenAdminTransition,
 }));
 
@@ -2380,6 +2462,7 @@ const RATE_LIMITS = new Map<string, { limit: number; windowMs: number }>([
   ["refreshLaunches", { limit: 10, windowMs: 60_000 }],
   ["getTokenLogos", { limit: 90, windowMs: 60_000 }],
   ["tokenAdminTransition", { limit: 30, windowMs: 60_000 }],
+  ["tokenLaunchAdmin", { limit: 30, windowMs: 60_000 }],
   ["deleteMyData", { limit: 5, windowMs: 60 * 60_000 }],
   ["exportMyData", { limit: 20, windowMs: 60 * 60_000 }],
   // Heavy public reads (multi-query snapshot scans): legit clients
@@ -2399,6 +2482,7 @@ const WRITE_ACTIONS = new Set([
   "toggleWatch", "setWatchNote", "setAlertPrefs", "saveAlertRule",
   "setAlertRulePaused", "deleteAlertRule", "testAlertRule",
   "markAlertsRead", "saveReport", "deleteReport",
+  "tokenLaunchAdmin",
 ]);
 const rateBuckets = new Map<string, { count: number; resetAt: number }>();
 function checkRateLimit(action: string, key: string): void {

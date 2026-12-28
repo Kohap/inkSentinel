@@ -49,12 +49,12 @@ describe("pending launch record fails closed", () => {
   test("Copy CA and Buy on Hookit render disabled in sheet and footer", () => {
     expect(token).toContain('className="tk-btn tk-btn-copy" disabled');
     expect(token).toContain('className="tk-btn tk-btn-buy" disabled');
-    expect(token).toContain("<PendingActions variant=\"sheet\" describedBy={noteId} />");
-    expect(token).toContain("<PendingActions variant=\"footer\" describedBy={noteId} />");
+    expect(token).toContain('<GateActions variant="sheet"');
+    expect(token).toContain('<GateActions variant="footer"');
     // Copy/buy links exist only behind the verified-live guard; the
     // pending branch renders disabled buttons and copies nothing.
-    expect(token).toContain("display.actionsEnabled && config.contract && config.listingUrl");
-    expect(token).toContain("if (!display.actionsEnabled || !config.contract) return;");
+    expect(token).toContain("g.copy && config.contract");
+    expect(token).toContain("if (!display.gates.copy || !config.contract) return;");
   });
 });
 

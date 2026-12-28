@@ -9,7 +9,7 @@ import { CalendarPlus, Check, Copy, ExternalLink } from "lucide-react";
 import {
   calendarLinks, deriveLaunchDisplay, feeDisclosureBlocksActivation,
   feeDisclosureLines, feeDisclosureSummary, formatBps, launchDateLabel,
-  type LaunchConfig,
+  launchStatusCopy, type LaunchConfig, type LaunchGates,
 } from "../shared/tokenLaunch";
 export { useLaunchSync } from "./launchSync";
 import { useLaunchSync } from "./launchSync";
@@ -24,8 +24,12 @@ export function LaunchCountdown({ config, serverNow }: {
   config: LaunchConfig; serverNow: number | null;
 }) {
   const display = deriveLaunchDisplay(config, serverNow);
-  if (serverNow === null && config.state !== "pending") {
-    return <p className="tp-count-status" role="status">Launch date to be announced.</p>;
+  if (display.state === "unavailable") {
+    return (
+      <p className="tp-count-status" role="status" data-state="unavailable">
+        Token status unavailable. Check back shortly.
+      </p>
+    );
   }
   if (!display.parts) {
     return (
@@ -92,13 +96,13 @@ export function TokenHero({ config, serverNow, onExplore }: {
   // Fee verification pending blocks Copy CA / Buy even if identity is
   // otherwise live: fee terms must be verified first.
   const feeBlocked = feeDisclosureBlocksActivation(config.feeDisclosure);
-  const actionsEnabled = display.actionsEnabled && !feeBlocked;
+  const gates = display.gates;
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const noteId = useId();
   const copyTimer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(copyTimer.current), []);
   const copyCa = async () => {
-    if (!actionsEnabled || !config.contract) return;
+    if (!gates.copy || !config.contract) return;
     try {
       await navigator.clipboard.writeText(config.contract);
       setCopyState("copied");
@@ -118,34 +122,43 @@ export function TokenHero({ config, serverNow, onExplore }: {
         <p className="tp-eyebrow">InkSentinel token</p>
         <h1>Hold for Pro.<br />Burn by choice.</h1>
         <p className="tp-sub">
-          The utility token powering advanced research on InkSentinel.
+          {display.state === "live"
+            ? "Live on Ink. The utility token powering advanced research on InkSentinel, scored by the same published rules as every launch."
+            : display.state === "unavailable"
+              ? "Token status is temporarily unavailable. The scanner stays free."
+              : "The utility token powering advanced research on InkSentinel."}
         </p>
         <LaunchCountdown config={config} serverNow={serverNow} />
         <div className="tp-hero-actions">
           <button type="button" className="tp-btn tp-btn-primary" onClick={onExplore}>
             Explore utility
           </button>
-          {actionsEnabled && config.contract && config.listingUrl ? (
-            <>
-              <button type="button" className="tp-btn" onClick={copyCa}>
-                <Copy aria-hidden size={15} /> {copyState === "copied" ? "Copied" : "Copy CA"}
-              </button>
-              <a className="tp-btn tp-btn-buy" href={config.listingUrl}
-                target="_blank" rel="noopener noreferrer">
-                Buy on Hookit <ExternalLink aria-hidden size={14} />
-              </a>
-            </>
+          {gates.copy && config.contract ? (
+            <button type="button" className="tp-btn" onClick={copyCa}>
+              <Copy aria-hidden size={15} /> {copyState === "copied" ? "Copied" : "Copy CA"}
+            </button>
           ) : (
-            <>
-              <button type="button" className="tp-btn" disabled aria-describedby={noteId}
-                title="Available only after the official contract is verified here">
-                <Copy aria-hidden size={15} /> Copy CA
-              </button>
-              <button type="button" className="tp-btn tp-btn-buy" disabled aria-describedby={noteId}
-                title="Available only after the official Hookit listing is verified here">
-                Buy on Hookit
-              </button>
-            </>
+            <button type="button" className="tp-btn" disabled aria-describedby={noteId}
+              title="Available only after the official contract is verified here">
+              <Copy aria-hidden size={15} /> Copy CA
+            </button>
+          )}
+          {gates.buy && config.listingUrl ? (
+            <a className="tp-btn tp-btn-buy" href={config.listingUrl}
+              target="_blank" rel="noopener noreferrer">
+              Buy on Hookit <ExternalLink aria-hidden size={14} />
+            </a>
+          ) : (
+            <button type="button" className="tp-btn tp-btn-buy" disabled aria-describedby={noteId}
+              title="Available only after the official Hookit listing is verified here">
+              Buy on Hookit
+            </button>
+          )}
+          {gates.scan && config.contract && (
+            <a className="tp-btn tp-btn-scan"
+              href={`#scanner?token=${config.contract.toLowerCase()}`}>
+              Scan our token
+            </a>
           )}
         </div>
         {/* Summary renders the concise breakdown beside Buy: 0% team
@@ -153,14 +166,18 @@ export function TokenHero({ config, serverNow, onExplore }: {
             (no additional hook tax), plus Hookit's separate 1% base fee. */}
         <p className="tp-hero-note" id={noteId}>
           {feeDisclosureSummary(config.feeDisclosure)} No paid scores.
-          {actionsEnabled
+          {gates.copy
             ? " Verify the contract below before acting."
-            : feeBlocked && display.actionsEnabled
+            : feeBlocked && config.gates.publishIdentity
               ? " Fee verification is pending, so Copy CA and Buy on Hookit stay disabled."
-              : " No official contract has been published here. Anyone selling an InkSentinel token today is not us."}
+              : display.state === "unavailable"
+                ? " Token status is unavailable; no action is open here."
+                : " No official contract has been published here. Anyone selling an InkSentinel token today is not us."}
+          {display.awaitingIndexing &&
+            " Seen on Ink · awaiting Hookit indexing; scanning opens once Hookit reports the official token."}
           {" "}<a href="#token-transparency">Full fee disclosure</a>
         </p>
-        {actionsEnabled && config.contract && (
+        {(gates.copy || gates.scan || display.awaitingIndexing) && config.contract && (
           <p className="tp-ca" tabIndex={0}>{config.contract}</p>
         )}
         {copyState === "failed" && (
@@ -176,15 +193,24 @@ export function TokenHero({ config, serverNow, onExplore }: {
           ))}
         </dl>
         <p className="tp-facts-note">
-          Planned configuration, labelled as planned until independently
-          verified at launch. {feeDisclosureLines(config.feeDisclosure)[3]}
+          {config.feeDisclosure.status === "verified"
+            ? "Verified configuration, checked against launch evidence."
+            : "Planned configuration, labelled as planned until independently verified at launch."}{" "}
+          {feeDisclosureLines(config.feeDisclosure)[3]}
         </p>
       </div>
     </section>
   );
 }
 
-export function TokenUtilitySections({ config }: { config: LaunchConfig }) {
+export function TokenUtilitySections({ config, serverNow }: {
+  config: LaunchConfig; serverNow?: number | null;
+}) {
+  const display = deriveLaunchDisplay(config, serverNow ?? null);
+  const proTag = display.gates.pro ? "Active"
+    : display.state === "paused" ? "Paused" : "Planned";
+  const advTag = display.gates.burns || display.gates.monthlyFallback
+    ? "Active" : display.state === "paused" ? "Paused" : "Planned";
   const tiers = [
     {
       name: "Free access", tag: "Live today",
@@ -195,7 +221,7 @@ export function TokenUtilitySections({ config }: { config: LaunchConfig }) {
         "Alerts, watchlists and saved reports", "Published scoring methodology"],
     },
     {
-      name: "InkSentinel Pro", tag: "Planned",
+      name: "InkSentinel Pro", tag: proTag,
       body: `Hold ${config.planned.proHold} tokens to unlock additional ` +
         "workspace features, advanced alerts, saved radar filters and " +
         "expanded research tools. Tokens stay in your wallet: no lockup, " +
@@ -204,7 +230,7 @@ export function TokenUtilitySections({ config }: { config: LaunchConfig }) {
         "Expanded research workspace", "Read-only balance check"],
     },
     {
-      name: "InkSentinel Advanced Mode", tag: "Planned",
+      name: "InkSentinel Advanced Mode", tag: advTag,
       body: `Voluntarily burn ${config.planned.burnPerReport} tokens for one ` +
         "advanced investigation report credit. You must retain at least " +
         `${config.planned.proHold} tokens after burning, so the first ` +
@@ -221,8 +247,10 @@ export function TokenUtilitySections({ config }: { config: LaunchConfig }) {
     <section id="token-utility" aria-label="Token utility" className="tp-utility">
       <h2>Utility</h2>
       <p className="tp-section-sub">
-        Future functionality is planned until implemented and verified.
-        Token utility stays off while fee verification is pending. No
+        {display.gates.pro || display.gates.burns || display.gates.monthlyFallback
+          ? "Only the utility gates marked active are open; the rest stays planned until implemented and verified."
+          : "Future functionality is planned until implemented and verified. Token utility stays off while fee verification is pending."}{" "}
+        No
         additional hook tax is planned; the Hookit base fee applies to
         swaps only, never to holdings, scans or report burns. Adaptive pricing reviews may only reduce the Pro
         minimum and burn amount, with owner approval and seven days of
@@ -250,13 +278,13 @@ export function TokenTransparency() {
   const { config } = useLaunchSync();
   const d = config.feeDisclosure;
   const commitments = [
-    "Zero planned team allocation",
+    `${formatBps(d.teamAllocationBps)} ${d.status === "verified" ? "verified" : "planned"} team allocation`,
     "Zero developer pre-buy",
     "Published scoring methodology",
     "No paid risk scores",
     "No mandatory staking",
     "No automatic token spending",
-    "0% planned hook tax, disclosed before launch",
+    `${formatBps(d.hookTax.buyBps)} ${d.status === "verified" ? "verified" : "planned"} hook tax, disclosed before launch`,
     "Independent creator fee disclosure",
     `No additional hook tax (${formatBps(d.hookTax.buyBps)} buys, ${formatBps(d.hookTax.sellBps)} sells); Hookit's ${formatBps(d.baseFee.bps)} base fee applies separately`,
     "No hook-tax recipients or split: not applicable at a zero rate",
@@ -303,6 +331,10 @@ export interface LaunchAdminDraft {
   monthlyFallback: boolean;
   reportContractStatus: string;
   emergencyPause: boolean;
+  /** Independent gates + indexing flag, approved separately. */
+  gates: LaunchGates;
+  indexed: boolean;
+  verificationEvidenceDigest: string;
 }
 export function LaunchAdminPanel({ isAdmin, config, onSubmit }: {
   isAdmin: boolean;
@@ -315,6 +347,8 @@ export function LaunchAdminPanel({ isAdmin, config, onSubmit }: {
     contract: "", listingUrl: "", proMinimum: config.planned.proHold,
     burnAmount: config.planned.burnPerReport, monthlyFallback: false,
     reportContractStatus: "off", emergencyPause: false,
+    gates: { ...config.gates }, indexed: config.indexed,
+    verificationEvidenceDigest: "",
   });
   if (!isAdmin) return null;
   const set = <K extends keyof LaunchAdminDraft>(k: K, v: LaunchAdminDraft[K]) =>
@@ -387,6 +421,32 @@ export function LaunchAdminPanel({ isAdmin, config, onSubmit }: {
             onChange={(e) => set("emergencyPause", e.target.checked)} />
           Emergency pause
         </label>
+        <fieldset>
+          <legend>Independent gates (each approved separately)</legend>
+          {(["publishIdentity", "openListing", "grantPro", "acceptBurns",
+            "monthlyFallback"] as const).map((gate) => (
+            <label key={gate} className="tp-admin-check">
+              <input type="checkbox" checked={draft.gates[gate]}
+                onChange={(e) => set("gates", { ...draft.gates, [gate]: e.target.checked })} />
+              {gate}
+            </label>
+          ))}
+          <label className="tp-admin-check">
+            <input type="checkbox" checked={draft.indexed}
+              onChange={(e) => set("indexed", e.target.checked)} />
+            Hookit indexed (enables Scan our token)
+          </label>
+          <label>Verification evidence digest (required to open any gate or go live)
+            <input value={draft.verificationEvidenceDigest} autoComplete="off"
+              spellCheck={false}
+              onChange={(e) => set("verificationEvidenceDigest", e.target.value)} />
+          </label>
+          <p>
+            Fee disclosure: {config.feeDisclosure.status}. A verified fee
+            disclosure patch must accompany any live transition; the server
+            rejects live while fee verification is pending.
+          </p>
+        </fieldset>
         <button type="submit" className="tp-btn tp-btn-primary" disabled={!onSubmit}>
           {onSubmit ? "Submit for server approval" : "Backend wiring pending"}
         </button>
