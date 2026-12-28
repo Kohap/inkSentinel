@@ -44,7 +44,7 @@ export const TOKEN_STATUS_COPY =
   "InkSentinel is free to scan. No official token contract has been published here.";
 export const TOKEN_PENDING_COPY =
   "Contract verification pending. Check back here for the official address.";
-export const TOKEN_ALLOCATION_COPY = "0% team allocation planned · 1,000,000,000 initial supply planned · zero developer buy · zero optional hook tax";
+export const TOKEN_ALLOCATION_COPY = "0% team allocation planned · 1,000,000,000 initial supply planned · zero developer buy · 2% hook tax planned";
 
 function PendingActions({ variant, describedBy }: {
   variant: "sheet" | "footer"; describedBy?: string;

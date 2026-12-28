@@ -1591,7 +1591,8 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
             <h2 className="text-[24px] font-semibold tracking-[-0.02em]">Token &amp; pricing</h2>
             <p className="mt-2 text-[15px] leading-relaxed text-[var(--dim)]">
               InkSentinel is free to scan. No official token contract has
-              been published here. 0% team allocation planned. Anyone
+              been published here. 0% team allocation planned, with a 2%
+              hook tax planned. Anyone
               selling an InkSentinel token today is not us.
             </p>
           </div>
@@ -1650,7 +1651,8 @@ function TokenPage({ onScan }: { onScan: () => void }) {
             No token economics are active or approved. 0% team allocation
             planned: no founder, team or controlled-wallet allocation,
             prebuy, reserve, vesting or future team mint. Liquidity
-            ownership and any creator fees will be disclosed separately.
+            ownership, the 2% planned hook tax and any creator fees will
+            be disclosed separately.
             If a token is ever verified and approved, its exact contract,
             distribution and affiliation will be published here first, and
             it will be scored by the same published rules as every other

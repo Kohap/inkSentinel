@@ -209,6 +209,14 @@ describe("placement and copy", () => {
       expect(page).toContain(c);
     }
     expect(page).toContain("never influences a project's risk score");
+    // Owner-approved 2026-12-28: 2% hook tax planned, no 0% hook-tax claim.
+    expect(PENDING_LAUNCH_CONFIG.planned.additionalHookTax).toBe("2%");
+    expect(SCHEDULED_LAUNCH_CONFIG.planned.additionalHookTax).toBe("2%");
+    expect(page).toContain("2% hook tax planned");
+    expect(page).toContain("2% planned hook tax, disclosed before launch");
+    expect(page).not.toContain("zero optional hook tax");
+    expect(app).toContain("2%");
+    expect(app).toContain("hook tax planned");
     expect(page).not.toMatch(/0x[0-9a-fA-F]{40}/);
     expect(page).not.toContain("hookit.fun/token");
   });

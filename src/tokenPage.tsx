@@ -138,7 +138,7 @@ export function TokenHero({ config, serverNow, onExplore }: {
           )}
         </div>
         <p className="tp-hero-note" id={noteId}>
-          0% team allocation planned · No developer pre-buy · No paid scores.
+          0% team allocation planned · No developer pre-buy · 2% hook tax planned · No paid scores.
           {display.actionsEnabled
             ? " Verify the contract below before acting."
             : " No official contract has been published here. Anyone selling an InkSentinel token today is not us."}
@@ -233,6 +233,7 @@ export function TokenTransparency() {
     "No paid risk scores",
     "No mandatory staking",
     "No automatic token spending",
+    "2% planned hook tax, disclosed before launch",
     "Independent creator fee disclosure",
   ];
   return (

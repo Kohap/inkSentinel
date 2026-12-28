@@ -40,6 +40,9 @@ describe("pending launch record fails closed", () => {
     expect(token).toContain("0% team allocation planned");
     expect(token).not.toContain("0% team allocation ·");
     expect(app).toContain("0% team allocation planned");
+    expect(token).toContain("2% hook tax planned");
+    expect(token).not.toContain("zero optional hook tax");
+    expect(token).not.toContain("0% hook tax");
   });
 
   test("Copy CA and Buy on Hookit render disabled in sheet and footer", () => {
