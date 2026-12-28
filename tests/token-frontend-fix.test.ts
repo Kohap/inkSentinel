@@ -36,14 +36,17 @@ describe("token frontend fixes", () => {
     expect(launch).not.toContain('headline: "Token launch on Ink"');
   });
 
-  test("no duplicate Coming soon pill: hero drops it, header keeps one", () => {
+  test("Coming soon in header nav, visible in the mobile menu", () => {
     expect(page).not.toContain("tp-soon");
     expect(page).not.toContain(">Coming soon<");
     expect(pageCss).not.toContain(".tp-soon");
-    // The single remaining pill is the header nav entry.
+    // The single Coming soon pill is the header nav entry.
     expect(shell.match(/Coming soon/g)).toHaveLength(1);
-    // Phones: menu must not repeat Token under the header pill.
-    expect(shellCss).toContain(".is-header nav a.is-token-link{display:none}");
+    // Phones: the normal mobile menu shows Token / Coming soon
+    // (owner screenshot 2026-12-28: it was missing from the menu).
+    expect(shellCss).toContain(".is-header nav a.is-token-link{display:inline-flex}");
+    expect(shellCss).toContain(".is-header nav a.is-token-link .is-soon{display:inline-flex}");
+    expect(shellCss).not.toContain(".is-header nav a.is-token-link{display:none}");
   });
 
   test("footer utility and tokenomics go to distinct sections", () => {
