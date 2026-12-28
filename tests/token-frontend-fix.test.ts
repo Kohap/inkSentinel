@@ -32,7 +32,7 @@ describe("token frontend fixes", () => {
 
   test("countdown heading names InkSentinel, never reads as HKT/Hookit", () => {
     const launch = read("shared/tokenLaunch.ts");
-    expect(launch).toContain('"InkSentinel token launch"');
+    expect(launch).toContain('"Spectra ($ISPEC) launch"');
     expect(launch).not.toContain('headline: "Token launch on Ink"');
   });
 
@@ -62,12 +62,12 @@ describe("token frontend fixes", () => {
   test("sheet and header read the same backend config as footer/page", () => {
     const sheet = status.slice(status.indexOf("function TokenSheet"));
     expect(sheet).toContain("useLaunchSync()");
-    expect(sheet).toContain("<h2 id={titleId}>InkSentinel token</h2>");
+    expect(sheet).toContain("<h2 id={titleId}>Spectra ($ISPEC)</h2>");
     expect(sheet).not.toContain("Token status: pending");
     // Live actions only behind the verified guard; pending = disabled.
     expect(sheet).toContain("display.gates.copy");
-    expect(status).toContain("Scan our token");
-    expect(status).toContain("awaiting Hookit indexing");
+    expect(status).toContain("Scan Spectra");
+    expect(status).toContain("Awaiting first scanner snapshot");
     expect(status).toContain('state: "pending"');
     expect(status).toContain("contract: null");
   });

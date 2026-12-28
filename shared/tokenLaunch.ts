@@ -352,6 +352,39 @@ export interface LaunchConfig {
   };
 }
 
+/** Approved token identity (Spectra kit). Raw symbol has no dollar
+ *  sign; display ticker adds it once. Names are labels only: official
+ *  status still requires chain/address/pool verification. */
+export const TOKEN_IDENTITY = {
+  name: "Spectra", symbol: "ISPEC", displayTicker: "$ISPEC",
+  label: "Spectra ($ISPEC)", tagline: "See beyond the surface.",
+  chainId: 57073, platform: "Hookit",
+} as const;
+
+/** Exact on-chain identity check. Rejects $ISPEC as raw symbol, SPCT,
+ *  SPECTRA, mixed-script lookalikes and any name/symbol drift. */
+export function tokenIdentityErrors(
+  name: unknown, symbol: unknown,
+  listing?: { name?: unknown; symbol?: unknown },
+): string[] {
+  const errors: string[] = [];
+  if (name !== TOKEN_IDENTITY.name) errors.push("name-mismatch");
+  if (symbol !== TOKEN_IDENTITY.symbol) errors.push("symbol-mismatch");
+  if (listing) {
+    if (listing.name !== undefined && listing.name !== TOKEN_IDENTITY.name)
+      errors.push("listing-name-mismatch");
+    if (listing.symbol !== undefined && listing.symbol !== TOKEN_IDENTITY.symbol)
+      errors.push("listing-symbol-mismatch");
+  }
+  return errors;
+}
+
+/** Search normalization: Spectra / ISPEC / $ISPEC all find candidates,
+ *  but a search hit is never official without CA approval. */
+export function isSpectraSearchQuery(q: string): boolean {
+  return ["spectra", "ispec", "$ispec"].includes(q.trim().toLowerCase());
+}
+
 export const PENDING_LAUNCH_CONFIG: LaunchConfig = {
   revision: 3,
   state: "pending",
@@ -529,9 +562,10 @@ export interface LaunchDisplay {
 }
 
 const HEADER_LABELS: Record<LaunchDisplayState, string> = {
-  pending: "Coming soon", scheduled: "Coming soon",
-  verifying: "Verifying", live: "Live", delayed: "Delayed",
-  paused: "Paused", unavailable: "Unavailable",
+  pending: "Spectra · Scheduled", scheduled: "Spectra · Scheduled",
+  verifying: "Spectra · Verifying", live: "Spectra · Verified CA",
+  delayed: "Spectra · Delayed",
+  paused: "Spectra · Paused", unavailable: "Spectra · Unavailable",
 };
 
 /**
@@ -600,7 +634,7 @@ export function deriveLaunchDisplay(
       "Token launch paused. The scanner and saved work remain available.");
   }
   if (config.state === "live") {
-    return base("live", "InkSentinel token is live on Ink.");
+    return base("live", "Spectra ($ISPEC) · Ink. Verified CA.");
   }
   if (config.state === "delayed") {
     const future = config.launchAtUtcMs !== null &&
@@ -620,9 +654,9 @@ export function deriveLaunchDisplay(
       if (config.state === "scheduled" && config.launchAtUtcMs === null)
         return unavailable();
       // Zero never declares live; verification decides.
-      return base("verifying", "Launch verification in progress.");
+      return base("verifying", "Launch verification in progress");
     }
-    const d = base("scheduled", "InkSentinel token launch");
+    const d = base("scheduled", "Spectra ($ISPEC) launch");
     return {
       ...d,
       parts: config.countdownVisible
@@ -649,23 +683,23 @@ export function launchStatusCopy(
 ): string {
   switch (display.state) {
     case "unavailable":
-      return "Token status is temporarily unavailable. The scanner stays free; check back here for the official contract.";
+      return "Spectra status is temporarily unavailable. The scanner stays free; check back here for the official contract.";
     case "live":
       if (display.awaitingIndexing)
-        return "InkSentinel token is live on Ink. The official contract is published here; awaiting Hookit indexing.";
+        return "Spectra ($ISPEC) · Ink. InkSentinel\u2019s own token, scored under the same rules as every launch. Awaiting first scanner snapshot.";
       return display.gates.copy
-        ? "InkSentinel token is live on Ink. Verify the full contract here before acting."
-        : "InkSentinel token is live on Ink. Contract publication is not open here yet.";
+        ? "Spectra ($ISPEC) · Ink. InkSentinel\u2019s own token, scored under the same rules as every launch. Verify the full contract here before acting."
+        : "Spectra ($ISPEC) · Ink. Contract publication is not open here yet.";
     case "verifying":
       return display.awaitingIndexing
-        ? "Launch verification in progress. The official contract is published here; awaiting Hookit indexing."
-        : "Launch verification in progress. No purchase action is open here yet.";
+        ? "Launch verification in progress. We\u2019re checking the Ink contract, Hookit listing and fees. Ignore addresses in replies or DMs."
+        : "Launch verification in progress. We\u2019re checking the Ink contract, Hookit listing and fees. Ignore addresses in replies or DMs.";
     case "paused":
-      return "Token actions are paused. The scanner and saved work remain available.";
+      return "Spectra actions are paused. The scanner and saved work remain available.";
     case "delayed":
       return display.headline;
     default:
-      return "InkSentinel is free to scan. No official token contract has been published here.";
+      return "Spectra ($ISPEC), the planned utility token of InkSentinel. The scanner stays free. No official contract has been published. We\u2019ll post the verified address here.";
   }
 }
 
@@ -713,7 +747,7 @@ export function calendarLinks(config: LaunchConfig, serverNowMs: number) {
   if (!display.showCalendar || config.launchAtUtcMs === null) return null;
   const start = config.launchAtUtcMs;
   const end = start + 60 * 60_000;
-  const title = "InkSentinel token launch on Ink";
+  const title = "Spectra ($ISPEC) launch on Ink";
   const details =
     "Verify the official contract at inksentinel.xyz before acting. " +
     "Holding or burning never changes any risk score.";

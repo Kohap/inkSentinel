@@ -27,12 +27,12 @@ describe("pending launch record fails closed", () => {
     expect(token).not.toContain("hookit.fun/token");
     expect(token).not.toMatch(/\b(100|120) units\b/);
     expect(token).not.toMatch(/burn 5\b/i);
-    expect(token).not.toMatch(/\$[A-Z]{2,}\b/);
+    expect(token).not.toMatch(/\$(?!ISPEC\b)[A-Z]{2,}\b/);
   });
 
   test("checklist pending copy and 0% team planned, never achieved", () => {
     expect(token).toContain(
-      "InkSentinel is free to scan. No official token contract has been published here.",
+      "Spectra ($ISPEC), the planned utility token of InkSentinel. The scanner stays free. No official contract has been published.",
     );
     expect(token).toContain(
       "Contract verification pending. Check back here for the official address.",
@@ -67,7 +67,7 @@ describe("placement", () => {
     expect(actions).toBeGreaterThan(navEnd);
     expect(control).toBeGreaterThan(actions);
     expect(control).toBeLessThan(account);
-    expect(token).toContain('aria-label="InkSentinel token on Ink"');
+    expect(token).toContain('aria-label="Spectra ($ISPEC) on Ink"');
     expect(token).toContain('className="tk-token-label">Token</span>');
     // Desktop nav is the single token entry (pill hidden >=791px);
     // on phones the pill label stays visible outside the menu.

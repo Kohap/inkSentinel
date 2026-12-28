@@ -464,7 +464,7 @@ export function publicTokenView(r: TokenLaunchRecord): PublicTokenView {
   const fallbackOn = proOn && !burnsOn && r.switches.monthlyFallback && approvalCurrent(r, "fallback");
   return {
     state: "identity", chainId: TOKEN_CHAIN_ID,
-    copy: `InkSentinel token · Ink ${TOKEN_CHAIN_ID}`,
+    copy: `Spectra ($ISPEC) · Ink ${TOKEN_CHAIN_ID}`,
     contract: r.contract, explorerUrl: explorerUrl(r.contract!),
     listingUrl: listingOn ? r.listingUrl : null,
     allocationLabel: "0% team allocation · View distribution",

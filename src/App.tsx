@@ -1679,7 +1679,7 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
               {launchStatusCopy(launchConfig, launchDisplay)}{" "}
               {feeDisclosureSummary(launchConfig.feeDisclosure)}
               {!launchDisplay.gates.copy &&
-                " Anyone selling an InkSentinel token today is not us."}
+                " Anyone selling Spectra ($ISPEC) today is not us."}
             </p>
           </div>
           <button type="button" onClick={() => onNavigate("token")} className={btnOutline}>
@@ -1900,7 +1900,7 @@ function LegalPage({ kind, onScan }: { kind: "privacy" | "terms"; onScan: () => 
   ] : [
     ["What InkSentinel is", "A triage signal built from public Hookit data: a 0–100 descriptive risk index with published weights, Hookit-reported settings, illustrative depth comparisons and creator history. It is not financial advice, not a safety guarantee, not a probability of loss, and not an audit."],
     ["No paid scores", "Nobody can pay to raise a score, remove a flag, or hide a launch. A project badge, if offered, verifies identity only and never changes the score."],
-    ["Token status", "The InkSentinel token is not launched yet and has no contract address. Anyone selling an \"InkSentinel token\" today is not us. Thresholds and prices will be published before anyone pays anything."],
+    ["Token status", "Spectra ($ISPEC), the planned utility token of InkSentinel, is not launched yet and has no contract address. Anyone selling Spectra today is not us. Thresholds and prices will be published before anyone pays anything."],
     ["Your responsibility", "Verify contracts on the Ink explorer, check liquidity and holders yourself, and never risk money you cannot lose. Scores can be wrong, stale between refreshes, or blind to holder concentration and insider wallets. Depth comparisons are not quotes and do not prove a sale will fill."],
     ["Data accuracy", "Figures come from Hookit's public API and Ink chain data. Verify contracts and liquidity yourself before acting."],
   ];
@@ -2014,7 +2014,7 @@ const PAGE_DESCRIPTIONS: Record<Page, string> = {
   alerts: "Watch Hookit launches on Ink for risk, liquidity, fee and hook-setting changes between hourly snapshots.",
   monitor: "Track Hookit hook settings, fee changes and launch activity on Ink with Sentinel Radar.",
   methodology: "How InkSentinel scores Hookit launches on Ink: published weights, coverage rules and what the score cannot prove.",
-  token: "InkSentinel token status and pricing. No token has launched, and no contract address exists yet.",
+  token: "Spectra ($ISPEC), the planned utility token of InkSentinel. No official contract has been published yet.",
   privacy: "InkSentinel privacy policy: what account, watchlist, alert and report data is stored, and how to export or delete it.",
   terms: "InkSentinel terms of use for the Hookit launch risk scanner on Ink.",
   notfound: "That page does not exist on InkSentinel. Check a Hookit launch on Ink from the overview or scanner.",
