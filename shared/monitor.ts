@@ -1,6 +1,8 @@
 // Pure monitoring logic: hourly-snapshot diffs -> timeline/alert events,
 // and the shareable Markdown report. No I/O; unit-tested in monitor.test.ts.
 
+import { feeBreakdown } from "./fee";
+
 export type Band = "lower" | "caution" | "high" | "extreme";
 
 export interface SnapshotPoint {
@@ -687,6 +689,8 @@ export interface ComparisonCounts {
   newInLatest: number; // only in the latest bucket
   missingFromLatest: number; // only in the previous bucket
   feeUnknown: number; // matched, but fee unknown in one bucket (fee not comparable)
+  feeComparable: number; // matched with a known fee in both buckets
+  hookComparable: number; // matched; hook settings compare over all matched
 }
 
 /** How much of two hourly buckets could actually be compared. A "no
@@ -709,6 +713,8 @@ export function comparisonCounts(
     newInLatest: currBy.size - matched,
     missingFromLatest: prevBy.size - matched,
     feeUnknown,
+    feeComparable: matched - feeUnknown,
+    hookComparable: matched,
   };
 }
 
@@ -1486,6 +1492,10 @@ export interface ReportInput {
   trades24h: number;
   change24h: number;
   effectiveFeeBps: number | null;
+  rail?: string;
+  evolve?: boolean;
+  dynamicFees?: boolean;
+  antiSnipe?: boolean;
   creatorLaunches: number;
   scoringVersion: string;
   snapshotAt: number; // unix seconds
@@ -1547,17 +1557,17 @@ export function buildReport(r: ReportInput): string {
   lines.push("");
   lines.push("## Market (Hookit-reported)");
   lines.push("");
-  lines.push(`| FDV | Liquidity | 24h volume | 24h trades | 24h change | Effective fee |`);
+  lines.push(`| FDV | Liquidity | 24h volume | 24h trades | 24h change | Swap fees |`);
   lines.push(`| --- | --- | --- | --- | --- | --- |`);
   const metric = (key: string, text: string) => r.unknowns.includes(key) ? "Unknown" : text;
-  lines.push(`| ${metric("market cap", usd(r.marketCap))} | ${metric("liquidity", usd(r.liquidity))} | ${metric("24h volume", usd(r.volume24h))} | ${metric("24h trades", r.trades24h.toLocaleString("en-US"))} | ${metric("24h change", (r.change24h >= 0 ? "+" : "") + r.change24h.toFixed(1) + "%")} | ${feeText(r.effectiveFeeBps)} |`);
+  lines.push(`| ${metric("market cap", usd(r.marketCap))} | ${metric("liquidity", usd(r.liquidity))} | ${metric("24h volume", usd(r.volume24h))} | ${metric("24h trades", r.trades24h.toLocaleString("en-US"))} | ${metric("24h change", (r.change24h >= 0 ? "+" : "") + r.change24h.toFixed(1) + "%")} | ${feeBreakdown({ rail: r.rail, evolve: r.evolve, effectiveFeeBps: r.effectiveFeeBps, dynamicFees: r.dynamicFees, antiSnipe: r.antiSnipe }).shortText} |`);
   lines.push("");
   if (r.liquidityUnstable) {
     const basis = r.liquidityBasis;
     lines.push(`Liquidity is unstable/unverified: Hookit most recently reported ${usd(r.reportedLiquidity ?? r.liquidity)}, which is not presented as verified fact and does not improve the score. The table, score breakdown and timeline ranges use ${usd(r.liquidity)} (the last stable verified level, or the conservative lower recent level). ${basis ? basis.ruleText : liquidityRuleText(null)}${basis ? ` Observed so far: ${basis.observedCount} of ${basis.requiredCount} captures over ${(basis.elapsedSec / 3600).toFixed(1)}h; pending: ${basis.pending.join(", ") || "none"}.` : ""} Unverified points are kept as evidence in the timeline below.`);
     lines.push("");
   }
-  lines.push("FDV is Hookit-reported on a launch/max-supply basis, not circulating market cap. Effective fee is the Hookit-reported hook tax, or the separate Evolve fee where it applies, not total trade cost.");
+  lines.push(`FDV is Hookit-reported on a launch/max-supply basis, not circulating market cap. Swap fees: ${feeBreakdown({ rail: r.rail, evolve: r.evolve, effectiveFeeBps: r.effectiveFeeBps, dynamicFees: r.dynamicFees, antiSnipe: r.antiSnipe }).text}. The scoring input is the extra component only.`);
   if (r.flags.length) {
     lines.push("");
     lines.push("## Flags");
@@ -1690,7 +1700,7 @@ export interface ServiceHealth {
 export interface DeriveServicesInput {
   nowSec: number;
   buckets: { bucket: number; count: number; capturedAt: number }[];
-  comparison: { matched: number; newInLatest: number; missingFromLatest: number; feeUnknown: number };
+  comparison: { matched: number; newInLatest: number; missingFromLatest: number; feeUnknown: number; feeComparable?: number; hookComparable?: number };
   scoringVersion?: string | null;
   prevScoringVersion?: string | null;
   /** True only when an isolated alert-evaluation self-check passed. */

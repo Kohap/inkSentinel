@@ -33,6 +33,18 @@ export function ageLabel(launchedAt: number, asOfSec: number): string {
   return `${Math.floor(sec / 86400)}d old`;
 }
 
+/** Age frozen at the accepted snapshot, with that snapshot's clock
+ *  beside it so a reader minutes later does not read it as current
+ *  age: "8m at snapshot · 10:19 UTC". */
+export function ageAtSnapshotLabel(launchedAt: number, snapshotAt: number): string {
+  const sec = elapsedSec(launchedAt, snapshotAt);
+  if (sec == null) return "age unknown";
+  const d = new Date(snapshotAt * 1000);
+  const hh = String(d.getUTCHours()).padStart(2, "0");
+  const mm = String(d.getUTCMinutes()).padStart(2, "0");
+  return `${ageShort(launchedAt, snapshotAt)} at snapshot · ${hh}:${mm} UTC`;
+}
+
 /** Score-breakdown sentence, same flooring as every other surface. */
 export function ageDetail(launchedAt: number, asOfSec: number): string {
   const sec = elapsedSec(launchedAt, asOfSec);

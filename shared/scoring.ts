@@ -34,6 +34,7 @@
 //   backed-floor module.
 
 import { ageDetail } from "./age";
+import { feeBreakdown } from "./fee";
 
 export const SCORING_VERSION = "2.1.0";
 
@@ -389,9 +390,12 @@ export function scorePool(
         && dynMin != null && dynMax != null && dynMax > effectiveFeeBps
       ? ` Dynamic fee range ${(dynMin / 100).toFixed(2)}% to ${(dynMax / 100).toFixed(2)}%; the headline is the current setting, not the cap.`
       : "";
-    add("Effective fee", taxPts, (evolve
-      ? `${(effectiveFeeBps / 100).toFixed(effectiveFeeBps % 100 === 0 ? 0 : 2)}% Evolve fee (separate from hook tax; the decider can change it, raises after notice).`
-      : `${(effectiveFeeBps / 100).toFixed(effectiveFeeBps % 100 === 0 ? 0 : 2)}% hook tax on trades.`) + dynNote);
+    add("Effective fee", taxPts,
+      `Scoring input is the extra only: ${feeBreakdown({
+        rail: pool.rail, evolve, effectiveFeeBps,
+        dynamicFees: hooksKnown && hooks.dynamicFees,
+        antiSnipe: hooksKnown && hooks.antiSnipe,
+      }).text}.` + dynNote);
     if (effectiveFeeBps > 500) flags.push(`Heavy fee ${(effectiveFeeBps / 100).toFixed(0)}%`);
   }
   if (evolve) flags.push(pool.evolveDao ? "Evolve (DAO-controlled settings)" : "Evolve (settings can change)");

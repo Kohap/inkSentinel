@@ -463,7 +463,10 @@ async function getBoard(ctx: Ctx, args: Args) {
   const offset = Math.min(100_000, Math.max(0, Math.trunc(num(args.offset))));
   const nowSec = Math.floor(Date.now() / 1000);
 
-  const watched = await watchedAddresses(ctx);
+  // Independent round-trips run together: sequential watched ->
+  // stats/meta/snapshot -> page -> overlays measured ~2s live for a
+  // filtered board. Only the watchlist view needs watched first.
+  const watchedPromise = watchedAddresses(ctx);
   const [stats, meta, snapshot] = await Promise.all([
     ctx.db.rpc<Row>("board_stats"),
     metaMap(ctx),
@@ -483,7 +486,9 @@ async function getBoard(ctx: Ctx, args: Args) {
     conditions.push(eq("band", band));
   }
   if (view === "new") conditions.push(`launched_at=gt.${nowSec - 24 * 3600}`);
+  let watched: Set<string> | null = null;
   if (view === "watchlist") {
+    watched = await watchedPromise;
     conditions.push(watched.size
       ? inList("address", [...watched])
       : "address=eq.__none__");
@@ -515,7 +520,10 @@ async function getBoard(ctx: Ctx, args: Args) {
     `limit=${limit}`,
     `offset=${offset}`,
   ].join("&");
-  const page = await ctx.db.selectPage<Row>("launches", query);
+  const [page, watchedSet] = await Promise.all([
+    ctx.db.selectPage<Row>("launches", query),
+    watched ?? watchedPromise,
+  ]);
   const rows = page.rows.map(mapLaunch);
   const overlays = await overlaysFor(ctx, rows);
 
@@ -530,7 +538,7 @@ async function getBoard(ctx: Ctx, args: Args) {
   const fetchedAt = num(meta.get("fetchedAt"));
 
   return {
-    launches: rows.map((r) => toLaunch(r, watched, overlays.get(r.address))),
+    launches: rows.map((r) => toLaunch(r, watchedSet, overlays.get(r.address))),
     total: page.total,
     stats: {
       pools: num(stats.pools),
@@ -561,7 +569,7 @@ async function getBoard(ctx: Ctx, args: Args) {
     },
     snapshot,
     liquidityScope: "hookit-reported-pool",
-    watchlist: ctx.user ? [...watched] : [],
+    watchlist: ctx.user ? [...watchedSet] : [],
     isOwner: false,
     hasAccount: ctx.user != null,
     accountsEnabled: true,
@@ -694,7 +702,7 @@ async function getMonitor(ctx: Ctx) {
   const prev = buckets[1] ?? 0;
   let changes: MonitorEvent[] = [];
   let totalChanges = 0;
-  let comparison = { matched: 0, newInLatest: 0, missingFromLatest: 0, feeUnknown: 0 };
+  let comparison = { matched: 0, newInLatest: 0, missingFromLatest: 0, feeUnknown: 0, feeComparable: 0, hookComparable: 0 };
   let capturedFrom = 0;
   let capturedTo = 0;
   // Compare the two most recent buckets whatever the gap: sparse
@@ -957,7 +965,7 @@ async function reportFor(ctx: Ctx, address: string) {
     reportedLiquidity: overlay.reportedLiquidity,
     liquidityUnstable: overlay.liquidityUnstable,
     volume24h: row.volume24h, trades24h: row.trades24h,
-    change24h: row.change24h, effectiveFeeBps: row.effectiveFeeBps,
+    change24h: row.change24h, effectiveFeeBps: row.effectiveFeeBps, rail: row.rail, evolve: row.evolve, dynamicFees: row.hooks?.dynamicFees, antiSnipe: row.hooks?.antiSnipe,
     creatorLaunches: row.creatorLaunches,
     scoringVersion: row.scoringVersion, snapshotAt: row.fetchedAt,
     breakdown: overlay.breakdown,
@@ -1052,7 +1060,7 @@ async function getDataHealth(ctx: Ctx) {
         ? "delayed" as const
         : "stale" as const;
 
-  let comparison = { matched: 0, newInLatest: 0, missingFromLatest: 0, feeUnknown: 0 };
+  let comparison = { matched: 0, newInLatest: 0, missingFromLatest: 0, feeUnknown: 0, feeComparable: 0, hookComparable: 0 };
   let comparedFrom = 0, comparedTo = 0;
   // Compare the two most recent buckets whatever the gap, as
   // getMonitor does: requiring prev+1 reported zero matched after
@@ -1088,6 +1096,8 @@ async function getDataHealth(ctx: Ctx) {
       newInLatest: latestMap.size - matched,
       missingFromLatest: prevMap.size - matched,
       feeUnknown,
+      feeComparable: matched - feeUnknown,
+      hookComparable: matched,
     };
   }
 

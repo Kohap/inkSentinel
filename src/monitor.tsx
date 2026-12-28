@@ -110,7 +110,15 @@ export function TimelineSection({ detail, onOpen }: {
   // spike, and the ranges below use verified points only.
   const verified = points.filter((p) => p.verification !== "unverified");
   const unverified = points.filter((p) => p.verification === "unverified");
-  const data = points.map((p) => ({
+  // Trim unverified points at either end: the axis must start at
+  // the first verified capture, not at an excluded print. Interior
+  // unverified points stay as null breaks (no interpolation).
+  const firstVerifiedIdx = points.findIndex((p) => p.verification !== "unverified");
+  const lastVerifiedIdx = points.length - 1
+    - [...points].reverse().findIndex((p) => p.verification !== "unverified");
+  const chartPoints = firstVerifiedIdx >= 0
+    ? points.slice(firstVerifiedIdx, lastVerifiedIdx + 1) : [];
+  const data = chartPoints.map((p) => ({
     label: fmtTime(p.at),
     score: p.verification === "unverified" ? null : p.score,
     liquidity: p.verification === "unverified" ? null : p.liquidity,
@@ -338,14 +346,16 @@ export function HookMonitorPanel({ onOpen }: { onOpen: (address: string) => void
                   {m.comparison.matched.toLocaleString()} addresses in both snapshots
                   {" "}· {m.comparison.newInLatest.toLocaleString()} new in the latest snapshot
                   {" "}· {m.comparison.missingFromLatest.toLocaleString()} no longer listed
+                  {" "}· hook settings comparable across {(m.comparison.hookComparable ?? m.comparison.matched).toLocaleString()}
+                  {" "}· fees comparable across {(m.comparison.feeComparable ?? m.comparison.matched - m.comparison.feeUnknown).toLocaleString()}
                   {m.comparison.feeUnknown > 0
                     ? <> · {m.comparison.feeUnknown.toLocaleString()} with an unknown fee in one snapshot (fee not comparable)</>
                     : null}.
                 </p>
                 <EventList events={m.changes} onOpen={onOpen}
                   emptyText={m.comparison.matched > 0
-                    ? `No hook-setting or effective-fee changes among the ${m.comparison.matched.toLocaleString()} launches present in both snapshots.`
-                    : "No launches were present in both snapshots, so nothing could be compared yet."} />
+                    ? `No hook-setting changes among the ${(m.comparison.hookComparable ?? m.comparison.matched).toLocaleString()} comparable launches, and no fee changes among the ${(m.comparison.feeComparable ?? m.comparison.matched - m.comparison.feeUnknown).toLocaleString()} with a known fee in both snapshots${m.comparison.feeUnknown > 0 ? ` (${m.comparison.feeUnknown.toLocaleString()} fee comparisons unknown)` : ""}.`
+                    : "No comparable data: no launches were present in both snapshots, so nothing could be compared yet."} />
                 {m.totalChanges > m.changes.length && (
                   <p className="mt-2 text-xs text-[var(--faint)]">
                     Showing {m.changes.length} of {m.totalChanges.toLocaleString()} changes.

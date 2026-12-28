@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SafeAreaTopScrim, useSpaceViewer } from "./spaceShim";
 import { actionFields } from "./fieldsShim";
 import {
@@ -41,7 +41,8 @@ import { AccountMenu } from "./account";
 const SignInDialog = lazy(() => import("./privyBridge").then((m) => ({ default: m.SignInDialog })));
 // Shared with the scorer so rows, drawer and breakdown floor age the
 // same way against the same snapshot clock (predeploy review).
-import { ageLabel, ageShort } from "../shared/age";
+import { ageAtSnapshotLabel, ageLabel, ageShort } from "../shared/age";
+import { feeBreakdown } from "../shared/fee";
 import { estimateExit } from "./exit";
 
 const FIELDS = actionFields<Actions>();
@@ -124,12 +125,23 @@ function displayAmount(launch: Launch, key: "marketCap" | "liquidity" | "volume2
   return launch.unknowns.includes(field) ? "Unknown" : usd(launch[key]);
 }
 
-/** Name the exact field: hook tax is not total trade cost, and Evolve
- *  coins carry a separate changeable fee instead of the zero hook tax. */
-function feeLabel(bps: number | null, evolve: boolean): string {
-  const field = evolve ? "Evolve fee" : "Hook tax";
-  if (bps == null) return `${field} · unknown`;
-  return `${field} ${(bps / 100).toFixed(bps % 100 === 0 ? 0 : 2)}%`;
+/** Fee components, never the extra alone as if it were the total:
+ *  mandatory Hookit base plus hook tax / Evolve fee (shared/fee). */
+function feeLabel(launch: Launch): string {
+  return feeBreakdown({
+    rail: launch.rail, evolve: launch.evolve,
+    effectiveFeeBps: launch.effectiveFeeBps,
+    dynamicFees: launch.hooks?.dynamicFees,
+    antiSnipe: launch.hooks?.antiSnipe,
+  }).shortText;
+}
+function feeDetail(launch: Launch): string {
+  return feeBreakdown({
+    rail: launch.rail, evolve: launch.evolve,
+    effectiveFeeBps: launch.effectiveFeeBps,
+    dynamicFees: launch.hooks?.dynamicFees,
+    antiSnipe: launch.hooks?.antiSnipe,
+  }).text;
 }
 
 function BandPill({ band, score, compact = false }: { band: Band; score?: number; compact?: boolean }) {
@@ -684,10 +696,10 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
                     {shortAddr(launch.address)} <Copy className="h-3 w-3" aria-hidden />
                   </button>
                   {copied && <span className="text-[var(--emerald)]">copied</span>}
-                  <span>· Ink · {ageLabel(launch.launchedAt, d?.snapshotAt ?? snapshotAt)}</span>
+                  <span>· Ink · {ageAtSnapshotLabel(launch.launchedAt, d?.snapshotAt ?? snapshotAt)}</span>
                   <span className="max-sm:hidden">
                     · vs {launch.quoteAsset || "unknown quote"} · {launch.rail || "unknown"} rail
-                    {" · "}{feeLabel(launch.effectiveFeeBps, launch.evolve)}{launch.evolve ? " (changeable)" : ""}
+                    {" · "}{feeLabel(launch)}
                     {launch.marketCount > 1 ? ` · ${launch.marketCount} markets` : ""}
                   </span>
                 </p>
@@ -894,7 +906,7 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
                 {([
                   ["24h trades", launch.unknowns.includes("24h trades") ? "Unknown" : launch.trades24h.toLocaleString()],
                   ["Creator launches", launch.creator ? String(launch.creatorLaunches) : "unknown"],
-                  ["Effective fee", `${feeLabel(launch.effectiveFeeBps, launch.evolve)}${launch.evolve ? " (changeable)" : ""}`],
+                  ["Swap fees (scoring input is the extra)", feeDetail(launch)],
                   ["Quote asset", launch.quoteAsset || "unknown"],
                   ["Rail", launch.rail || "unknown"],
                   ["Markets", String(launch.marketCount)],
@@ -1567,7 +1579,7 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
           {top && (
             <p className="border-t border-[var(--border)] px-5 py-4 text-sm text-[var(--dim)]">
               {HOOK_LABELS.filter(([key]) => top.hooks[key]).length} reported modules on
-              {" · "}{feeLabel(top.effectiveFeeBps, top.evolve)}{top.evolve ? " (changeable)" : ""}
+              {" · "}{feeLabel(top)}
               {" · "}risk index <span className="font-mono font-semibold" style={{ color: BAND_COLOR[top.band] }}>{top.score}</span>
               {" "}({BAND_LABEL[top.band].toLowerCase()}, {COVERAGE_LABEL[top.coverage].toLowerCase()}).
             </p>
@@ -1646,7 +1658,7 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
             ["Baseline", "+30 for every coin, the same published starting point"],
             ["Liquidity & mismatch", "thin pools and FDV ≫ liquidity dominate; over 50x floors at 60"],
             ["Hook protections", "backed floor, anti-snipe, anti-MEV, max tx calm the index; none of the core four adds risk"],
-            ["Effective fee", "hook tax, or the separate Evolve fee where it applies; unknown fees are labelled"],
+            ["Effective fee", "the extra above Hookit's mandatory 1% base fee: hook tax, or the Evolve fee that replaces it; unknown fees are labelled and never read as zero"],
             ["Creator history", "first launch −2 … +10 at 16+ launches; unknown creator earns no credit"],
             ["Coverage", "all scored fields present, partial or insufficient data, shown beside every score"],
           ] as [string, string][]).map(([label, detail]) => (
@@ -1745,7 +1757,7 @@ function WeightsPage({ onScan, onToken, version }: {
     ["24h trades", "−3 at 500+ … +4 under 5 or not reported"],
     ["Age", "+9 under 1h … −3 over a week; launch time unknown +6"],
     ["Hook protections", "backed floor −6, anti-snipe −3, anti-MEV −3, max tx −2, deepen LPs −2, burn/airdrop/vesting −1 each; none of the core four +6; settings not reported +6"],
-    ["Effective fee", "−1 at 0% … +4 at 3% … +12 over 5%. Evolve coins use their separate Evolve fee, not the zero hook tax. Unknown fee +2 and labelled"],
+    ["Effective fee", "scored on the extra only, above the mandatory 1% base: −1 at 0% extra (1% total) … +4 at 3% extra (4% total) … +12 over 5% extra. Evolve coins use their Evolve fee, not the zero hook tax. Unknown fee +2 and labelled"],
     ["Fee alignment", "fees to creator +4, dynamic fees +2, custom hook +3, creator share to hook −2"],
     ["Creator history", "first launch −2 … +10 at 16+ launches from one launching wallet (the wallet that signed the launch; the on-chain creator parameter can be a fresh address and is only a fallback); unknown creator +4, no first-launch credit"],
     ["Public footprint", "valid X + website −3, one −1, none +4, no description +2. Invalid links score as absent"],
@@ -2116,6 +2128,9 @@ export function App() {
     // whenever the revision check could not run.
     refetchInterval: 60_000,
     staleTime: 30_000,
+    // Filter changes keep the previous results on screen, labelled
+    // as updating below, instead of a multi-second skeleton.
+    placeholderData: keepPreviousData,
   });
   const data = board.data;
   const stats = data?.stats;
@@ -2572,6 +2587,11 @@ export function App() {
                     ? `Results ${(route.pageIndex * PAGE_SIZE + 1).toLocaleString()} to ${Math.min(data.total, route.pageIndex * PAGE_SIZE + data.launches.length).toLocaleString()} of ${data.total.toLocaleString()}, page ${route.pageIndex + 1} of ${totalPages}`
                     : "Results"}
                 </h2>
+                {board.isPlaceholderData && (
+                  <p role="status" className="mb-2 text-xs text-[var(--dim)]">
+                    Updating results for the new filter; showing the previous results until they arrive.
+                  </p>
+                )}
                 <div className="pv-columns pv-scgrid" aria-hidden="true">
                   <span>Launch</span>
                   <span className={route.sort === "newest" ? "pv-chosen" : ""}>Age</span>

@@ -166,12 +166,12 @@ describe("comparisonCounts", () => {
     const d = point({ address: "0x" + "4".repeat(40) });
     // prev: a, b, c · curr: a, c (fee unknown), d (new) · b missing
     expect(comparisonCounts([a, b, c], [a, c, d])).toEqual({
-      matched: 2, newInLatest: 1, missingFromLatest: 1, feeUnknown: 1,
+      matched: 2, newInLatest: 1, missingFromLatest: 1, feeUnknown: 1, feeComparable: 1, hookComparable: 2,
     });
   });
   test("empty buckets compare nothing", () => {
     expect(comparisonCounts([], [])).toEqual({
-      matched: 0, newInLatest: 0, missingFromLatest: 0, feeUnknown: 0,
+      matched: 0, newInLatest: 0, missingFromLatest: 0, feeUnknown: 0, feeComparable: 0, hookComparable: 0,
     });
   });
 });
