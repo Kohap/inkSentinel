@@ -450,6 +450,10 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
   const detail = useQuery({
     queryKey: ["launch", address],
     queryFn: () => api.getLaunch({ address }),
+    // An open drawer must converge on a new publication even if the
+    // revision check is failing; board/monitor/radar already poll.
+    refetchInterval: 60_000,
+    staleTime: 30_000,
   });
   // Awaiting Hookit indexing: bounded background recheck (8 x 15s),
   // cancelled on navigation/address change, resolves in place when
@@ -2106,7 +2110,11 @@ export function App() {
     queryKey: ["board", boardParams],
     queryFn: () => api.getBoard(boardParams),
     enabled: true,
-    refetchInterval: route.page === "scanner" || route.page === "overview" ? 60_000 : false,
+    // Board stats/account state feed every route (footer, detail
+    // snapshot, watch state), so polling only on scanner/overview
+    // left them stale on token/monitor/alerts/methodology pages
+    // whenever the revision check could not run.
+    refetchInterval: 60_000,
     staleTime: 30_000,
   });
   const data = board.data;
@@ -2116,11 +2124,22 @@ export function App() {
   // monitor, radar, creator) instead of Scanner serving the old
   // board while Alerts advances. No status UI is rendered from
   // this; saved reports are immutable and are not invalidated.
+  // The loaded board publication is passed so a publish that lands
+  // between the board query and the first revision check still
+  // invalidates instead of becoming a silent baseline.
   usePublicationSync(() => {
     for (const key of ["board", "launch", "alerts", "monitor", "radar", "creator", "data-health"]) {
       void queryClient.invalidateQueries({ queryKey: [key] });
     }
-  }, `${route.page}:${route.token ?? ""}`);
+  }, `${route.page}:${route.token ?? ""}`,
+  data?.publication?.revision
+    ? {
+        revision: data.publication.revision,
+        capturedAt: data.publication.capturedAt,
+        fetchedAt: data.publication.fetchedAt,
+        scoringVersion: stats?.scoringVersion,
+      }
+    : null);
   const hasAccount = data?.hasAccount === true;
   // Private overlays (stars, notes, alerts, reports) are cached per
   // identity: when the verified viewer changes, drop every private
@@ -2171,9 +2190,22 @@ export function App() {
   const stale = stats != null && isStale(stats.fetchedAt);
   const ageWarning = stats && Math.floor(Date.now()/1000) - stats.fetchedAt > 75 * 60 ? "stale" : "delayed";
   const boardFetchedAt = stats?.fetchedAt ?? 0;
+  const prevBoardFetchedAt = useRef(0);
   useEffect(() => {
     if (boardFetchedAt > 0) {
       void queryClient.invalidateQueries({ queryKey: ["data-health"] });
+      // The board advancing on its own interval must pull the other
+      // surfaces with it; otherwise an open detail/creator sheet
+      // kept the previous publication while the board moved on.
+      if (prevBoardFetchedAt.current > 0
+          && boardFetchedAt > prevBoardFetchedAt.current) {
+        for (const key of ["launch", "alerts", "monitor", "radar", "creator"]) {
+          void queryClient.invalidateQueries({ queryKey: [key] });
+        }
+      }
+      prevBoardFetchedAt.current = Math.max(
+        prevBoardFetchedAt.current, boardFetchedAt,
+      );
     }
   }, [boardFetchedAt, queryClient]);
   const goPage = (pageIndex: number) => {
@@ -2360,11 +2392,13 @@ export function App() {
   const pickView = (view: View) =>
     navigate({ page: "scanner", view, pageIndex: 0 }, { replace: route.page === "scanner" });
 
+  // Same fetchedAt gate as the landing strip: stats with no
+  // successful publish behind them are placeholders, not zeros.
   const kpis = [
-    { label: "Launches tracked", value: stats ? stats.pools.toLocaleString() : "-", def: "Unique Hookit launches on Ink in the latest snapshot." },
-    { label: "24h volume", value: stats ? usd(stats.volume24h) : "-", def: "Quote-converted dollars traded across tracked launches in 24 hours; HKT-quoted volume is denominated in HKT." },
-    { label: "24h trades", value: stats ? stats.trades24h.toLocaleString() : "-", def: stats && stats.pools > 0 ? `${Math.round(stats.trades24h / stats.pools).toLocaleString()} per launch on average.` : "Trades across tracked launches in 24 hours." },
-    { label: "New in 24h", value: stats ? stats.new24h.toLocaleString() : "-", def: stats && stats.pools > 0 ? `${((stats.new24h / stats.pools) * 100).toFixed(0)}% of launches are under a day old.` : "Launched in the last day." },
+    { label: "Launches tracked", value: stats?.fetchedAt ? stats.pools.toLocaleString() : "-", def: "Unique Hookit launches on Ink in the latest snapshot." },
+    { label: "24h volume", value: stats?.fetchedAt ? usd(stats.volume24h) : "-", def: "Quote-converted dollars traded across tracked launches in 24 hours; HKT-quoted volume is denominated in HKT." },
+    { label: "24h trades", value: stats?.fetchedAt ? stats.trades24h.toLocaleString() : "-", def: stats && stats.pools > 0 ? `${Math.round(stats.trades24h / stats.pools).toLocaleString()} per launch on average.` : "Trades across tracked launches in 24 hours." },
+    { label: "New in 24h", value: stats?.fetchedAt ? stats.new24h.toLocaleString() : "-", def: stats && stats.pools > 0 ? `${((stats.new24h / stats.pools) * 100).toFixed(0)}% of launches are under a day old.` : "Launched in the last day." },
   ];
 
   return (

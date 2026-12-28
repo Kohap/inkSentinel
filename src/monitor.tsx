@@ -399,7 +399,10 @@ export function CreatorPassport({ address, onClose, onOpen, onViewInScanner }: {
   const passport = useQuery({
     queryKey: ["creator", address],
     queryFn: () => api.getCreator({ address }),
-    staleTime: 60_000,
+    // Open passport converges like monitor/radar/detail instead of
+    // holding its first snapshot until close/reopen.
+    refetchInterval: 60_000,
+    staleTime: 30_000,
   });
   const closeBtn = useRef<HTMLButtonElement>(null);
   const sheetRef = useRef<HTMLDivElement>(null);

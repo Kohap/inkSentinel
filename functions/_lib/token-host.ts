@@ -105,7 +105,10 @@ export function unifyRegistries(
     contract: agreed ? lower(pol?.token) : null,
     creator: agreed ? lower(pol?.creator) : null, factory: agreed ? lower(pol?.factory) : null,
     decimals: agreed ? (pol?.decimals ?? null) : null,
-    symbol: official.symbol, launchTx: official.launchTx,
+    // Candidate symbol/launch tx are identity too: null until both
+    // registries agree active, like contract/minimum above.
+    symbol: agreed ? official.symbol : null,
+    launchTx: agreed ? official.launchTx : null,
     minimum: agreed ? (pol?.minimum ?? null) : null,
     thresholdRaw: agreed ? thresholdRaw : null,
     features: agreed ? [...(pol?.features ?? [])] : [],
@@ -263,7 +266,7 @@ export function createTokenHost(a: TokenHostAdapters) {
   async function authorizeQuota(q: { userId: string; wallet: string; kind: keyof typeof PRO_BENEFITS; feature?: string }): Promise<GrantResult> {
     const checked = await checkGrant(q);
     if (!checked.allowed) return checked;
-    if (!(q.kind in PRO_BENEFITS)) return deny("outside-policy", checked.view);
+    if (!Object.hasOwn(PRO_BENEFITS, q.kind)) return deny("outside-policy", checked.view);
     let used: number;
     try { used = a.countUsage ? await a.countUsage({ userId: q.userId, kind: q.kind }) : NaN; } catch { used = NaN; }
     if (!Number.isSafeInteger(used) || used < 0) return deny("usage-unknown", checked.view);
@@ -282,7 +285,8 @@ export function createTokenHost(a: TokenHostAdapters) {
     const rows = q.rows.filter((r) => Number.isFinite(r.at) && r.at >= cutoff && r.at <= now())
       .sort((x, y) => x.at - y.at).slice(0, cap);
     const lines = [q.columns.map(csvCell).join(","),
-      ...rows.map((r) => q.columns.map((c) => csvCell(r.values[c])).join(","))];
+      ...rows.map((r) => q.columns.map((c) =>
+        csvCell(Object.hasOwn(r.values, c) ? r.values[c] : "")).join(","))];
     return { allowed: true, csv: lines.join("\r\n") + "\r\n", rows: rows.length };
   }
   /** Load, guard, then persist with expected-revision CAS. A lost CAS is a
@@ -300,5 +304,7 @@ export function createTokenHost(a: TokenHostAdapters) {
 export type TokenHost = ReturnType<typeof createTokenHost>;
 export { buildCsv };
 function buildCsv(columns: string[], rows: Record<string, unknown>[]): string {
-  return [columns.map(csvCell).join(","), ...rows.map((r) => columns.map((c) => csvCell(r[c])).join(","))].join("\r\n") + "\r\n";
+  // Own properties only: a column named "constructor" must not
+  // serialize Object.prototype members into the export.
+  return [columns.map(csvCell).join(","), ...rows.map((r) => columns.map((c) => csvCell(Object.hasOwn(r, c) ? r[c] : "")).join(","))].join("\r\n") + "\r\n";
 }

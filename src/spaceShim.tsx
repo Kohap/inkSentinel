@@ -19,7 +19,15 @@ export function SafeAreaTopScrim({ backgroundColor }: { backgroundColor?: string
 export function useSpaceViewer(): { you: { id: string } } | null {
   try {
     const token = window.sessionStorage.getItem("inksentinel-session");
-    return token ? { you: { id: token } } : null;
+    if (!token) return null;
+    // Change-detection fingerprint only: the raw session token must
+    // not ride around as a viewer id in props/refs/devtools.
+    let h = 0x811c9dc5;
+    for (let i = 0; i < token.length; i++) {
+      h ^= token.charCodeAt(i);
+      h = Math.imul(h, 0x01000193) >>> 0;
+    }
+    return { you: { id: `session-${h.toString(16)}` } };
   } catch {
     return null;
   }

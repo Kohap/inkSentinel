@@ -1522,6 +1522,10 @@ function esc(s: string): string {
   return s
     .replace(/\\/g, "\\\\")
     .replace(/([|[\]`])/g, "\\$1")
+    // Raw HTML in a shared report: creator text must not become
+    // markup when the Markdown is rendered somewhere unsanitized.
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
     .replace(/\s+/g, " ")
     .trim();
 }

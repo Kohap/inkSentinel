@@ -110,8 +110,20 @@ export function acceptPublicationRevision(
   if (!Number.isFinite(next.capturedAt) || next.capturedAt <= 0) return false;
   if (!prev) return true;
   if (next.capturedAt > prev.capturedAt) return true;
+  if (next.capturedAt < prev.capturedAt) return false;
+  // Same capture: the refresh publishes snapshots before meta, so
+  // fetchedAt (and with it audit counts / ETH price / scoring
+  // version) can land after the revision first appears. A newer
+  // fetchedAt is a newer publication even at the same capturedAt;
+  // ignoring it left the board serving pre-meta stats until its
+  // own interval happened to refetch.
+  const prevFetched = Number.isFinite(prev.fetchedAt) ? prev.fetchedAt! : 0;
+  const nextFetched = Number.isFinite(next.fetchedAt) ? next.fetchedAt! : 0;
+  if (nextFetched > prevFetched) return true;
+  if (nextFetched >= prevFetched && next.scoringVersion && prev.scoringVersion
+      && next.scoringVersion !== prev.scoringVersion) return true;
   // Same capture, different revision (e.g. rescore): accept once.
-  return next.capturedAt === prev.capturedAt && next.revision !== prev.revision;
+  return next.revision !== prev.revision;
 }
 
 let knownRevision: PublicationRevision | null = null;
@@ -122,6 +134,7 @@ let lastRevisionCheckMs = 0;
 export function checkPublicationRevision(
   onChange: (next: PublicationRevision) => void,
   force = false,
+  loaded: PublicationRevision | null = null,
 ): Promise<void> {
   const now = Date.now();
   if (revisionInflight) return revisionInflight;
@@ -132,12 +145,20 @@ export function checkPublicationRevision(
     .then((res) => {
       if (seq !== revisionSeq) return; // superseded check: ignore
       const next = res as PublicationRevision | null;
-      if (!acceptPublicationRevision(knownRevision, next)) return;
+      if (!next || typeof next.revision !== "string" || !next.revision) return;
+      const accepted = acceptPublicationRevision(knownRevision, next);
       const first = knownRevision === null;
-      knownRevision = next;
-      // First sighting only records the baseline; the queries that
-      // just loaded are already on (or converging to) it.
-      if (!first && next) onChange(next);
+      if (accepted) knownRevision = next;
+      // First sighting is not automatically a baseline: a board
+      // query that started before a publish can land after it, and
+      // recording the new revision without invalidating served the
+      // old board until reload/interval. Compare against what is
+      // actually loaded; that also retries on later polls while a
+      // surface is still behind (e.g. its refetch failed), instead
+      // of treating the recorded revision as converged.
+      const behindLoaded = loaded != null
+        && acceptPublicationRevision(loaded, next);
+      if (behindLoaded || (!first && accepted)) onChange(next);
     })
     .catch(() => { /* keep last good publication; next check retries */ })
     .finally(() => { revisionInflight = null; });
@@ -147,13 +168,18 @@ export function checkPublicationRevision(
 export function usePublicationSync(
   onChange: (next: PublicationRevision) => void,
   routeKey: string,
+  loaded: PublicationRevision | null = null,
 ): void {
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
+  const loadedRef = useRef(loaded);
+  loadedRef.current = loaded;
   useEffect(() => {
     const check = (force = false) => {
       if (!document.hidden) {
-        void checkPublicationRevision((next) => onChangeRef.current(next), force);
+        void checkPublicationRevision(
+          (next) => onChangeRef.current(next), force, loadedRef.current,
+        );
       }
     };
     check();
@@ -173,7 +199,9 @@ export function usePublicationSync(
   // surface after a publication cannot serve the previous one.
   useEffect(() => {
     if (!document.hidden) {
-      void checkPublicationRevision((next) => onChangeRef.current(next));
+      void checkPublicationRevision(
+        (next) => onChangeRef.current(next), false, loadedRef.current,
+      );
     }
   }, [routeKey]);
 }

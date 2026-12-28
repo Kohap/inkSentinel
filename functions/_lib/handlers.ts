@@ -367,23 +367,37 @@ async function metaMap(ctx: Ctx): Promise<Map<string, string>> {
 }
 
 async function snapshotMeta(ctx: Ctx) {
-  const health = await ctx.db.rpc<Row>("health_summary");
+  const [health, meta] = await Promise.all([
+    ctx.db.rpc<Row>("health_summary"),
+    // Meta is part of the publication identity (below); its failure
+    // must not take snapshot reads down with it.
+    metaMap(ctx).catch(() => new Map<string, string>()),
+  ]);
   const buckets = (health.buckets ?? []) as Row[];
   const latest = buckets[buckets.length - 1];
   const capturedAt = num(latest?.capturedAt);
   const bucket = num(latest?.bucket);
   const launchesTracked = num(latest?.count);
+  const fetchedAt = num(meta.get("fetchedAt"));
   return {
     hoursTracked: buckets.length,
     lastCapturedAt: capturedAt,
     launchesTracked,
     retentionDays: 14,
     // Durable publication identity shared by board/detail/monitor/
-    // radar/alerts so clients can detect a new snapshot and
+    // radar/alerts/creator so clients can detect a new snapshot and
     // invalidate silently instead of serving a stale board.
+    // fetchedAt is in the revision: refresh publishes snapshots
+    // before meta, so the capture can appear while audit counts /
+    // ETH price / scoring version are still the previous publish's.
+    // When meta lands the revision must change again, or clients
+    // that synced in the window keep pre-meta stats.
     publication: {
-      revision: capturedAt > 0 ? `pub-${bucket}-${capturedAt}-${launchesTracked}` : "",
+      revision: capturedAt > 0
+        ? `pub-${bucket}-${capturedAt}-${launchesTracked}-${fetchedAt}`
+        : "",
       capturedAt,
+      fetchedAt,
       bucket: bucket || null,
       launchesTracked,
     },
@@ -458,7 +472,9 @@ async function getBoard(ctx: Ctx, args: Args) {
     snapshotMeta(ctx).catch(() => ({
       hoursTracked: 0, lastCapturedAt: 0, launchesTracked: 0,
       retentionDays: 14,
-      publication: { revision: "", capturedAt: 0, bucket: null, launchesTracked: 0 },
+      publication: {
+        revision: "", capturedAt: 0, fetchedAt: 0, bucket: null, launchesTracked: 0,
+      },
     })),
   ]);
 
@@ -626,6 +642,7 @@ async function getLaunch(ctx: Ctx, args: Args) {
   const overlay = overlayLaunch(row, timelinePoints);
   const historyRows = siblings.filter((s) => s.address !== address).slice(0, 10);
   const historyOverlays = await overlaysFor(ctx, historyRows);
+  const snapshot = await snapshotMeta(ctx);
   return {
     launch: toLaunch(row, watchedSet, overlay),
     description: row.description,
@@ -658,7 +675,11 @@ async function getLaunch(ctx: Ctx, args: Args) {
     ),
     events: seriesEvents(timelinePoints, TIMELINE_PREFS)
       .sort((a, b) => b.at - a.at).slice(0, 30),
-    snapshot: await snapshotMeta(ctx),
+    snapshot,
+    // Same top-level publication identity board/radar carry; the
+    // indexed path previously omitted it, so detail could not be
+    // checked against the board publication at all.
+    publication: snapshot.publication,
     snapshotAt: row.fetchedAt,
     indexing: { state: "indexed" as const, chainId: 57073, contract: address },
   };
@@ -739,8 +760,10 @@ async function getMonitor(ctx: Ctx) {
     if (l.gated_buy === true) gatedCount++;
     if (l.velocity_fee === true) velocityCount++;
   }
+  const snapshot = await snapshotMeta(ctx);
   return {
-    snapshot: await snapshotMeta(ctx),
+    snapshot,
+    publication: snapshot.publication,
     comparedFrom: capturedFrom,
     comparedTo: capturedTo,
     comparison,
@@ -881,8 +904,11 @@ async function getCreator(ctx: Ctx, args: Args) {
       )
     : null;
   const times = rows.map((r) => r.launchedAt).filter((t) => t > 0);
+  const snapshot = await snapshotMeta(ctx);
   return {
     creator,
+    snapshot,
+    publication: snapshot.publication,
     snapshotAt: rows.reduce((m, r) => Math.max(m, r.fetchedAt), 0),
     stats: {
       launches: rows.length,
@@ -962,7 +988,10 @@ async function refreshLaunches(ctx: Ctx) {
   const repo = ctx.env.GITHUB_REPO;
   let outcome: "updated" | "already-current" | "failed" = "already-current";
   const repoOk = typeof repo === "string"
-    && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo);
+    && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)
+    // Dot segments would let URL normalization rewrite the GitHub
+    // API path the refresh token is sent to.
+    && !repo.split("/").some((seg) => seg === "." || seg === "..");
   if (token && repoOk && !refreshDispatchInFlight
       && Date.now() - fetchedAt * 1000 >= REFRESH_STALE_MS
       && Date.now() - lastRefreshDispatchAt >= REFRESH_DISPATCH_COOLDOWN_MS) {
@@ -1167,8 +1196,13 @@ async function getDataHealth(ctx: Ctx) {
     running: false,
     continuity: derived.continuity,
     publication: {
-      revision: latest ? `pub-${latest.bucket}-${latest.capturedAt}-${latest.count}` : "",
+      revision: latest
+        ? `pub-${latest.bucket}-${latest.capturedAt}-${latest.count}-${fetchedAt}`
+        : "",
       capturedAt: latest?.capturedAt ?? 0,
+      fetchedAt,
+      bucket: latest?.bucket ?? null,
+      launchesTracked: latest?.count ?? 0,
     },
     services: derived.services,
     coverage: {
@@ -1414,7 +1448,10 @@ async function getAccount(ctx: Ctx) {
   if (ctx.user) {
     return {
       enabled: true, state: "visitor" as const, kind: "visitor" as const,
-      name: "", email: ctx.user.email, canWrite: true, isOwner: false,
+      // Never return the synthetic privy+<hash>@inksentinel.xyz
+      // address: it is an internal account identifier (derived from
+      // the DID), not a mailbox the user owns or should share.
+      name: "", email: "Privy account", canWrite: true, isOwner: false,
       sessionInvalid: false,
     };
   }
@@ -1634,6 +1671,7 @@ async function getAlerts(ctx: Ctx) {
         priorityToday: 0, dayStartUtc,
       },
       rules: [], watched: [], snapshot,
+      publication: snapshot.publication,
     };
   }
   const user = ctx.user;
@@ -1790,9 +1828,11 @@ async function getAlerts(ctx: Ctx) {
       const points = pointsByAddress.get(address) ?? [];
       const rule = rulesByAddress.get(address);
       const live = rule && rule.deletedAt == null ? rule : undefined;
-      const candidate = points[points.length - 2];
-      const prev = candidate && points.at(-1)?.hourBucket === candidate.hourBucket + 1
-        ? candidate : undefined;
+      // Compare the last two observations whatever the bucket gap,
+      // as getMonitor/getDataHealth do; requiring adjacent buckets
+      // read as "only one comparable observation" after any missed
+      // refresh. The UI labels the pair's actual capture times.
+      const prev = points[points.length - 2];
       const curr = points[points.length - 1];
       const feeText = (bps: number | null) => bps == null
         ? "Unknown" : `${(bps / 100).toFixed(bps % 100 === 0 ? 0 : 2)}%`;
@@ -1841,6 +1881,7 @@ async function getAlerts(ctx: Ctx) {
       };
     }).sort((a, b) => a.name.localeCompare(b.name)),
     snapshot,
+    publication: snapshot.publication,
   };
 }
 
@@ -2331,6 +2372,18 @@ const RATE_LIMITS = new Map<string, { limit: number; windowMs: number }>([
   ["tokenAdminTransition", { limit: 30, windowMs: 60_000 }],
   ["deleteMyData", { limit: 5, windowMs: 60 * 60_000 }],
   ["exportMyData", { limit: 20, windowMs: 60 * 60_000 }],
+  // Heavy public reads (multi-query snapshot scans): legit clients
+  // poll about once a minute per action, so 240/min per IP per
+  // isolate stays generous for shared NATs while cutting the
+  // unauthenticated DB-amplification ceiling well below 600.
+  ["getBoard", { limit: 240, windowMs: 60_000 }],
+  ["getLaunch", { limit: 240, windowMs: 60_000 }],
+  ["getMonitor", { limit: 240, windowMs: 60_000 }],
+  ["getRadar", { limit: 240, windowMs: 60_000 }],
+  ["getCreator", { limit: 240, windowMs: 60_000 }],
+  ["getAlerts", { limit: 240, windowMs: 60_000 }],
+  ["getDataHealth", { limit: 240, windowMs: 60_000 }],
+  ["reportMarkdown", { limit: 240, windowMs: 60_000 }],
 ]);
 const WRITE_ACTIONS = new Set([
   "toggleWatch", "setWatchNote", "setAlertPrefs", "saveAlertRule",

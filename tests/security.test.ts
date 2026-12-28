@@ -7,6 +7,11 @@ import { join } from "node:path";
 import { dispatch, verifyPrivy } from "../functions/_lib/handlers";
 import { Db } from "../functions/_lib/supabase";
 import { onRequestPost } from "../functions/actions";
+import { publicLaunchConfig } from "../functions/_lib/token-launch-admin";
+import { buildCsv, unifyRegistries } from "../functions/_lib/token-host";
+import { csvCell } from "../functions/_lib/token-utility";
+import { buildReport } from "../shared/monitor";
+import { PENDING_LAUNCH_CONFIG } from "../shared/tokenLaunch";
 
 const root = join(import.meta.dir, "..");
 const env = {
@@ -255,5 +260,84 @@ describe("audit 2026-12-27 backend fixes", () => {
     const b64 = (s: string) => Buffer.from(s).toString("base64url");
     await expect(verifyPrivy(`${b64("null")}.${b64("null")}.${b64("x")}`))
       .rejects.toThrow("Invalid sign-in.");
+  });
+});
+
+describe("audit 2026-12-28 leak fixes", () => {
+  test("getAccount never returns the synthetic Privy email", async () => {
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/auth/v1/user")) {
+        return jsonResponse({
+          id: "11111111-1111-4111-8111-111111111111",
+          email: "privy+0123456789abcdef0123456789abcdef@inksentinel.xyz",
+        });
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    }) as typeof fetch;
+    const result = await dispatch(env, "getAccount",
+      { sessionToken: "aaa.bbb.ccc" }, { clientIp: "203.0.113.50" }) as { email: string };
+    expect(result.email).toBe("Privy account");
+    expect(JSON.stringify(result)).not.toContain("privy+");
+  });
+
+  test("pre-live pause does not leak candidate contract/listing", () => {
+    const ca = "0x" + "1".repeat(40);
+    const config = structuredClone(PENDING_LAUNCH_CONFIG);
+    config.state = "paused";
+    config.pauseMessage = "Paused.";
+    config.contract = ca;
+    config.listingUrl = `https://www.hookit.fun/token/${ca}`;
+    config.feeDisclosure.verification.contract = ca;
+    const pub = publicLaunchConfig({ config, audit: [], previous: null });
+    expect(pub.contract).toBeNull();
+    expect(pub.listingUrl).toBeNull();
+    expect(pub.feeDisclosure.verification.contract).toBeNull();
+    // Paused after verified live keeps the already-public identity.
+    config.verifiedLive = true;
+    const pubLive = publicLaunchConfig({ config, audit: [], previous: null });
+    expect(pubLive.contract).toBe(ca);
+  });
+
+  test("candidate symbol/launchTx stay null until registries agree", () => {
+    const view = unifyRegistries(
+      { state: "candidate", contract: "0x" + "2".repeat(40),
+        symbol: "SENT", launch_tx: "0x" + "a".repeat(64) } as never,
+      null, { enabled: false },
+    );
+    expect(view.contract).toBeNull();
+    expect(view.symbol).toBeNull();
+    expect(view.launchTx).toBeNull();
+  });
+
+  test("CSV export cannot serialize prototype members or formulas", () => {
+    expect(buildCsv(["constructor", "__proto__"], [{}]))
+      .toBe("constructor,__proto__\r\n,\r\n");
+    expect(csvCell("  =HYPERLINK(1)")).toBe("'  =HYPERLINK(1)");
+    expect(csvCell("|calc")).toBe("'|calc");
+  });
+
+  test("shared report escapes raw HTML in creator text", () => {
+    const md = buildReport({
+      name: "<img src=x onerror=alert(1)>", ticker: "X",
+      address: "0x" + "1".repeat(40), creator: "",
+      score: 50, band: "caution", coverage: "partial",
+      unknowns: [], flags: ["<script>alert(1)</script>"],
+      marketCap: 0, liquidity: 0, volume24h: 0, trades24h: 0,
+      change24h: 0, effectiveFeeBps: null, creatorLaunches: 0,
+      scoringVersion: "test", snapshotAt: 0, breakdown: [],
+      timeline: [], events: [],
+    });
+    expect(md).not.toContain("<img");
+    expect(md).not.toContain("<script>");
+    expect(md).toContain("&lt;img");
+  });
+
+  test("migration 011 revokes anon/authenticated like 004/008", () => {
+    const sql = readFileSync(
+      join(root, "supabase/migrations/202612270011_token_launch.sql"), "utf8",
+    );
+    expect(sql).toContain("revoke all on public.token_launch_config");
+    expect(sql).toContain("from anon, authenticated");
   });
 });

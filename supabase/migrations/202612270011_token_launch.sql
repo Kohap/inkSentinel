@@ -35,3 +35,10 @@ alter table public.token_launch_config enable row level security;
 alter table public.token_launch_audit enable row level security;
 -- No public policies: service-role (Pages Function) only. Public reads go
 -- through publicLaunchConfig(), which hides candidate contract/listing.
+-- Revoke explicitly too (as in 004/008): Supabase default privileges
+-- may grant anon/authenticated table access at creation, and RLS with
+-- no policies should not be the only wall.
+revoke all on public.token_launch_config, public.token_launch_audit
+  from anon, authenticated;
+grant select, insert, update on public.token_launch_config to service_role;
+grant select, insert on public.token_launch_audit to service_role;

@@ -50,7 +50,8 @@ export class Db {
     }
     const local = ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname);
     if ((parsed.protocol !== "https:" && !(local && parsed.protocol === "http:"))
-        || parsed.username || parsed.password || parsed.search || parsed.hash) {
+        || parsed.username || parsed.password || parsed.search || parsed.hash
+        || (parsed.pathname !== "" && parsed.pathname !== "/")) {
       throw new Error("Server is not configured: SUPABASE_URL must be an https origin.");
     }
     this.#base = rawBase;

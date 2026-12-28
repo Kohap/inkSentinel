@@ -206,6 +206,25 @@ async function main(): Promise<void> {
     });
   }
   await upsert("launch_snapshots", payload.snapshots, "address,hour_bucket");
+  // Same-bucket ghost rows: refresh runs twice an hour into one
+  // hour bucket, and upsert alone never removes a launch that left
+  // the feed between the :07 and :37 runs. Its snapshot row then
+  // inflated launchesTracked/publication count and read as still
+  // present in monitor/health comparisons. Delete this bucket's
+  // rows for addresses no longer published (older buckets are
+  // history and stay). Before meta, so the publication identity
+  // only lands once the count it names is true.
+  const ghost = (await selectAll(
+    env, "launch_snapshots",
+    `select=address&hour_bucket=eq.${payload.bucket}`,
+  )).map((r) => String(r.address)).filter((a) => !keep.has(a));
+  for (let i = 0; i < ghost.length; i += 100) {
+    const list = ghost.slice(i, i + 100).map((a) => `"${a}"`).join(",");
+    await fetchJson(
+      `${env.url}/rest/v1/launch_snapshots?hour_bucket=eq.${payload.bucket}&address=in.(${list})`,
+      { method: "DELETE", headers: { ...restHeaders(env), prefer: "return=minimal" } },
+    );
+  }
   await upsert("meta", Object.entries(payload.meta).map(([key, value]) => ({ key, value })), "key");
   await fetchJson(`${env.url}/rest/v1/launch_snapshots?hour_bucket=lt.${payload.bucket - 24 * 14 + 1}`, {
     method: "DELETE", headers: { ...restHeaders(env), prefer: "return=minimal" },

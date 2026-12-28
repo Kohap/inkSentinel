@@ -166,10 +166,26 @@ export function rollbackLaunch(
   };
 }
 
-/** Public projection: candidate contract/listing never leak pre-live. */
+/** Public projection: candidate contract/listing never leak pre-live.
+ *  Paused only keeps the identity when it was already verified live
+ *  (the contract is public by then); a pre-live pause must strip it
+ *  like every other non-live state. The fee disclosure's verification
+ *  identity fields are stripped on the same rule. */
 export function publicLaunchConfig(record: LaunchAdminRecord): LaunchConfig {
   const c = record.config;
   if (launchConfigErrors(c).length > 0) return structuredClone(PENDING_LAUNCH_CONFIG);
-  if (c.state === "live" || c.state === "paused") return structuredClone(c);
-  return { ...structuredClone(c), contract: null, listingUrl: null, verifiedLive: false };
+  if (c.state === "live" || (c.state === "paused" && c.verifiedLive))
+    return structuredClone(c);
+  const pub = structuredClone(c);
+  pub.contract = null;
+  pub.listingUrl = null;
+  pub.verifiedLive = false;
+  pub.feeDisclosure.verification.contract = null;
+  pub.feeDisclosure.verification.factory = null;
+  pub.feeDisclosure.verification.poolId = null;
+  pub.feeDisclosure.verification.launchTransaction = null;
+  pub.feeDisclosure.baseFee.creatorDestination = null;
+  if (pub.feeDisclosure.baseFee.creatorDestinationStatus === "verified")
+    pub.feeDisclosure.baseFee.creatorDestinationStatus = "pending";
+  return pub;
 }

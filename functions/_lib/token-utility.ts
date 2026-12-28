@@ -118,7 +118,9 @@ export function quotaAllows(kind: keyof typeof PRO_BENEFITS, used: number, eligi
 /** Neutralize spreadsheet formula injection in Pro CSV export. */
 export function csvCell(v: unknown): string {
   let s = String(v ?? "");
-  if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+  // Leading whitespace/control chars are trimmed by some sheet
+  // apps before formula parsing, so check past them too.
+  if (/^[\s\u0000-\u001f]*[=+\-@|%]/.test(s)) s = "'" + s;
   return /[",\n]/.test(s) ? '"' + s.replaceAll('"', '""') + '"' : s;
 }
 /** Grant valid only inside lifetime, same revision, not paused; timeout never extends. */
