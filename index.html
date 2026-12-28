@@ -18,6 +18,7 @@
     <meta property="og:title" content="InkSentinel: Check a Hookit launch on Ink" />
     <meta property="og:description" content="Inspect liquidity, fees and creator history. See what affects the score and what is still unknown." />
     <meta property="og:image" content="https://inksentinel.xyz/og.png" />
+    <meta property="og:image:secure_url" content="https://inksentinel.xyz/og.png" />
     <meta property="og:image:type" content="image/png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
@@ -33,6 +34,7 @@
     <meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1" />
     <meta name="application-name" content="InkSentinel" />
     <meta name="referrer" content="strict-origin-when-cross-origin" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/site.webmanifest" />
     <link rel="dns-prefetch" href="https://auth.privy.io" />
     <link rel="canonical" href="https://inksentinel.xyz/" />
@@ -69,14 +71,32 @@
     <script src="/src/main.tsx" type="module"></script>
   </head>
   <body>
-    <div
-      data-generated-space-root=""
-    ></div>
-    <noscript>
-      <main>
-        <h1>InkSentinel: Hookit launch risk scanner on Ink</h1>
-        <p>Check a Hookit launch on Ink: liquidity, effective fees, reported hook settings, creator history and assessment coverage. Published weights, no paid scores. JavaScript is required to run the scanner.</p>
+    <!-- Static landing copy for crawlers and first paint. React replaces
+         this on mount (createRoot render, no hydration); it mirrors the
+         live hero wording, no separate crawler-only claims. -->
+    <div data-generated-space-root="">
+      <main style="font-family:system-ui,-apple-system,'Segoe UI',sans-serif;max-width:44rem;margin:0 auto;padding:3rem 1.25rem;color:#171221">
+        <p style="font-weight:700">InkSentinel</p>
+        <h1>Look inside a Hookit launch.</h1>
+        <p>One ticker can hide several contracts. Scan the contract, check liquidity, fees and creator history on Ink, and see what moved the risk score.</p>
+        <p>InkSentinel is a Hookit launch risk scanner on Ink chain. Every launch is scored 0 to 100 with published weights, and coverage sits beside every score so you see what was checked and what was not. No paid scores, ever: nobody can pay to raise a score, remove a flag, or hide a launch.</p>
+        <ul>
+          <li>Scanner: tracked Hookit launches with liquidity, effective fees, reported hook settings and creator history.</li>
+          <li>Hook Monitor and Sentinel Radar: hook and fee changes and new launches as they are indexed.</li>
+          <li>Methodology: the published scoring weights and what each factor means.</li>
+          <li>Token: the planned InkSentinel token, hold for Pro, burn by choice. No official contract has been published yet.</li>
+        </ul>
+        <p>Free. No wallet required to scan. Check the contract, not just the ticker.</p>
+        <nav>
+          <a href="/#scanner">Scanner</a> ·
+          <a href="/#monitor">Monitor</a> ·
+          <a href="/#methodology">Methodology</a> ·
+          <a href="/#token">Token</a>
+        </nav>
       </main>
+    </div>
+    <noscript>
+      <p style="font-family:system-ui,sans-serif;text-align:center">JavaScript is required to run the InkSentinel scanner.</p>
     </noscript>
   </body>
 </html>
