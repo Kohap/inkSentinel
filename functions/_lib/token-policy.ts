@@ -2,7 +2,7 @@
 // Proposal values are separate from the active launch record: nothing here
 // approves, enables, or transacts. Ported from token-kit policy.mjs/Pricing.md.
 export const TOKEN_PROPOSAL = Object.freeze({
-  initialSupplyTokens: "1000000000", devBuyTokens: "0", extraHookTaxBps: 200,
+  initialSupplyTokens: "1000000000", devBuyTokens: "0", extraHookTaxBps: 0,
   proHoldTokens: "25000", burnTokensPerReport: "250", creditsPerBurn: 1,
   reviewDays: 30, noticeDays: 7, holdTargetUsdCents: 2500,
   burnTargetUsdCents: 25, reduceOnly: true, autoApply: false,
@@ -45,12 +45,12 @@ export function checkPolicyBalance(balanceBase: bigint, decimals: number, rate: 
   };
 }
 /** Genesis mismatch stops activation: Hookit Factory v3 plan is exactly 1B
- * whole tokens, 0% team, zero dev buy, 2% (200 bps) hook tax. */
+ * whole tokens, 0% team, zero dev buy, zero optional hook tax. */
 export function genesisMatchesProposal(q: {
   supplyWholeTokens: bigint; teamBps: number; devBuyWholeTokens: bigint; extraHookTaxBps: number;
 }): boolean {
   return q.supplyWholeTokens === INITIAL_SUPPLY && q.teamBps === 0 &&
-    q.devBuyWholeTokens === 0n && q.extraHookTaxBps === 200;
+    q.devBuyWholeTokens === 0n && q.extraHookTaxBps === 0;
 }
 /** 30-day reduce-only review proposal. Inputs must be 30 complete UTC days
  * of daily TWAP USD x genesis supply, rounded up, quality-gated upstream.

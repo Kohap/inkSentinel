@@ -50,7 +50,7 @@ export const PENDING_LAUNCH_CONFIG: LaunchConfig = {
   chainId: 57073,
   planned: {
     supply: "1,000,000,000", teamAllocation: "0%", developerPreBuy: "0%",
-    additionalHookTax: "2%", network: "Ink", launchPlatform: "Hookit",
+    additionalHookTax: "0%", network: "Ink", launchPlatform: "Hookit",
     proHold: "25,000", burnPerReport: "250", firstReportMinimum: "25,250",
   },
 };
