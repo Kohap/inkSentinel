@@ -108,7 +108,7 @@ describe("server-only identity", () => {
     expect(read("src/tokenPage.tsx")).toContain('className="tp-count-date"');
     expect(read("src/InkShell.css")).not.toContain("color-mix(in srgb,var(--header-bg) 94%");
     expect(read("src/InkShell.tsx"))
-      .toContain('launchStatus === "loading" ? "Coming soon"');
+      .toContain('launchStatus === "loading" ? "Loading"');
     expect(read("src/tokenPage.tsx")).toContain("not 30 days of Pro");
     expect(read("src/tokenStatus.tsx")).toContain("not 30 days of Pro");
   });

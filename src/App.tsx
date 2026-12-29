@@ -1750,13 +1750,13 @@ function TokenPage({ onScan, section }: { onScan: () => void; section?: string }
           <p>
             {display.gates.pro || display.gates.burns || display.gates.monthlyFallback
               ? "Only the token utility gates shown as active above are approved."
-              : "No token economics are active or approved."}{" "}
-            {feeDisclosureSummary(config.feeDisclosure)} Liquidity ownership
-            will be disclosed separately.
-            If a token is ever verified and approved, its exact contract,
-            distribution and affiliation will be published here first, and
-            it will be scored by the same published rules as every other
-            launch.
+              : display.state === "live"
+                ? "The token is live; Pro and Advanced Mode gates are not active yet."
+                : "No token economics are active or approved."}{" "}
+            {feeDisclosureSummary(config.feeDisclosure)}{" "}
+            {display.state === "live"
+              ? "Liquidity sits in the Hookit pool. The verified contract and affiliation are published above, and the token is scored by the same published rules as every other launch."
+              : "Liquidity ownership will be disclosed separately. If a token is ever verified and approved, its exact contract, distribution and affiliation will be published here first, and it will be scored by the same published rules as every other launch."}
           </p>
         </div>
       </Panel>
@@ -1913,7 +1913,7 @@ function LegalPage({ kind, onScan }: { kind: "privacy" | "terms"; onScan: () => 
   ] : [
     ["What InkSentinel is", "A triage signal built from public Hookit data: a 0–100 descriptive risk index with published weights, Hookit-reported settings, illustrative depth comparisons and creator history. It is not financial advice, not a safety guarantee, not a probability of loss, and not an audit."],
     ["No paid scores", "Nobody can pay to raise a score, remove a flag, or hide a launch. A project badge, if offered, verifies identity only and never changes the score."],
-    ["Token status", "The planned utility token of InkSentinel is not launched yet and has no contract address. Anyone selling a token claiming to be ours today is not us, and any contract address in replies or DMs should be ignored. Thresholds and prices will be published before anyone pays anything."],
+    ["Token status", "The utility token of InkSentinel is live on Ink. The only official contract is the one published on the token page; ignore any contract address in replies or DMs. Pro and Advanced Mode are not active yet, and holding or burning never changes any risk score."],
     ["Your responsibility", "Verify contracts on the Ink explorer, check liquidity and holders yourself, and never risk money you cannot lose. Scores can be wrong, stale between refreshes, or blind to holder concentration and insider wallets. Depth comparisons are not quotes and do not prove a sale will fill."],
     ["Data accuracy", "Figures come from Hookit's public API and Ink chain data. Verify contracts and liquidity yourself before acting."],
   ];
@@ -2031,7 +2031,7 @@ const PAGE_DESCRIPTIONS: Record<Page, string> = {
   alerts: "Watch Hookit launches on Ink for risk, liquidity, fee and hook-setting changes between hourly snapshots.",
   monitor: "Track Hookit hook settings, fee changes and launch activity on Ink with Sentinel Radar.",
   methodology: "How InkSentinel scores Hookit launches on Ink: published weights, coverage rules and what the score cannot prove.",
-  token: "The planned utility token of InkSentinel. No official contract has been published yet. Ignore any contract address in replies or DMs.",
+  token: "The InkSentinel utility token is live on Ink. Verify the official contract here. Ignore any contract address in replies or DMs.",
   privacy: "InkSentinel privacy policy: what account, watchlist, alert and report data is stored, and how to export or delete it.",
   terms: "InkSentinel terms of use for the Hookit launch risk scanner on Ink.",
   notfound: "That page does not exist on InkSentinel. Check a Hookit launch on Ink from the overview or scanner.",

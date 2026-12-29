@@ -32,14 +32,13 @@ describe("sentinel pro panel states", () => {
     expect(pro).toContain('state = "pending-launch"');
   });
 
-  test("pending launch carries the exact free-scanner / no-token copy", () => {
-    expect(pro).toContain("Pending launch");
-    expect(pro).toContain("Sentinel Pro is not live yet");
-    expect(pro).toContain(
-      "The scanner is free, and no official token has launched.",
-    );
-    expect(pro).toContain("every existing scanner feature");
-    expect(pro).toContain("Ignore any contract address claiming to be official");
+  test("pro not active carries free-scanner / live-token copy", () => {
+    expect(pro).toContain("Not active yet");
+    expect(pro).toContain("Sentinel Pro is not active yet");
+    expect(pro).toContain("The token is live, but Sentinel Pro is");
+    expect(pro).toContain("existing scanner feature stays free");
+    expect(pro).toContain("ignore addresses in replies or DMs");
+    expect(pro).not.toContain("no official token has launched");
   });
 
   test("each remaining state has its own badge, heading and body copy", () => {

@@ -2434,7 +2434,7 @@ async function getSentinelPro(ctx: Ctx) {
     benefits: PRO_BENEFITS, isAdmin: !!ctx.user && admins.includes(ctx.user.id),
     copy: view.contract
       ? "The scanner is free. Verify the official contract here before acting."
-      : "The scanner is free. The planned utility token of InkSentinel has not launched. No official contract has been published. Ignore any contract address in replies or DMs.",
+      : "The scanner is free. The token is live; verify the official contract on the token page before acting. Ignore any contract address in replies or DMs. Sentinel Pro is not active yet.",
     alertOutboxEnabled: alertOutboxEnabled(ctx.env as Record<string, unknown>),
   };
 }

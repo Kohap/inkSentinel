@@ -163,8 +163,12 @@ export function TokenUtilityCopy({ config, display }: {
         rules, with affiliation disclosed.
         {display.gates.pro || display.gates.burns || display.gates.monthlyFallback
           ? " Only the utility gates marked active above are open."
-          : " Token utility stays off while fee verification is pending."}{" "}
-        No additional hook tax is planned; the Hookit base fee applies
+          : display.state === "live"
+            ? " The token is live; utility gates stay off until each is implemented, tested and approved."
+            : " Token utility stays off while fee verification is pending."}{" "}
+        {config.feeDisclosure.status === "verified"
+          ? "No additional hook tax is charged"
+          : "No additional hook tax is planned"}; the Hookit base fee applies
         to swaps only, never to holdings, scans or report burns.
       </p>
     </div>
@@ -360,7 +364,7 @@ export function TokenFooterGroup({ onSeeUtility }: {
                   : "Not published yet. No contract address exists to copy."}
             </dd>
           </div>
-          <div><dt>Allocation</dt><dd>{allocationCopy(config)}. Liquidity ownership will be disclosed separately before launch.</dd></div>
+          <div><dt>Allocation</dt><dd>{allocationCopy(config)}.{display.state === "live" ? " Liquidity sits in the Hookit pool." : " Liquidity ownership will be disclosed separately before launch."}</dd></div>
           <div><dt>Fees</dt><dd>{feeDisclosureSummary(config.feeDisclosure)}</dd></div>
         </dl>
         <p className="tk-footer-links">

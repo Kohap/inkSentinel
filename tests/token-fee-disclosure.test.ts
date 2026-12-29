@@ -97,7 +97,7 @@ describe("planned disclosure terms", () => {
       "No additional hook tax planned: 0% on buys and 0% on sells (0 bps each)",
       "1% base fee applies separately",
       "1% per swap before gas, price impact and any temporary anti-snipe charge",
-      "creator share of the base fee is 60% of it (0.6% of swap volume)",
+      "split 60% creator / 10% $HKT / 30% protocol", "creator share is 0.6% of swap volume",
       "Factory v3 FeeEscrow route, pending verification"])
       expect(summary).toContain(s);
     const lines = feeDisclosureLines(PLANNED_FEE_DISCLOSURE).join("\n");

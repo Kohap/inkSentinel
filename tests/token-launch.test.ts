@@ -231,7 +231,7 @@ describe("placement and copy", () => {
   test("header Token nav label is config-driven; #token route kept", () => {
     expect(shell).toContain('["token", "Token"]');
     expect(shell).toContain("launchDisplay.headerLabel");
-    expect(shell).toContain('launchStatus === "loading" ? "Coming soon"');
+    expect(shell).toContain('launchStatus === "loading" ? "Loading"');
     expect(app).toContain('route.page === "token"');
   });
 
@@ -253,8 +253,8 @@ describe("placement and copy", () => {
     // Owner removed tax 2026-12-28: 0% hook tax planned.
     expect(PENDING_LAUNCH_CONFIG.planned.additionalHookTax).toBe("0%");
     expect(SCHEDULED_LAUNCH_CONFIG.planned.additionalHookTax).toBe("0%");
-    expect(page).toContain("0% hook tax planned");
-    expect(page).toContain("hook tax, disclosed before launch");
+    expect(page).toContain("No additional hook tax is charged");
+    expect(page).toContain("checked against the live launch");
     expect(page).not.toContain("zero optional hook tax");
     expect(app).toContain("feeDisclosureSummary(launchConfig.feeDisclosure)");
     expect(app).toContain("feeDisclosureSummary(config.feeDisclosure)");

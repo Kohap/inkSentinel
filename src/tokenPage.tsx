@@ -114,7 +114,7 @@ export function TokenHero({ config, serverNow, loading, onExplore }: {
     copyTimer.current = window.setTimeout(() => setCopyState("idle"), 4000);
   };
   return (
-    <section className="tp-hero" aria-label={`${tokenDisplayLabel(config)}, the planned utility token of InkSentinel`}>
+    <section className="tp-hero" aria-label={`${tokenDisplayLabel(config)}, the utility token of InkSentinel`}>
       <div className="tp-hero-art" aria-hidden="true">
         <HeroMotion pulseKey={0} />
       </div>
@@ -192,7 +192,7 @@ export function TokenHero({ config, serverNow, loading, onExplore }: {
         )}
       </div>
       <div className="tp-facts-wrap" id="tokenomics">
-        <dl className="tp-facts" aria-label="Planned token configuration">
+        <dl className="tp-facts" aria-label={config.feeDisclosure.status === "verified" ? "Verified token configuration" : "Planned token configuration"}>
           {PLANNED_FACTS.map(([label, get]) => (
             <div key={label}><dt>{label}</dt><dd>{get(config)}</dd></div>
           ))}
@@ -242,7 +242,7 @@ export function TokenUtilitySections({ config, serverNow }: {
       body: `${live ? "" : "Planned · "}Burn ${config.planned.burnPerReport} ${tokenUnit(config)} for one Advanced report credit (not 30 days of Pro). Voluntarily burn ${config.planned.burnPerReport} ${tokenUnit(config)} for one ` +
         "advanced investigation report credit. You must retain at least " +
         `${config.planned.proHold} tokens after burning, so the first ` +
-        `report needs ${config.planned.firstReportMinimum} ${tokenUnit(config)} before burning ${config.planned.burnPerReport} to keep ${config.planned.proHold} for Pro, at launch ` +
+        `report needs ${config.planned.firstReportMinimum} ${tokenUnit(config)} before burning ${config.planned.burnPerReport} to keep ${config.planned.proHold} for Pro, at the proposed ` +
         "pricing. Reopening a saved report is free. When the monthly " +
         "fallback is enabled instead of burns, eligible Pro users get one " +
         "included Advanced report every 30 days for eligible Pro users, with no charge and no " +
@@ -260,8 +260,9 @@ export function TokenUtilitySections({ config, serverNow }: {
           : live
             ? "Utility is launching in phases: the read-only Pro eligibility checker below is live. Pro features and burns open only after independent testing, and holding never requires a spending approval."
             : "Future functionality is planned until implemented and verified."}{" "}
-        No
-        additional hook tax is planned; the Hookit base fee applies to
+        {config.feeDisclosure.status === "verified"
+          ? "No additional hook tax is charged"
+          : "No additional hook tax is planned"}; the Hookit base fee applies to
         swaps only, never to holdings, scans or report burns. Adaptive pricing reviews may only reduce the Pro
         minimum and burn amount, with owner approval and seven days of
         public notice.
@@ -350,7 +351,7 @@ export function TokenTransparency() {
     "No paid risk scores",
     "No mandatory staking",
     "No automatic token spending",
-    `${formatBps(d.hookTax.buyBps)} ${d.status === "verified" ? "verified" : "planned"} hook tax, disclosed before launch`,
+    `${formatBps(d.hookTax.buyBps)} ${d.status === "verified" ? "verified" : "planned"} hook tax${d.status === "verified" ? ", checked against the live launch" : ", disclosed before launch"}`,
     "Independent creator fee disclosure",
     `No additional hook tax (${formatBps(d.hookTax.buyBps)} buys, ${formatBps(d.hookTax.sellBps)} sells); Hookit's ${formatBps(d.baseFee.bps)} base fee applies separately`,
     "No hook-tax recipients or split: not applicable at a zero rate",
@@ -370,8 +371,9 @@ export function TokenTransparency() {
         Holding or burning tokens never influences a project's risk score,
         position, warning or evidence. {tokenDisplayName(config)}, InkSentinel's own token,
         is scored under the same published rules with affiliation disclosed,
-        using its observed fees like any other launch. Liquidity ownership
-        is disclosed separately before launch. No distribution percentages,
+        using its observed fees like any other launch. Liquidity sits in
+        the Hookit pool; any separate liquidity-ownership disclosure will
+        be published here when verified. No distribution percentages,
         valuations, holder counts or burned figures are shown until they
         are verified.
       </p>

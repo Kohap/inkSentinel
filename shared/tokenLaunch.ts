@@ -249,24 +249,29 @@ export function feeReconciliation(d: FeeDisclosure, quoteBasis = 100) {
 
 /** Concise breakdown for beside the purchase action and in the footer. */
 export function feeDisclosureSummary(d: FeeDisclosure): string {
-  return `${formatBps(d.teamAllocationBps)} team allocation planned · No developer pre-buy · ` +
-    `No additional hook tax planned: ${formatBps(d.hookTax.buyBps)} on buys and ` +
+  const verified = d.status === "verified";
+  return `${formatBps(d.teamAllocationBps)} team allocation ${verified ? "verified" : "planned"} · No developer pre-buy · ` +
+    `No additional hook tax${verified ? "" : " planned"}: ${formatBps(d.hookTax.buyBps)} on buys and ` +
     `${formatBps(d.hookTax.sellBps)} on sells (${d.hookTax.buyBps} bps each). ` +
-    `Hookit's ${formatBps(d.baseFee.bps)} base fee applies separately: ` +
+    `Hookit's ${formatBps(d.baseFee.bps)} base fee applies separately, split ` +
+    `${formatBps(d.baseFee.documentedSplitBps.creator)} creator / ` +
+    `${formatBps(d.baseFee.documentedSplitBps.hkt)} $HKT / ` +
+    `${formatBps(d.baseFee.documentedSplitBps.protocol)} protocol: ` +
     `${formatBps(d.totalBeforeOtherChargesBps.buy)} per swap before gas, price impact ` +
-    `and any temporary anti-snipe charge. The creator share of the base fee is ` +
-    `${formatBps(d.baseFee.documentedSplitBps.creator)} of it ` +
-    `(${formatBps(d.baseFee.bps * d.baseFee.documentedSplitBps.creator / 10_000)} of swap volume), ` +
-    `via the documented Factory v3 FeeEscrow route, pending verification.`;
+    `and any temporary anti-snipe charge. The creator share is ` +
+    `${formatBps(d.baseFee.bps * d.baseFee.documentedSplitBps.creator / 10_000)} of swap volume, ` +
+    (verified && d.baseFee.creatorDestination
+      ? `paid via ${d.baseFee.creatorDestination}.`
+      : `via the documented Factory v3 FeeEscrow route, pending verification.`);
 }
 
 /** Full disclosure lines for tokenomics / transparency / accessible text. */
 export function feeDisclosureLines(d: FeeDisclosure): string[] {
   const ill = feeReconciliation(d, d.illustrative.quoteBasis);
   const lines = [
-    `${formatBps(d.teamAllocationBps)} planned team allocation. No developer pre-buy. ` +
+    `${formatBps(d.teamAllocationBps)} ${d.status === "verified" ? "verified" : "planned"} team allocation. No developer pre-buy. ` +
       `Zero allocation does not mean no creator compensation: fees can produce creator revenue.`,
-    `No additional hook tax is planned: ${formatBps(d.hookTax.buyBps)} (${d.hookTax.buyBps} bps) ` +
+    `No additional hook tax${d.status === "verified" ? " is charged" : " is planned"}: ${formatBps(d.hookTax.buyBps)} (${d.hookTax.buyBps} bps) ` +
       `on buys and ${formatBps(d.hookTax.sellBps)} (${d.hookTax.sellBps} bps) on sells. ` +
       `There is no hook-tax charge on transfers, scans, holdings or report burns.`,
     `Hookit's base fee of ${formatBps(d.baseFee.bps)} applies separately on every swap ` +

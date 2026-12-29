@@ -42,7 +42,7 @@ describe("token frontend fixes", () => {
     expect(pageCss).not.toContain(".tp-soon");
     // Pill label derives from launch state; loading shows Coming
     // soon instead of flashing Unavailable on first paint.
-    expect(shell).toContain('launchStatus === "loading" ? "Coming soon"');
+    expect(shell).toContain('launchStatus === "loading" ? "Loading"');
     expect(shell).toContain("launchDisplay.headerLabel");
     // Phones: the normal mobile menu shows Token / Coming soon
     // (owner screenshot 2026-12-28: it was missing from the menu).

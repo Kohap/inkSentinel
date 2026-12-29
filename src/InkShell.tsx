@@ -207,7 +207,7 @@ export function InkHeader({ current, go, account }: { current: Route; go: Naviga
                 e.preventDefault(); visit("token");
               }
             }}>
-            Token <span className="is-soon">{launchStatus === "loading" ? "Coming soon" : launchDisplay.headerLabel}</span>
+            Token <span className="is-soon">{launchStatus === "loading" ? "Loading" : launchDisplay.headerLabel}</span>
           </a>
         ) : (
           <Link key={to} to={to} label={label} go={visit} current={current} />

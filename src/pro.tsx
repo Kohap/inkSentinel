@@ -6,7 +6,7 @@
 // no secrets, and never asks a wallet to sign or send anything.
 //
 // Safe default: with no props the panel renders the pending-launch state,
-// because no official token has launched. There is deliberately no token
+// because Sentinel Pro is not active yet. There is deliberately no token
 // contract address, threshold, or ticker anywhere in this file; the host
 // supplies display labels (minimumLabel / walletLabel) only after the
 // server has an approved, verified policy to describe.
@@ -59,7 +59,7 @@ interface StateCopy {
 }
 
 const STATE_COPY: Record<SentinelProState, StateCopy> = {
-  "pending-launch": { badge: "Pending launch", heading: "Sentinel Pro is not live yet", icon: Clock },
+  "pending-launch": { badge: "Not active yet", heading: "Sentinel Pro is not active yet", icon: Clock },
   "wallet-required": { badge: "Wallet required", heading: "Link a wallet to check eligibility", icon: Wallet },
   checking: { badge: "Checking", heading: "Checking eligibility", icon: Loader2 },
   eligible: { badge: "Eligible", heading: "You meet the minimum", icon: Check },
@@ -78,10 +78,10 @@ function stateBody(
   switch (state) {
     case "pending-launch":
       return (
-        "The scanner is free, and no official token has launched. " +
-        "No wallet check is needed, and every existing scanner feature " +
-        "stays free. Ignore any contract address claiming to be official " +
-        "until it is verified and approved here."
+        "The scanner is free. The token is live, but Sentinel Pro is " +
+        "not active yet, so no wallet check is needed and every " +
+        "existing scanner feature stays free. Verify the official " +
+        "contract on the token page; ignore addresses in replies or DMs."
       );
     case "wallet-required":
       return (
