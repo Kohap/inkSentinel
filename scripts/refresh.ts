@@ -25,17 +25,42 @@ function argValue(flag: string): string | null {
 }
 
 async function fetchJson(url: string, init: RequestInit = {}): Promise<unknown> {
-  const res = await fetch(url, {
-    ...init,
-    signal: AbortSignal.timeout(60_000),
-    headers: { accept: "application/json", ...(init.headers ?? {}) },
-  });
-  if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    throw new Error(`${url} answered ${res.status}: ${body.slice(0, 300)}`);
+  // Transient upstream/database failures (network, timeout, 429, 5xx)
+  // retry with backoff: one blip must not fail the whole refresh and
+  // leave the board stale until the next slot. Every write through
+  // here is idempotent (merge-duplicates upsert or delete), so a
+  // retry after an ambiguous failure cannot duplicate rows.
+  // Non-transient 4xx fails immediately.
+  let lastError: unknown = null;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const res = await fetch(url, {
+        ...init,
+        signal: AbortSignal.timeout(60_000),
+        headers: { accept: "application/json", ...(init.headers ?? {}) },
+      });
+      if (!res.ok) {
+        const body = await res.text().catch(() => "");
+        const error = new Error(`${url} answered ${res.status}: ${body.slice(0, 300)}`);
+        if (res.status !== 429 && res.status < 500) throw error;
+        lastError = error;
+      } else {
+        const text = await res.text();
+        return text ? JSON.parse(text) : null;
+      }
+    } catch (error) {
+      if (error instanceof Error && / answered 4\d\d:/.test(error.message)
+          && !/ answered 429:/.test(error.message)) throw error;
+      lastError = error;
+    }
+    if (attempt < 3) {
+      console.error(
+        `fetch attempt ${attempt} failed (${lastError instanceof Error ? lastError.message : String(lastError)}); retrying`,
+      );
+      await new Promise((resolve) => setTimeout(resolve, attempt * 3000));
+    }
   }
-  const text = await res.text();
-  return text ? JSON.parse(text) : null;
+  throw lastError instanceof Error ? lastError : new Error(String(lastError));
 }
 
 interface SupabaseEnv { url: string; serviceKey: string }
