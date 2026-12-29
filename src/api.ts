@@ -89,7 +89,7 @@ type ActionName =
   | "getDataHealth" | "getPublicationRevision" | "getCreator" | "reportMarkdown" | "saveReport"
   | "listReports" | "getReport" | "deleteReport"
   | "signOut" | "privyLogin" | "getAccount" | "setAccountsEnabled"
-  | "exportMyData" | "deleteMyData" | "getTokenLogos" | "getSentinelPro" | "tokenAdminTransition" | "getTokenLaunch" | "tokenLaunchAdmin";
+  | "exportMyData" | "deleteMyData" | "getTokenLogos" | "getSentinelPro" | "checkProEligibility" | "tokenAdminTransition" | "getTokenLaunch" | "tokenLaunchAdmin";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type ActionClient = Record<ActionName, (args?: Record<string, unknown>, signal?: AbortSignal) => Promise<any>>;
 export const api: ActionClient = new Proxy(

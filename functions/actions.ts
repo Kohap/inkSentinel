@@ -24,6 +24,8 @@ const SAFE_ERROR_PREFIXES = [
   "Sign in to use",
   "Not authorized",
   "Enter a valid EVM contract address",
+  "Enter a valid EVM wallet address",
+  "Eligibility check unavailable",
   "Invalid sign-in",
   "Account setup failed",
   "Account deletion failed",

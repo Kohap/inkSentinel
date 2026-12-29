@@ -15,6 +15,7 @@ import {
 export { useLaunchSync } from "./launchSync";
 import { useLaunchSync } from "./launchSync";
 import { HeroMotion } from "./motion";
+import { api } from "./api";
 import "./tokenPage.css";
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -211,10 +212,13 @@ export function TokenUtilitySections({ config, serverNow }: {
   config: LaunchConfig; serverNow?: number | null;
 }) {
   const display = deriveLaunchDisplay(config, serverNow ?? null);
+  const live = display.state === "live";
   const proTag = display.gates.pro ? "Active"
+    : live ? "Eligibility checker live"
     : display.state === "paused" ? "Paused" : "Planned";
   const advTag = display.gates.burns || display.gates.monthlyFallback
-    ? "Active" : display.state === "paused" ? "Paused" : "Planned";
+    ? "Active" : live ? "Burns not open yet"
+    : display.state === "paused" ? "Paused" : "Planned";
   const tiers = [
     {
       name: "Free access", tag: "Live today",
@@ -226,7 +230,7 @@ export function TokenUtilitySections({ config, serverNow }: {
     },
     {
       name: "InkSentinel Pro", tag: proTag,
-      body: `Planned · Hold ${config.planned.proHold} ${tokenUnit(config)} for InkSentinel Pro to unlock additional ` +
+      body: `${live ? "" : "Planned · "}Hold ${config.planned.proHold} ${tokenUnit(config)} for InkSentinel Pro to unlock additional ` +
         "workspace features, advanced alerts, saved radar filters and " +
         "expanded research tools. Tokens stay in your wallet: no lockup, " +
         "no staking, no spending approval, no transfer.",
@@ -235,7 +239,7 @@ export function TokenUtilitySections({ config, serverNow }: {
     },
     {
       name: "InkSentinel Advanced Mode", tag: advTag,
-      body: `Planned · Burn ${config.planned.burnPerReport} ${tokenUnit(config)} for one Advanced report credit (not 30 days of Pro). Voluntarily burn ${config.planned.burnPerReport} ${tokenUnit(config)} for one ` +
+      body: `${live ? "" : "Planned · "}Burn ${config.planned.burnPerReport} ${tokenUnit(config)} for one Advanced report credit (not 30 days of Pro). Voluntarily burn ${config.planned.burnPerReport} ${tokenUnit(config)} for one ` +
         "advanced investigation report credit. You must retain at least " +
         `${config.planned.proHold} tokens after burning, so the first ` +
         `report needs ${config.planned.firstReportMinimum} ${tokenUnit(config)} before burning ${config.planned.burnPerReport} to keep ${config.planned.proHold} for Pro, at launch ` +
@@ -253,7 +257,9 @@ export function TokenUtilitySections({ config, serverNow }: {
       <p className="tp-section-sub">
         {display.gates.pro || display.gates.burns || display.gates.monthlyFallback
           ? "Only the utility gates marked active are open; the rest stays planned until implemented and verified."
-          : "Future functionality is planned until implemented and verified. Token utility stays off while fee verification is pending."}{" "}
+          : live
+            ? "Utility is launching in phases: the read-only Pro eligibility checker below is live. Pro features and burns open only after independent testing, and holding never requires a spending approval."
+            : "Future functionality is planned until implemented and verified."}{" "}
         No
         additional hook tax is planned; the Hookit base fee applies to
         swaps only, never to holdings, scans or report burns. Adaptive pricing reviews may only reduce the Pro
@@ -273,7 +279,63 @@ export function TokenUtilitySections({ config, serverNow }: {
           </article>
         ))}
       </div>
+      {live && config.contract && <ProEligibilityChecker unit={tokenUnit(config)} />}
     </section>
+  );
+}
+
+/** Read-only balance checker: paste any wallet, no signature, no
+ *  transaction, nothing granted. Pro features and burns stay gated
+ *  until independently tested. */
+function ProEligibilityChecker({ unit }: { unit: string }) {
+  const [wallet, setWallet] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<null | {
+    balance: string; proEligible: boolean; burnReady: boolean;
+    shortfallForPro: string; shortfallForBurn: string; block: number;
+  }>(null);
+  const [error, setError] = useState("");
+  const check = async () => {
+    setBusy(true); setError(""); setResult(null);
+    try {
+      setResult(await api.checkProEligibility({ wallet: wallet.trim() }));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Check failed. Try again.");
+    } finally { setBusy(false); }
+  };
+  return (
+    <div className="tp-checker">
+      <h3>Check Pro eligibility</h3>
+      <p>
+        Read-only. Paste a wallet to see its {unit} balance against the
+        25,000 Pro minimum and the 25,250 needed before a first 250
+        report burn. No signature or transaction is requested, and this
+        check grants nothing by itself.
+      </p>
+      <div className="tp-checker-row">
+        <label className="sr-only" htmlFor="pro-wallet">Wallet address</label>
+        <input id="pro-wallet" value={wallet} spellCheck={false}
+          autoComplete="off" placeholder="0x wallet address"
+          onChange={(e) => setWallet(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter" && !busy) void check(); }} />
+        <button type="button" className="tp-btn tp-btn-primary"
+          disabled={busy || wallet.trim().length < 42} onClick={() => void check()}>
+          {busy ? "Checking…" : "Check balance"}
+        </button>
+      </div>
+      {error && <p role="alert">{error}</p>}
+      {result && (
+        <p role="status">
+          Balance {result.balance} {unit} at Ink block {result.block}.{" "}
+          {result.proEligible
+            ? "Meets the 25,000 Pro minimum."
+            : `Below Pro by ${result.shortfallForPro} ${unit}.`}{" "}
+          {result.burnReady
+            ? "Also covers a first 250 burn while retaining Pro, once burns open."
+            : `Needs ${result.shortfallForBurn} more ${unit} to burn 250 and retain Pro.`}
+        </p>
+      )}
+    </div>
   );
 }
 

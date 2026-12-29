@@ -34,6 +34,8 @@ import {
   rollbackLaunch, type LaunchAdminRecord, type LaunchPatch,
 } from "./token-launch-admin";
 import { PENDING_LAUNCH_CONFIG } from "../../shared/tokenLaunch";
+import { INK_RPC, INK_RPC_SECONDARY } from "../../shared/radar";
+import { evaluateProBalance, parseWallet } from "./pro-eligibility";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Row = Record<string, any>;
@@ -2370,6 +2372,53 @@ async function tokenLaunchAdmin(ctx: Ctx, args: Args) {
   };
 }
 
+
+// --------------------------------------- pro eligibility (read-only)
+/** Utility phase 1: public read-only balance check against the
+ *  verified live contract. Grants nothing, asks for no signature,
+ *  and cannot open Pro/burn gates. Unknown RPC state = error,
+ *  never a guessed balance. */
+async function checkProEligibility(ctx: Ctx, args: Args) {
+  const wallet = parseWallet(args.wallet);
+  if (!wallet) throw new Error("Enter a valid EVM wallet address.");
+  const record = await loadLaunchRecord(ctx);
+  const config = publicLaunchConfig(record);
+  if (config.state !== "live" || !config.verifiedLive || !config.contract)
+    throw new Error("Token utility is disabled until the verified launch is live.");
+  const data = "0x70a08231" + wallet.slice(2).padStart(64, "0");
+  let lastError: unknown = null;
+  for (const rpc of [INK_RPC, INK_RPC_SECONDARY]) {
+    try {
+      const call = async (method: string, params: unknown[]) => {
+        const res = await fetch(rpc, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+          signal: AbortSignal.timeout(8_000),
+        });
+        const body = await res.json() as { result?: unknown; error?: unknown };
+        if (!res.ok || body.error || typeof body.result !== "string")
+          throw new Error("rpc");
+        return body.result;
+      };
+      const chainId = Number(BigInt(await call("eth_chainId", [])));
+      if (chainId !== 57073) throw new Error("rpc");
+      const block = Number(BigInt(await call("eth_blockNumber", [])));
+      const raw = await call("eth_call",
+        [{ to: config.contract, data }, "latest"]);
+      return {
+        wallet, contract: config.contract, chainId, block,
+        checkedAtMs: Date.now(),
+        proGateOpen: config.gates.grantPro,
+        burnsGateOpen: config.gates.acceptBurns,
+        ...evaluateProBalance(BigInt(raw)),
+      };
+    } catch (error) { lastError = error; }
+  }
+  throw lastError instanceof Error && lastError.message.startsWith("Enter")
+    ? lastError : new Error("Eligibility check unavailable. Try again shortly.");
+}
+
 // ------------------------------------------------- sentinel pro (pending)
 async function getSentinelPro(ctx: Ctx) {
   let official: Row | null = null; let utility: Row | null = null;
@@ -2490,6 +2539,7 @@ const HANDLERS = new Map<string, (ctx: Ctx, args: Args) => Promise<unknown>>(Obj
   deleteMyData: (ctx) => deleteMyData(ctx),
   getTokenLogos,
   getSentinelPro: (ctx) => getSentinelPro(ctx),
+  checkProEligibility,
   getTokenLaunch: (ctx) => getTokenLaunch(ctx),
   tokenLaunchAdmin,
   tokenAdminTransition,
@@ -2506,6 +2556,7 @@ const RATE_LIMITS = new Map<string, { limit: number; windowMs: number }>([
   ["getTokenLogos", { limit: 90, windowMs: 60_000 }],
   ["tokenAdminTransition", { limit: 30, windowMs: 60_000 }],
   ["tokenLaunchAdmin", { limit: 30, windowMs: 60_000 }],
+  ["checkProEligibility", { limit: 60, windowMs: 60_000 }],
   ["deleteMyData", { limit: 5, windowMs: 60 * 60_000 }],
   ["exportMyData", { limit: 20, windowMs: 60 * 60_000 }],
   // Heavy public reads (multi-query snapshot scans): legit clients
