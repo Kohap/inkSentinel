@@ -69,7 +69,7 @@ describe("countdown states", () => {
     // launch: identity, listing and Pro gates open; burns/fallback off.
     const pub = publicLaunchConfig(CURRENT_LAUNCH_RECORD);
     expect(pub).toMatchObject({
-      revision: 6, state: "live", countdownVisible: false,
+      revision: 7, state: "live", countdownVisible: false,
       verifiedLive: true,
       contract: "0x54Fb94bdbA98c7F0AdC730a4a4330d1B6a1B1E88",
       listingUrl: "https://www.hookit.fun/token/0x54Fb94bdbA98c7F0AdC730a4a4330d1B6a1B1E88",
@@ -79,7 +79,7 @@ describe("countdown states", () => {
     });
     expect(launchConfigErrors(pub)).toEqual([]);
     expect(CURRENT_LAUNCH_RECORD.previous?.state).toBe("scheduled");
-    expect(CURRENT_LAUNCH_RECORD.audit).toHaveLength(3);
+    expect(CURRENT_LAUNCH_RECORD.audit).toHaveLength(4);
   });
 
   test("scheduled: parts from approved UTC instant, calendar offered", () => {
