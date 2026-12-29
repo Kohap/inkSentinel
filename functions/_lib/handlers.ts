@@ -720,7 +720,15 @@ async function getLaunch(ctx: Ctx, args: Args) {
   };
 }
 
+let monitorCache: { at: number; value: Promise<unknown> } | null = null;
 async function getMonitor(ctx: Ctx) {
+  if (monitorCache && Date.now() - monitorCache.at < 60_000)
+    return monitorCache.value as ReturnType<typeof getMonitorUncached>;
+  const value = getMonitorUncached(ctx).catch((e) => { monitorCache = null; throw e; });
+  monitorCache = { at: Date.now(), value };
+  return value;
+}
+async function getMonitorUncached(ctx: Ctx) {
   const latestProbe = await bucketProbe(ctx, "desc");
   const prevProbe = latestProbe ? await bucketProbe(ctx, "desc", latestProbe.bucket) : null;
   const latest = latestProbe?.bucket ?? 0;
