@@ -17,6 +17,7 @@
 //   in this module: nothing here can move funds or submit anything on-chain.
 // Existing scanner/scoring/alert features must not depend on this module.
 import { PRO_BENEFITS } from "./token-utility";
+import { TOKEN_IDENTITY } from "./token-identity";
 import { TOKEN_PROPOSAL } from "./token-policy";
 import {
   PLANNED_FEE_DISCLOSURE, feeDisclosureBlocksActivation, feeDisclosureErrors,
@@ -464,7 +465,7 @@ export function publicTokenView(r: TokenLaunchRecord): PublicTokenView {
   const fallbackOn = proOn && !burnsOn && r.switches.monthlyFallback && approvalCurrent(r, "fallback");
   return {
     state: "identity", chainId: TOKEN_CHAIN_ID,
-    copy: `Spectra ($ISPEC) · Ink ${TOKEN_CHAIN_ID}`,
+    copy: `${TOKEN_IDENTITY.label} · Ink ${TOKEN_CHAIN_ID}`,
     contract: r.contract, explorerUrl: explorerUrl(r.contract!),
     listingUrl: listingOn ? r.listingUrl : null,
     allocationLabel: "0% team allocation · View distribution",

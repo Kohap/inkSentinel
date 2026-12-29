@@ -27,7 +27,9 @@
 .tp-btn:focus-visible,.tp-cal a:focus-visible{outline:3px solid #8751fa;outline-offset:3px}
 .tp-btn-primary{background:var(--purple);border-color:var(--purple);color:#fff}
 .tp-btn-primary:hover{background:var(--purple-hover)}
-.tp-btn-buy{background:var(--purple);border-color:var(--purple);color:#fff}
+.tp-btn-buy:not(:disabled){background:var(--purple);border-color:var(--purple);color:#fff}
+.tp-btn-buy:disabled{background:var(--surface);border-color:var(--border-strong);color:var(--dim);opacity:.55}
+.tp-count-date{margin:14px 0 0;font:600 13px var(--font-mono);color:var(--dim)}
 .tp-btn:disabled{cursor:not-allowed;opacity:.5}
 .tp-btn:disabled:hover{border-color:var(--border-strong)}
 .tp-hero-note{margin:16px 0 0;font-size:13px;line-height:1.55;color:var(--dim);max-width:560px}

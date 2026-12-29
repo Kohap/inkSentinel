@@ -334,6 +334,11 @@ export interface LaunchConfig {
   pauseMessage: string | null;
   /** True only after contract/network/tx/listing verification + approval. */
   verifiedLive: boolean;
+  /** Public token identity, revealed by the server only after the
+   *  publishIdentity gate opens on a verified record. Null in every
+   *  pre-launch state: name and ticker must not ship to the public
+   *  site (bundle, HTML or API) before launch. */
+  identity: { name: string; symbol: string } | null;
   contract: string | null;
   listingUrl: string | null;
   chainId: number;
@@ -352,37 +357,27 @@ export interface LaunchConfig {
   };
 }
 
-/** Approved token identity (Spectra kit). Raw symbol has no dollar
- *  sign; display ticker adds it once. Names are labels only: official
- *  status still requires chain/address/pool verification. */
-export const TOKEN_IDENTITY = {
-  name: "Spectra", symbol: "ISPEC", displayTicker: "$ISPEC",
-  label: "Spectra ($ISPEC)", tagline: "See beyond the surface.",
-  chainId: 57073, platform: "Hookit",
-} as const;
-
-/** Exact on-chain identity check. Rejects $ISPEC as raw symbol, SPCT,
- *  SPECTRA, mixed-script lookalikes and any name/symbol drift. */
-export function tokenIdentityErrors(
-  name: unknown, symbol: unknown,
-  listing?: { name?: unknown; symbol?: unknown },
-): string[] {
-  const errors: string[] = [];
-  if (name !== TOKEN_IDENTITY.name) errors.push("name-mismatch");
-  if (symbol !== TOKEN_IDENTITY.symbol) errors.push("symbol-mismatch");
-  if (listing) {
-    if (listing.name !== undefined && listing.name !== TOKEN_IDENTITY.name)
-      errors.push("listing-name-mismatch");
-    if (listing.symbol !== undefined && listing.symbol !== TOKEN_IDENTITY.symbol)
-      errors.push("listing-symbol-mismatch");
-  }
-  return errors;
+/** Public display helpers. Identity arrives from the server only
+ *  after verification + publishIdentity approval; until then every
+ *  public surface uses generic wording and the client bundle carries
+ *  no name or ticker at all. */
+export function tokenDisplayLabel(
+  config: Pick<LaunchConfig, "identity">,
+): string {
+  return config.identity
+    ? `${config.identity.name} ($${config.identity.symbol})`
+    : "InkSentinel token";
 }
-
-/** Search normalization: Spectra / ISPEC / $ISPEC all find candidates,
- *  but a search hit is never official without CA approval. */
-export function isSpectraSearchQuery(q: string): boolean {
-  return ["spectra", "ispec", "$ispec"].includes(q.trim().toLowerCase());
+export function tokenDisplayName(
+  config: Pick<LaunchConfig, "identity">,
+): string {
+  return config.identity?.name ?? "our token";
+}
+/** Amount unit: the ticker once revealed, plain "tokens" before. */
+export function tokenUnit(
+  config: Pick<LaunchConfig, "identity">,
+): string {
+  return config.identity ? `$${config.identity.symbol}` : "tokens";
 }
 
 export const PENDING_LAUNCH_CONFIG: LaunchConfig = {
@@ -393,6 +388,7 @@ export const PENDING_LAUNCH_CONFIG: LaunchConfig = {
   delayMessage: null,
   pauseMessage: null,
   verifiedLive: false,
+  identity: null,
   contract: null,
   listingUrl: null,
   chainId: 57073,
@@ -447,6 +443,18 @@ export function launchConfigErrors(c: LaunchConfig): string[] {
     } catch { ok = false; }
     if (!ok) errors.push("bad-listing");
   }
+  if (c.identity !== null) {
+    const id = c.identity as { name?: unknown; symbol?: unknown };
+    if (!id || typeof id !== "object" ||
+        typeof id.name !== "string" || !id.name.trim() ||
+        id.name.length > 40 || /[<>]/.test(id.name) ||
+        typeof id.symbol !== "string" ||
+        !/^[A-Z0-9]{2,12}$/.test(id.symbol))
+      errors.push("bad-identity");
+    else if (!(c.verifiedLive && c.gates?.publishIdentity &&
+        ["verifying", "live", "paused"].includes(c.state)))
+      errors.push("identity-before-verification");
+  }
   // Live needs verified identity; the listing is required only when
   // its independent gate is open (identity/scan may precede listing).
   if (c.state === "live" && !(c.verifiedLive && c.contract &&
@@ -499,6 +507,7 @@ export function normalizeLaunchConfig(raw: unknown): LaunchConfig | null {
   if (!raw || typeof raw !== "object") return null;
   const c = structuredClone(raw) as LaunchConfig;
   c.gates = { ...LAUNCH_GATES_OFF, ...(c.gates ?? {}) };
+  if (c.identity === undefined) c.identity = null;
   if (typeof c.indexed !== "boolean") c.indexed = false;
   return c;
 }
@@ -561,12 +570,18 @@ export interface LaunchDisplay {
   awaitingIndexing: boolean;
 }
 
-const HEADER_LABELS: Record<LaunchDisplayState, string> = {
-  pending: "Spectra · Scheduled", scheduled: "Spectra · Scheduled",
-  verifying: "Spectra · Verifying", live: "Spectra · Verified CA",
-  delayed: "Spectra · Delayed",
-  paused: "Spectra · Paused", unavailable: "Spectra · Unavailable",
-};
+function headerLabelFor(
+  config: LaunchConfig, state: LaunchDisplayState,
+): string {
+  const suffix: Record<LaunchDisplayState, string> = {
+    pending: "Coming soon", scheduled: "Coming soon",
+    verifying: "Verifying", live: "Verified CA",
+    delayed: "Delayed", paused: "Paused", unavailable: "Unavailable",
+  };
+  return config.identity
+    ? `${config.identity.name} \· ${suffix[state]}`
+    : suffix[state];
+}
 
 /**
  * Effective gates: copy/scan may open during verifying once identity
@@ -608,7 +623,7 @@ export function deriveLaunchDisplay(
   const base = (state: LaunchDisplayState, headline: string): LaunchDisplay => {
     const gates = effectiveGates(config, state);
     return {
-      state, headline, headerLabel: HEADER_LABELS[state],
+      state, headline, headerLabel: headerLabelFor(config, state),
       parts: null, showCalendar: false,
       actionsEnabled: gates.copy && gates.buy, gates,
       awaitingIndexing: ["verifying", "live", "paused"].includes(state) &&
@@ -619,7 +634,7 @@ export function deriveLaunchDisplay(
   const unavailable = (): LaunchDisplay => ({
     state: "unavailable",
     headline: "Token status unavailable. Check back shortly.",
-    headerLabel: HEADER_LABELS.unavailable, parts: null,
+    headerLabel: headerLabelFor(config, "unavailable"), parts: null,
     showCalendar: false, actionsEnabled: false,
     gates: { ...EFFECTIVE_GATES_OFF }, awaitingIndexing: false,
   });
@@ -634,7 +649,7 @@ export function deriveLaunchDisplay(
       "Token launch paused. The scanner and saved work remain available.");
   }
   if (config.state === "live") {
-    return base("live", "Spectra ($ISPEC) · Ink. Verified CA.");
+    return base("live", `${tokenDisplayLabel(config)} \· Ink. Verified CA.`);
   }
   if (config.state === "delayed") {
     const future = config.launchAtUtcMs !== null &&
@@ -656,7 +671,7 @@ export function deriveLaunchDisplay(
       // Zero never declares live; verification decides.
       return base("verifying", "Launch verification in progress");
     }
-    const d = base("scheduled", "Spectra ($ISPEC) launch");
+    const d = base("scheduled", config.identity ? `${tokenDisplayLabel(config)} launch` : "InkSentinel token launch");
     return {
       ...d,
       parts: config.countdownVisible
@@ -683,23 +698,23 @@ export function launchStatusCopy(
 ): string {
   switch (display.state) {
     case "unavailable":
-      return "Spectra status is temporarily unavailable. The scanner stays free; check back here for the official contract.";
+      return "Token status is temporarily unavailable. The scanner stays free; check back here for the official contract.";
     case "live":
       if (display.awaitingIndexing)
-        return "Spectra ($ISPEC) · Ink. InkSentinel\u2019s own token, scored under the same rules as every launch. Awaiting first scanner snapshot.";
+        return `${tokenDisplayLabel(config)} \· Ink. InkSentinel\u2019s own token, scored under the same rules as every launch. Awaiting first scanner snapshot.`;
       return display.gates.copy
-        ? "Spectra ($ISPEC) · Ink. InkSentinel\u2019s own token, scored under the same rules as every launch. Verify the full contract here before acting."
-        : "Spectra ($ISPEC) · Ink. Contract publication is not open here yet.";
+        ? `${tokenDisplayLabel(config)} \· Ink. InkSentinel\u2019s own token, scored under the same rules as every launch. Verify the full contract here before acting.`
+        : `${tokenDisplayLabel(config)} \· Ink. Contract publication is not open here yet.`;
     case "verifying":
       return display.awaitingIndexing
         ? "Launch verification in progress. We\u2019re checking the Ink contract, Hookit listing and fees. Ignore addresses in replies or DMs."
         : "Launch verification in progress. We\u2019re checking the Ink contract, Hookit listing and fees. Ignore addresses in replies or DMs.";
     case "paused":
-      return "Spectra actions are paused. The scanner and saved work remain available.";
+      return "Token actions are paused. The scanner and saved work remain available.";
     case "delayed":
       return display.headline;
     default:
-      return "Spectra ($ISPEC), the planned utility token of InkSentinel. The scanner stays free. No official contract has been published. We\u2019ll post the verified address here.";
+      return "The planned utility token of InkSentinel. The scanner stays free. No official contract has been published. We\u2019ll post the verified address here. Ignore any contract address in replies or DMs.";
   }
 }
 
@@ -747,9 +762,10 @@ export function calendarLinks(config: LaunchConfig, serverNowMs: number) {
   if (!display.showCalendar || config.launchAtUtcMs === null) return null;
   const start = config.launchAtUtcMs;
   const end = start + 60 * 60_000;
-  const title = "Spectra ($ISPEC) launch on Ink";
+  const title = "InkSentinel token launch on Ink";
   const details =
     "Verify the official contract at inksentinel.xyz before acting. " +
+    "Ignore any contract address in replies or DMs. " +
     "Holding or burning never changes any risk score.";
   const google = "https://calendar.google.com/calendar/render?action=TEMPLATE" +
     `&text=${encodeURIComponent(title)}` +
@@ -768,7 +784,8 @@ export function calendarLinks(config: LaunchConfig, serverNowMs: number) {
 
 /** Accessible static launch date, e.g. for aria-label / no-JS text. */
 export function launchDateLabel(launchAtUtcMs: number): string {
-  return new Intl.DateTimeFormat("en-GB", {
-    dateStyle: "full", timeStyle: "short", timeZone: "UTC",
-  }).format(new Date(launchAtUtcMs)) + " UTC";
+  const fmt = (timeZone: string) => new Intl.DateTimeFormat("en-GB", {
+    dateStyle: "full", timeStyle: "short", timeZone,
+  }).format(new Date(launchAtUtcMs));
+  return `${fmt("UTC")} UTC \· ${fmt("Africa/Lagos")} WAT`;
 }

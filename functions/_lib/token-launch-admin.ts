@@ -9,6 +9,7 @@ import {
   feeDisclosureBlocksActivation, launchConfigErrors, normalizeLaunchConfig,
   type FeeDisclosure, type LaunchConfig, type LaunchGates, type LaunchState,
 } from "../../shared/tokenLaunch";
+import { TOKEN_IDENTITY } from "./token-identity";
 
 export interface LaunchAuditEntry {
   revision: number; actorId: string; at: number; action: string;
@@ -104,6 +105,9 @@ export function applyLaunchChange(
     feeDisclosure: patch.feeDisclosure !== undefined
       ? structuredClone(patch.feeDisclosure) : structuredClone(cur.feeDisclosure),
     planned: { ...cur.planned, ...(patch.planned ?? {}) },
+    // Identity is never stored on the record or set by a patch: the
+    // server reveals it in the public projection only (see below).
+    identity: null,
     verifiedLive: cur.verifiedLive,
   };
   if (next.state === "scheduled") {
@@ -208,6 +212,7 @@ export function publicLaunchConfig(record: LaunchAdminRecord): LaunchConfig {
   const c = normalizeLaunchConfig(record.config) ?? record.config;
   if (launchConfigErrors(c).length > 0) return structuredClone(PENDING_LAUNCH_CONFIG);
   const pub = structuredClone(c);
+  pub.identity = null;
   const identityPublic = c.gates.publishIdentity && c.verifiedLive &&
     ["verifying", "live", "paused"].includes(c.state);
   if (!identityPublic) {
@@ -230,8 +235,12 @@ export function publicLaunchConfig(record: LaunchAdminRecord): LaunchConfig {
       pub.feeDisclosure.status = "pending-verification";
     pub.feeDisclosure.verification.evidenceDigest = null;
     pub.feeDisclosure.verification.verifiedAtUtcMs = null;
-  } else if (!c.gates.openListing || c.state !== "live") {
-    pub.listingUrl = null;
+  } else {
+    // Identity revealed only here: verified record + publishIdentity
+    // gate + verifying/live/paused. Before that, name and ticker
+    // appear nowhere on the public website.
+    pub.identity = { name: TOKEN_IDENTITY.name, symbol: TOKEN_IDENTITY.symbol };
+    if (!c.gates.openListing || c.state !== "live") pub.listingUrl = null;
   }
   return pub;
 }

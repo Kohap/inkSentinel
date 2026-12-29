@@ -2342,7 +2342,9 @@ async function getSentinelPro(ctx: Ctx) {
     contract: view.contract, minimum: view.minimum, features: view.features,
     consistent: view.consistent, conflicts: view.conflicts, revision: view.revision,
     benefits: PRO_BENEFITS, isAdmin: !!ctx.user && admins.includes(ctx.user.id),
-    copy: "The scanner is free. Spectra ($ISPEC), the planned utility token of InkSentinel, has not launched. No official contract has been published.",
+    copy: view.contract
+      ? "The scanner is free. Verify the official contract here before acting."
+      : "The scanner is free. The planned utility token of InkSentinel has not launched. No official contract has been published. Ignore any contract address in replies or DMs.",
     alertOutboxEnabled: alertOutboxEnabled(ctx.env as Record<string, unknown>),
   };
 }

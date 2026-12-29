@@ -79,7 +79,7 @@ describe("countdown states", () => {
     const c = cfg({ state: "scheduled", launchAtUtcMs: NOW + 90_061_000, countdownVisible: true });
     const d = deriveLaunchDisplay(c, NOW);
     expect(d.state).toBe("scheduled");
-    expect(d.headline).toBe("Spectra ($ISPEC) launch");
+    expect(d.headline).toBe("InkSentinel token launch");
     expect(d.parts).toEqual({ days: 1, hours: 1, minutes: 1, seconds: 1, totalSeconds: 90_061 });
     expect(calendarLinks(c, NOW)?.google).toContain("calendar.google.com");
     expect(calendarLinks(c, NOW)?.ics).toContain("BEGIN:VEVENT");
@@ -224,14 +224,14 @@ describe("placement and copy", () => {
   test("header Token nav label is config-driven; #token route kept", () => {
     expect(shell).toContain('["token", "Token"]');
     expect(shell).toContain("launchDisplay.headerLabel");
-    expect(shell).not.toContain(">Coming soon<");
+    expect(shell).toContain('launchStatus === "loading" ? "Coming soon"');
     expect(app).toContain('route.page === "token"');
   });
 
   test("hero, planned facts, utility, transparency per spec", () => {
     expect(page).toContain("Hold for Pro.");
     expect(page).toContain("Burn by choice.");
-    expect(page).toContain("The planned utility token of InkSentinel. The scanner stays free. See beyond the surface.");
+    expect(page).toContain("The planned utility token of InkSentinel. The scanner stays free.");
     for (const label of ["Initial supply", "Team allocation", "Developer pre-buy",
       "Additional hook tax", "Network", "Launch platform"]) {
       expect(page).toContain(label);
@@ -324,7 +324,7 @@ describe("audit 2026-12-27 frontend fixes", () => {
   test("sheet shows countdown and no raw internal state title", () => {
     const status = read("src/tokenStatus.tsx");
     expect(status).not.toContain("Token status: {display.state}");
-    expect(status).toContain("<h2 id={titleId}>Spectra ($ISPEC)</h2>");
+    expect(status).toContain("<h2 id={titleId}>{tokenDisplayLabel(config)}</h2>");
     expect(read("src/launchSync.ts")).toContain('sync.config.state === "delayed"');
   });
 });

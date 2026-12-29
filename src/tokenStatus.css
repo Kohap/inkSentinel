@@ -27,7 +27,10 @@
 .tk-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
 .tk-btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:44px;padding:0 18px;border-radius:999px;font:600 14px var(--font-sans);cursor:not-allowed;opacity:.55}
 .tk-btn-copy{border:1px solid var(--line);background:var(--field);color:var(--ink)}
-.tk-btn-buy{border:1px solid #7c3aed;background:#7c3aed;color:#fff}
+.tk-btn-buy{border:1px solid var(--line);background:var(--field);color:var(--ink-3)}
+.tk-btn-buy.tk-btn-live{border-color:#7c3aed;background:#7c3aed;color:#fff}
+.tk-footer .tk-btn-buy{border-color:#ffffff40;background:transparent;color:#c4bed1}
+.tk-footer .tk-btn-buy.tk-btn-live{border-color:#7c3aed;background:#7c3aed;color:#fff}
 .tk-btn:disabled{cursor:not-allowed}
 .tk-btn-live{cursor:pointer;opacity:1;text-decoration:none}
 .tk-btn-live:hover{border-color:var(--purple)}

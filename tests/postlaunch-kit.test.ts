@@ -1,5 +1,5 @@
 // Post-launch kit gaps (2026-12-28): independent gates, fee-disclosure
-// patch, revision guard, unavailable state, Scan Spectra / awaiting
+// patch, revision guard, unavailable state, Scan CTA / awaiting
 // indexing, config-driven header + copy, persisted approval record.
 // Shipped state stays scheduled Tue 2026-12-29 19:00 UTC, gates OFF,
 // 0% hook tax, no contract. Fixtures are synthetic only.
@@ -57,7 +57,7 @@ describe("shipped staging state unchanged", () => {
     expect(c.contract).toBeNull();
     expect(c.feeDisclosure.hookTax).toMatchObject({ buyBps: 0, sellBps: 0 });
     const d = deriveLaunchDisplay(c, NOW - 7_200_000);
-    expect(d.headerLabel).toBe("Spectra · Scheduled");
+    expect(d.headerLabel).toBe("Coming soon");
     expect(d.gates).toEqual({
       copy: false, buy: false, scan: false,
       pro: false, burns: false, monthlyFallback: false,
@@ -101,7 +101,7 @@ describe("independent gates", () => {
     expect(d.gates).toMatchObject({
       copy: true, scan: true, buy: false, pro: false, burns: false,
     });
-    expect(d.headerLabel).toBe("Spectra · Paused");
+    expect(d.headerLabel).toBe("Paused");
   });
   test("fee pending blocks copy/buy/utility but not read-only scan", () => {
     const d = deriveLaunchDisplay(liveCfg({
@@ -130,10 +130,10 @@ describe("scan CTA and awaiting indexing", () => {
     expect(indexed.awaitingIndexing).toBe(false);
     expect(indexed.gates.scan).toBe(true);
   });
-  test("surfaces render Scan Spectra only behind the scan gate", () => {
+  test("surfaces render the Scan CTA only behind the scan gate", () => {
     for (const p of ["src/tokenStatus.tsx", "src/tokenPage.tsx"]) {
       const src = read(p);
-      expect(src).toContain("Scan Spectra");
+      expect(src).toContain('Scan {config.identity?.name ?? "token"}');
       expect(src).toContain("gates.scan");
       expect(src).toContain("#scanner?token=");
       expect(src).toContain("Awaiting first scanner snapshot");
@@ -148,7 +148,7 @@ describe("unavailable and revision guard", () => {
       deriveLaunchDisplay({ ...liveCfg(), contract: "0xbad" }, NOW),
     ]) {
       expect(d.state).toBe("unavailable");
-      expect(d.headerLabel).toBe("Spectra · Unavailable");
+      expect(d.headerLabel).toBe("Unavailable");
       expect(Object.values(d.gates).every((g) => !g)).toBe(true);
     }
   });
@@ -213,13 +213,13 @@ describe("fee patch and persisted approval", () => {
 
 describe("config-driven header and copy", () => {
   test("header label follows state", () => {
-    expect(deriveLaunchDisplay(liveCfg(), NOW).headerLabel).toBe("Spectra · Verified CA");
+    expect(deriveLaunchDisplay(liveCfg(), NOW).headerLabel).toBe("Verified CA");
     expect(deriveLaunchDisplay(
-      { ...liveCfg(), state: "verifying" }, NOW).headerLabel).toBe("Spectra · Verifying");
+      { ...liveCfg(), state: "verifying" }, NOW).headerLabel).toBe("Verifying");
     expect(deriveLaunchDisplay(
       { ...structuredClone(PENDING_LAUNCH_CONFIG), state: "delayed",
-        delayMessage: "Delayed." }, NOW).headerLabel).toBe("Spectra · Delayed");
-    expect(read("src/InkShell.tsx")).toContain("{launchDisplay.headerLabel}");
+        delayMessage: "Delayed." }, NOW).headerLabel).toBe("Delayed");
+    expect(read("src/InkShell.tsx")).toContain("launchDisplay.headerLabel");
   });
   test("allocation and status copy derive from the record", () => {
     expect(allocationCopy(SCHEDULED_LAUNCH_CONFIG))
@@ -227,7 +227,7 @@ describe("config-driven header and copy", () => {
     expect(allocationCopy(liveCfg())).toContain("verified");
     expect(launchStatusCopy(liveCfg(), deriveLaunchDisplay(
       liveCfg({ gates: gates({ publishIdentity: true }) }), NOW)))
-      .toContain("Spectra ($ISPEC) · Ink");
+      .toContain("InkSentinel token · Ink");
     const app = read("src/App.tsx");
     expect(app).toContain("launchStatusCopy(launchConfig, launchDisplay)");
     expect(app).not.toContain("No official token contract has\n              been published here");

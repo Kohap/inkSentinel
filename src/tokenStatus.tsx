@@ -14,6 +14,7 @@ import { Coins, Copy, ExternalLink, X } from "lucide-react";
 import {
   PLANNED_FEE_DISCLOSURE, allocationCopy, deriveLaunchDisplay,
   feeDisclosureSummary, formatBps, launchDateLabel, launchStatusCopy,
+  tokenDisplayLabel, tokenDisplayName, tokenUnit,
   type LaunchConfig, type LaunchDisplay,
 } from "../shared/tokenLaunch";
 import { useLaunchSync } from "./launchSync";
@@ -49,7 +50,7 @@ export const tokenActionsEnabled =
   TOKEN_LAUNCH.switches.publishIdentity;
 
 export const TOKEN_STATUS_COPY =
-  "Spectra ($ISPEC), the planned utility token of InkSentinel. The scanner stays free. No official contract has been published.";
+  "The planned utility token of InkSentinel. The scanner stays free. No official contract has been published. Ignore any contract address in replies or DMs.";
 export const TOKEN_PENDING_COPY =
   "Contract verification pending. Check back here for the official address.";
 // Derived from the one versioned fee disclosure, not hand-maintained copy.
@@ -97,7 +98,7 @@ export function GateActions({ variant, describedBy, config, display, copyState, 
       {g.scan && config.contract && (
         <a className="tk-btn tk-btn-scan"
           href={`#scanner?token=${config.contract.toLowerCase()}`}>
-          Scan Spectra
+          Scan {config.identity?.name ?? "token"}
         </a>
       )}
       {display.awaitingIndexing && (
@@ -124,7 +125,7 @@ export function TokenUtilityCopy({ config, display }: {
         <h3>InkSentinel Pro <span>{proTag}</span></h3>
         <p>
           {display.gates.pro ? "Minimum" : "Proposed initial minimum"}: hold{" "}
-          {config.planned.proHold} $ISPEC (exactly {config.planned.proHold} $ISPEC{" "}
+          {config.planned.proHold} {tokenUnit(config)} (exactly {config.planned.proHold} {tokenUnit(config)}{" "}
           would qualify). A {display.gates.pro ? "verified" : "future verified"}{" "}
           holding may unlock extra workspace
           tools such as extra lists, rules and saved radar filters. Your
@@ -137,10 +138,10 @@ export function TokenUtilityCopy({ config, display }: {
         <h3>InkSentinel Advanced Mode <span>{advTag}</span></h3>
         <p>
           {display.gates.burns ? "Voluntary" : "Proposed: a voluntary"}{" "}
-          {config.planned.burnPerReport} $ISPEC burn for one
+          {config.planned.burnPerReport} {tokenUnit(config)} burn for one
           nontransferable, nonexpiring report credit. At launch terms that would need at
-          least {config.planned.firstReportMinimum} $ISPEC before a first
-          burn so {config.planned.proHold} $ISPEC remain. Earned
+          least {config.planned.firstReportMinimum} {tokenUnit(config)} before a first
+          burn so {config.planned.proHold} {tokenUnit(config)} remain. A burn buys one report credit, not 30 days of Pro. Earned
           credits would stay usable below the Pro minimum, reopening a
           saved report would be free, and a burn provides no operating
           revenue. If a reviewed burn path is unavailable, a fallback of
@@ -158,7 +159,7 @@ export function TokenUtilityCopy({ config, display }: {
       </section>
       <p className="tk-note">
         Holding or paying would never change any score, position, warning
-        or evidence. Spectra would be scored under the same published
+        or evidence. {tokenDisplayName(config)} would be scored under the same published
         rules, with affiliation disclosed.
         {display.gates.pro || display.gates.burns || display.gates.monthlyFallback
           ? " Only the utility gates marked active above are open."
@@ -229,11 +230,11 @@ function TokenSheet({ onClose, onSeeUtility }: {
       >
         <div className="tk-sheet-head">
           <div>
-            <p className="tk-eyebrow">Spectra ($ISPEC) · Ink</p>
-            <h2 id={titleId}>Spectra ($ISPEC)</h2>
+            <p className="tk-eyebrow">{tokenDisplayLabel(config)} · Ink</p>
+            <h2 id={titleId}>{tokenDisplayLabel(config)}</h2>
           </div>
           <button ref={closeRef} type="button" className="tk-close"
-            aria-label="Close Spectra status" onClick={onClose}>
+            aria-label="Close token status" onClick={onClose}>
             <X aria-hidden size={20} />
           </button>
         </div>
@@ -266,7 +267,7 @@ function TokenSheet({ onClose, onSeeUtility }: {
         <p className="tk-note" id={noteId}>
           {display.gates.copy
             ? "Verify the full contract above before acting."
-            : "Copy CA and Buy on Hookit stay disabled until the exact contract, listing and fee terms are verified and approved here. Anyone selling Spectra today is not us."}
+            : "Copy CA and Buy on Hookit stay disabled until the exact contract, listing and fee terms are verified and approved here. Anyone selling a token claiming to be ours today is not us. Ignore any contract address in replies or DMs."}
         </p>
         {copyState === "failed" && (
           <p className="tk-note" role="status">
@@ -291,7 +292,7 @@ export function TokenHeaderControl({ onSeeUtility }: {
   const display = deriveLaunchDisplay(config, serverNow);
   const [open, setOpen] = useState(false);
   return (
-    <span className="tk-header" role="group" aria-label="Spectra ($ISPEC) on Ink">
+    <span className="tk-header" role="group" aria-label={`${tokenDisplayLabel(config)} on Ink`}>
       <button
         type="button"
         className="tk-token-btn"
@@ -330,9 +331,9 @@ export function TokenFooterGroup({ onSeeUtility }: {
     catch { setCopyState("failed"); }
   };
   return (
-    <section className="tk-footer" aria-label="Spectra ($ISPEC) on Ink">
+    <section className="tk-footer" aria-label={`${tokenDisplayLabel(config)} on Ink`}>
       <div className="tk-footer-main">
-        <p className="tk-eyebrow">Spectra ($ISPEC) · Ink</p>
+        <p className="tk-eyebrow">{tokenDisplayLabel(config)} · Ink</p>
         <p role="status" className="tk-status">
           {launchStatusCopy(config, display)}
         </p>
@@ -365,7 +366,7 @@ export function TokenFooterGroup({ onSeeUtility }: {
         <p className="tk-footer-links">
           <button type="button" className="tk-see tk-see-footer"
             onClick={() => onSeeUtility("token-utility")}>
-            Spectra utility
+            Token utility
           </button>
           <button type="button" className="tk-see tk-see-footer"
             onClick={() => onSeeUtility("tokenomics")}>
@@ -386,7 +387,7 @@ export function TokenFooterGroup({ onSeeUtility }: {
         <p className="tk-note" id={noteId}>
           {display.gates.copy
             ? "Verify the full contract above before acting. Holding or burning never changes any score."
-            : "Disabled until the exact contract, Hookit listing and fee terms are verified and approved here."}
+            : "Disabled until the exact contract, Hookit listing and fee terms are verified and approved here. Ignore any contract address in replies or DMs."}
         </p>
         {copyState === "failed" && (
           <p className="tk-note" role="status">

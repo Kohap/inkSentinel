@@ -9,7 +9,8 @@ import { CalendarPlus, Check, Copy, ExternalLink } from "lucide-react";
 import {
   calendarLinks, deriveLaunchDisplay, feeDisclosureBlocksActivation,
   feeDisclosureLines, feeDisclosureSummary, formatBps, launchDateLabel,
-  launchStatusCopy, type LaunchConfig, type LaunchGates,
+  launchStatusCopy, tokenDisplayLabel, tokenDisplayName, tokenUnit,
+  type LaunchConfig, type LaunchGates,
 } from "../shared/tokenLaunch";
 export { useLaunchSync } from "./launchSync";
 import { useLaunchSync } from "./launchSync";
@@ -57,8 +58,8 @@ export function LaunchCountdown({ config, serverNow }: {
           </span>
         ))}
       </div>
-      <p className="tp-sr">
-        Launch scheduled for {launchDateLabel(config.launchAtUtcMs!)}.
+      <p className="tp-count-date">
+        {launchDateLabel(config.launchAtUtcMs!)}
       </p>
       {links && (
         <p className="tp-cal">
@@ -111,7 +112,7 @@ export function TokenHero({ config, serverNow, onExplore }: {
     copyTimer.current = window.setTimeout(() => setCopyState("idle"), 4000);
   };
   return (
-    <section className="tp-hero" aria-label="Spectra ($ISPEC), the planned utility token of InkSentinel">
+    <section className="tp-hero" aria-label={`${tokenDisplayLabel(config)}, the planned utility token of InkSentinel`}>
       <div className="tp-hero-art" aria-hidden="true">
         <HeroMotion pulseKey={0} />
       </div>
@@ -119,14 +120,14 @@ export function TokenHero({ config, serverNow, onExplore }: {
         {/* No Coming soon pill here: the header already carries it
             (nav on desktop, Token pill on phones), so repeating it in
             the hero showed the same pill twice on one screen. */}
-        <p className="tp-eyebrow">Spectra ($ISPEC) · Ink</p>
+        <p className="tp-eyebrow">{tokenDisplayLabel(config)} · Ink</p>
         <h1>Hold for Pro.<br />Burn by choice.</h1>
         <p className="tp-sub">
           {display.state === "live"
-            ? "Live on Ink. The utility token of InkSentinel. See beyond the surface. Scored by the same published rules as every launch."
+            ? "Live on Ink. The utility token of InkSentinel. Scored by the same published rules as every launch."
             : display.state === "unavailable"
-              ? "Spectra status is temporarily unavailable. The scanner stays free."
-              : "The planned utility token of InkSentinel. The scanner stays free. See beyond the surface."}
+              ? "Token status is temporarily unavailable. The scanner stays free."
+              : "The planned utility token of InkSentinel. The scanner stays free. Its name and ticker are revealed here at launch, with the verified contract."}
         </p>
         <LaunchCountdown config={config} serverNow={serverNow} />
         <div className="tp-hero-actions">
@@ -157,7 +158,7 @@ export function TokenHero({ config, serverNow, onExplore }: {
           {gates.scan && config.contract && (
             <a className="tp-btn tp-btn-scan"
               href={`#scanner?token=${config.contract.toLowerCase()}`}>
-              Scan Spectra
+              Scan {config.identity?.name ?? "token"}
             </a>
           )}
         </div>
@@ -172,7 +173,7 @@ export function TokenHero({ config, serverNow, onExplore }: {
               ? " Fee verification is pending, so Copy CA and Buy on Hookit stay disabled."
               : display.state === "unavailable"
                 ? " Token status is unavailable; no action is open here."
-                : " No official contract has been published. We’ll post the verified address here. Anyone selling Spectra today is not us."}
+                : " No official contract has been published. We’ll post the verified address here. Anyone selling a token claiming to be ours today is not us. Ignore any contract address in replies or DMs."}
           {display.awaitingIndexing &&
             " Awaiting first scanner snapshot."}
           {" "}<a href="#token-transparency">Full fee disclosure</a>
@@ -187,7 +188,7 @@ export function TokenHero({ config, serverNow, onExplore }: {
         )}
       </div>
       <div className="tp-facts-wrap" id="tokenomics">
-        <dl className="tp-facts" aria-label="Planned Spectra configuration">
+        <dl className="tp-facts" aria-label="Planned token configuration">
           {PLANNED_FACTS.map(([label, get]) => (
             <div key={label}><dt>{label}</dt><dd>{get(config)}</dd></div>
           ))}
@@ -222,7 +223,7 @@ export function TokenUtilitySections({ config, serverNow }: {
     },
     {
       name: "InkSentinel Pro", tag: proTag,
-      body: `Planned · Hold ${config.planned.proHold} $ISPEC for InkSentinel Pro to unlock additional ` +
+      body: `Planned · Hold ${config.planned.proHold} ${tokenUnit(config)} for InkSentinel Pro to unlock additional ` +
         "workspace features, advanced alerts, saved radar filters and " +
         "expanded research tools. Tokens stay in your wallet: no lockup, " +
         "no staking, no spending approval, no transfer.",
@@ -231,10 +232,10 @@ export function TokenUtilitySections({ config, serverNow }: {
     },
     {
       name: "InkSentinel Advanced Mode", tag: advTag,
-      body: `Planned · Burn ${config.planned.burnPerReport} $ISPEC for one Advanced report credit. Voluntarily burn ${config.planned.burnPerReport} $ISPEC for one ` +
+      body: `Planned · Burn ${config.planned.burnPerReport} ${tokenUnit(config)} for one Advanced report credit (not 30 days of Pro). Voluntarily burn ${config.planned.burnPerReport} ${tokenUnit(config)} for one ` +
         "advanced investigation report credit. You must retain at least " +
         `${config.planned.proHold} tokens after burning, so the first ` +
-        `report needs ${config.planned.firstReportMinimum} $ISPEC before burning ${config.planned.burnPerReport} to keep ${config.planned.proHold} for Pro, at launch ` +
+        `report needs ${config.planned.firstReportMinimum} ${tokenUnit(config)} before burning ${config.planned.burnPerReport} to keep ${config.planned.proHold} for Pro, at launch ` +
         "pricing. Reopening a saved report is free. When the monthly " +
         "fallback is enabled instead of burns, eligible Pro users get one " +
         "included Advanced report every 30 days for eligible Pro users, with no charge and no " +
@@ -302,7 +303,7 @@ export function TokenTransparency() {
       {feeDisclosureLines(d).map((line) => <p key={line}>{line}</p>)}
       <p>
         Holding or burning tokens never influences a project's risk score,
-        position, warning or evidence. Spectra, InkSentinel's own token,
+        position, warning or evidence. {tokenDisplayName(config)}, InkSentinel's own token,
         is scored under the same published rules with affiliation disclosed,
         using its observed fees like any other launch. Liquidity ownership
         is disclosed separately before launch. No distribution percentages,
@@ -434,7 +435,7 @@ export function LaunchAdminPanel({ isAdmin, config, onSubmit }: {
           <label className="tp-admin-check">
             <input type="checkbox" checked={draft.indexed}
               onChange={(e) => set("indexed", e.target.checked)} />
-            Hookit indexed (enables Scan Spectra)
+            Hookit indexed (enables the Scan button)
           </label>
           <label>Verification evidence digest (required to open any gate or go live)
             <input value={draft.verificationEvidenceDigest} autoComplete="off"

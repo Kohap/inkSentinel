@@ -32,7 +32,7 @@ describe("token frontend fixes", () => {
 
   test("countdown heading names InkSentinel, never reads as HKT/Hookit", () => {
     const launch = read("shared/tokenLaunch.ts");
-    expect(launch).toContain('"Spectra ($ISPEC) launch"');
+    expect(launch).toContain('"InkSentinel token launch"');
     expect(launch).not.toContain('headline: "Token launch on Ink"');
   });
 
@@ -40,9 +40,10 @@ describe("token frontend fixes", () => {
     expect(page).not.toContain("tp-soon");
     expect(page).not.toContain(">Coming soon<");
     expect(pageCss).not.toContain(".tp-soon");
-    // No static Coming soon pill: the label derives from launch state.
-    expect(shell).not.toContain("Coming soon");
-    expect(shell).toContain("{launchDisplay.headerLabel}");
+    // Pill label derives from launch state; loading shows Coming
+    // soon instead of flashing Unavailable on first paint.
+    expect(shell).toContain('launchStatus === "loading" ? "Coming soon"');
+    expect(shell).toContain("launchDisplay.headerLabel");
     // Phones: the normal mobile menu shows Token / Coming soon
     // (owner screenshot 2026-12-28: it was missing from the menu).
     expect(shellCss).toContain(".is-header nav a.is-token-link{display:inline-flex}");
@@ -62,11 +63,11 @@ describe("token frontend fixes", () => {
   test("sheet and header read the same backend config as footer/page", () => {
     const sheet = status.slice(status.indexOf("function TokenSheet"));
     expect(sheet).toContain("useLaunchSync()");
-    expect(sheet).toContain("<h2 id={titleId}>Spectra ($ISPEC)</h2>");
+    expect(sheet).toContain("<h2 id={titleId}>{tokenDisplayLabel(config)}</h2>");
     expect(sheet).not.toContain("Token status: pending");
     // Live actions only behind the verified guard; pending = disabled.
     expect(sheet).toContain("display.gates.copy");
-    expect(status).toContain("Scan Spectra");
+    expect(status).toContain('Scan {config.identity?.name ?? "token"}');
     expect(status).toContain("Awaiting first scanner snapshot");
     expect(status).toContain('state: "pending"');
     expect(status).toContain("contract: null");

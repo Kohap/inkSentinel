@@ -152,7 +152,7 @@ function Link({
 }
 
 export function InkHeader({ current, go, account }: { current: Route; go: Navigate; account?: ReactNode }) {
-  const { config: launchConfig, serverNow: launchNow } = useLaunchSync();
+  const { config: launchConfig, serverNow: launchNow, status: launchStatus } = useLaunchSync();
   const launchDisplay = deriveLaunchDisplay(launchConfig, launchNow);
   const [open, setOpen] = useState(false);
   const btn = useRef<HTMLButtonElement>(null);
@@ -207,7 +207,7 @@ export function InkHeader({ current, go, account }: { current: Route; go: Naviga
                 e.preventDefault(); visit("token");
               }
             }}>
-            Token <span className="is-soon">{launchDisplay.headerLabel}</span>
+            Token <span className="is-soon">{launchStatus === "loading" ? "Coming soon" : launchDisplay.headerLabel}</span>
           </a>
         ) : (
           <Link key={to} to={to} label={label} go={visit} current={current} />

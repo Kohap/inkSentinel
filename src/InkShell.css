@@ -11,7 +11,7 @@
    near-opaque background keeps the same read without the glass blur.
    Brand, nav and actions each own a grid column, so the nav can never
    paint over the actions the way the old absolute-centred nav did. */
-.is-header{position:sticky;top:0;background:var(--header-bg);background:color-mix(in srgb,var(--header-bg) 94%,transparent);z-index:40;padding:0 calc(clamp(16px,2.2vw,40px) + 8px);height:80px;display:grid;grid-template-columns:auto minmax(0,1fr) auto;column-gap:24px;align-items:center}
+.is-header{position:sticky;top:0;background:var(--header-bg);z-index:40;padding:0 calc(clamp(16px,2.2vw,40px) + 8px);height:80px;display:grid;grid-template-columns:auto minmax(0,1fr) auto;column-gap:24px;align-items:center}
 .is-header>a{min-width:0}
 .is-header nav{display:flex;align-items:center;gap:34px;justify-self:center;min-width:0;flex-wrap:nowrap}
 .is-header nav a{color:var(--ink-3);min-height:44px;display:inline-flex;align-items:center;white-space:nowrap}
