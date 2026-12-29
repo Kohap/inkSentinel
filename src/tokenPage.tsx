@@ -213,7 +213,7 @@ export function TokenUtilitySections({ config, serverNow }: {
 }) {
   const display = deriveLaunchDisplay(config, serverNow ?? null);
   const live = display.state === "live";
-  const proTag = display.gates.pro ? "Active"
+  const proTag = display.gates.pro ? "Live"
     : live ? "Wallet linking live"
     : display.state === "paused" ? "Paused" : "Planned";
   const advTag = display.gates.burns || display.gates.monthlyFallback
@@ -258,7 +258,7 @@ export function TokenUtilitySections({ config, serverNow }: {
         {display.gates.pro || display.gates.burns || display.gates.monthlyFallback
           ? "Only the utility gates marked active are open; the rest stays planned until implemented and verified."
           : live
-            ? "Utility is launching in phases: the read-only Pro eligibility checker and signature-proved wallet linking below are live. Pro features and burns open only after independent testing, and holding never requires a spending approval."
+            ? display.gates.pro ? "InkSentinel Pro is live for holders of 25,000 tokens in one linked wallet: saved Radar presets, compound alerts and extra watchlists below. Burns are not open. Holding never requires a spending approval." : "Utility is launching in phases: the read-only Pro eligibility checker and signature-proved wallet linking below are live. Pro features and burns open only after independent testing, and holding never requires a spending approval."
             : "Future functionality is planned until implemented and verified."}{" "}
         {config.feeDisclosure.status === "verified"
           ? "No additional hook tax is charged"
@@ -282,6 +282,7 @@ export function TokenUtilitySections({ config, serverNow }: {
       </div>
       {live && config.contract && <ProEligibilityChecker unit={tokenUnit(config)} />}
       {live && config.contract && <ProWalletLink unit={tokenUnit(config)} />}
+      {live && config.contract && <ProWorkspacePanel unit={tokenUnit(config)} />}
     </section>
   );
 }
@@ -438,6 +439,128 @@ function ProWalletLink({ unit }: { unit: string }) {
             {busy ? "Waiting for signature…" : "Link wallet"}
           </button>
         </div>
+      )}
+      {error && <p role="alert">{error}</p>}
+    </div>
+  );
+}
+
+
+/** Pro workspace: three holder tools. Server decides state and
+ *  reauthorizes every edit; this panel only renders returned state.
+ *  Stored records stay readable/deletable after downgrade. */
+function ProWorkspacePanel({ unit }: { unit: string }) {
+  const [data, setData] = useState<any>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [presetName, setPresetName] = useState("");
+  const [signal, setSignal] = useState("warnings");
+  const [minRisk, setMinRisk] = useState(60);
+  const [alertName, setAlertName] = useState("");
+  const [alertContract, setAlertContract] = useState("");
+  const [dropPct, setDropPct] = useState(25);
+  const [scoreAtLeast, setScoreAtLeast] = useState(60);
+  const [listName, setListName] = useState("");
+  const [member, setMember] = useState<Record<string, string>>({});
+  const signedIn = !!getSessionToken();
+  const load = async () => {
+    try { setData(await api.getProWorkspace()); setError(""); }
+    catch (e) { setError(e instanceof Error ? e.message : "Pro workspace unavailable."); }
+  };
+  useEffect(() => { if (signedIn) void load(); }, []);
+  const mutate = async (op: Record<string, unknown>) => {
+    setBusy(true);
+    try {
+      const r = await api.mutateProWorkspace({ op });
+      setData((d: any) => ({ ...d, workspace: r.workspace })); setError("");
+    } catch (e) { setError(e instanceof Error ? e.message : "Save failed."); }
+    finally { setBusy(false); }
+  };
+  const rename = (kind: string, id: string, current: string) => {
+    const name = window.prompt("New name", current);
+    if (name) void mutate({ kind: `${kind}.rename`, id, name });
+  };
+  const restore = (preset: any) => {
+    try { sessionStorage.setItem("inksentinel-radar-preset",
+      JSON.stringify({ signal: preset.signal, minRisk: preset.minRisk })); } catch { /* ignore */ }
+    window.location.hash = "#radar";
+  };
+  const status = data?.status;
+  const ws = data?.workspace ?? { presets: [], alerts: [], lists: [], events: [] };
+  const active = status?.state === "active";
+  return (
+    <div className="tp-checker" id="token-pro">
+      <h3>InkSentinel Pro workspace</h3>
+      <p>
+        Hold 25,000 {unit} in one linked wallet. Your tokens stay in
+        your wallet. Saved Radar presets, compound alerts (in-app,
+        hourly) and extra watchlists. Advanced Mode burns are not open.
+      </p>
+      {!signedIn ? <p role="status">Sign in and link your wallet to use Pro.</p>
+      : !data && !error ? <p role="status">Checking Pro access…</p>
+      : (
+        <>
+          <p role="status">
+            {status?.state === "active" && <>Pro active. Balance {status.eligibility.balance} {unit} at Ink block {status.eligibility.block}.</>}
+            {status?.state === "below" && <>Below Pro by {status.eligibility.shortfallForPro} {unit}. Your saved records stay readable and deletable.</>}
+            {status?.state === "link" && "Link your wallet above to activate Pro."}
+            {status?.state === "paused" && "Pro is paused. Free tools are unaffected; saved records stay readable and deletable."}
+            {status?.state === "unavailable" && "Pro check unavailable right now. Nothing was changed."}
+            {status?.state === "guest" && "Sign in to use Pro."}
+          </p>
+          <h4>Saved Radar presets</h4>
+          <ul>{ws.presets.map((p: any) => (
+            <li key={p.id}>{p.name} · {p.signal} · risk ≥ {p.minRisk}{" "}
+              <button type="button" className="tp-btn" onClick={() => restore(p)}>Restore</button>{" "}
+              {active && <button type="button" className="tp-btn" disabled={busy} onClick={() => rename("preset", p.id, p.name)}>Rename</button>}{" "}
+              <button type="button" className="tp-btn" disabled={busy} onClick={() => void mutate({ kind: "preset.delete", id: p.id })}>Delete</button>
+            </li>))}</ul>
+          {active && <div className="tp-checker-row">
+            <input aria-label="Preset name" placeholder="Preset name" value={presetName} onChange={(e) => setPresetName(e.target.value)} />
+            <select aria-label="Signal" value={signal} onChange={(e) => setSignal(e.target.value)}>
+              {["all", "launches", "warnings", "critical", "reduced"].map((x) => <option key={x} value={x}>{x}</option>)}
+            </select>
+            <input aria-label="Minimum risk" type="number" min={0} max={100} value={minRisk} onChange={(e) => setMinRisk(Number(e.target.value))} />
+            <button type="button" className="tp-btn tp-btn-primary" disabled={busy}
+              onClick={() => void mutate({ kind: "preset.create", name: presetName, signal, minRisk })}>Save preset</button>
+          </div>}
+          <h4>Compound alerts · In-app · hourly</h4>
+          <ul>{ws.alerts.map((a: any) => (
+            <li key={a.id}>{a.name} · {a.contract.slice(0, 6)}…{a.contract.slice(-4)} · liquidity drop ≥ {a.dropPct}% AND risk ≥ {a.scoreAtLeast}{" "}
+              <button type="button" className="tp-btn" disabled={busy} onClick={() => void mutate({ kind: "alert.delete", id: a.id })}>Delete</button>
+            </li>))}</ul>
+          {ws.events.length > 0 && <ul>{ws.events.map((e: any) => (
+            <li key={e.key}>{new Date(e.atMs).toLocaleString()} · {e.evidence}</li>))}</ul>}
+          {active && <div className="tp-checker-row">
+            <input aria-label="Alert name" placeholder="Alert name" value={alertName} onChange={(e) => setAlertName(e.target.value)} />
+            <input aria-label="Contract" placeholder="0x contract" value={alertContract} onChange={(e) => setAlertContract(e.target.value)} />
+            <input aria-label="Liquidity drop percent" type="number" min={1} max={100} value={dropPct} onChange={(e) => setDropPct(Number(e.target.value))} />
+            <input aria-label="Risk floor" type="number" min={0} max={100} value={scoreAtLeast} onChange={(e) => setScoreAtLeast(Number(e.target.value))} />
+            <button type="button" className="tp-btn tp-btn-primary" disabled={busy}
+              onClick={() => void mutate({ kind: "alert.create", name: alertName, contract: alertContract, dropPct, scoreAtLeast })}>Save alert</button>
+          </div>}
+          <h4>Extra watchlists</h4>
+          <ul>{ws.lists.map((l: any) => (
+            <li key={l.id}>{l.name} · {l.members.length} tokens{" "}
+              {active && <button type="button" className="tp-btn" disabled={busy} onClick={() => rename("list", l.id, l.name)}>Rename</button>}{" "}
+              <button type="button" className="tp-btn" disabled={busy} onClick={() => void mutate({ kind: "list.delete", id: l.id })}>Delete</button>
+              <ul>{l.members.map((m: string) => (
+                <li key={m}>{m.slice(0, 6)}…{m.slice(-4)}{" "}
+                  <button type="button" className="tp-btn" disabled={busy} onClick={() => void mutate({ kind: "list.remove", id: l.id, contract: m })}>Remove</button>
+                </li>))}</ul>
+              {active && <span className="tp-checker-row">
+                <input aria-label={`Add contract to ${l.name}`} placeholder="0x contract"
+                  value={member[l.id] ?? ""} onChange={(e) => setMember({ ...member, [l.id]: e.target.value })} />
+                <button type="button" className="tp-btn" disabled={busy}
+                  onClick={() => void mutate({ kind: "list.add", id: l.id, contract: member[l.id] ?? "" })}>Add</button>
+              </span>}
+            </li>))}</ul>
+          {active && <div className="tp-checker-row">
+            <input aria-label="Watchlist name" placeholder="Watchlist name" value={listName} onChange={(e) => setListName(e.target.value)} />
+            <button type="button" className="tp-btn tp-btn-primary" disabled={busy}
+              onClick={() => void mutate({ kind: "list.create", name: listName })}>Create list</button>
+          </div>}
+        </>
       )}
       {error && <p role="alert">{error}</p>}
     </div>

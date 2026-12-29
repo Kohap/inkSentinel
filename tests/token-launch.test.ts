@@ -66,20 +66,20 @@ describe("countdown states", () => {
     expect(atZero.state).toBe("verifying");
     expect(atZero.actionsEnabled).toBe(false);
     // Public projection of the shipped record is the verified live
-    // launch: identity and listing gates open, utility gates off.
+    // launch: identity, listing and Pro gates open; burns/fallback off.
     const pub = publicLaunchConfig(CURRENT_LAUNCH_RECORD);
     expect(pub).toMatchObject({
-      revision: 5, state: "live", countdownVisible: false,
+      revision: 6, state: "live", countdownVisible: false,
       verifiedLive: true,
       contract: "0x54Fb94bdbA98c7F0AdC730a4a4330d1B6a1B1E88",
       listingUrl: "https://www.hookit.fun/token/0x54Fb94bdbA98c7F0AdC730a4a4330d1B6a1B1E88",
       identity: { name: "Spectra", symbol: "ISPEC" },
-      gates: { publishIdentity: true, openListing: true, grantPro: false,
+      gates: { publishIdentity: true, openListing: true, grantPro: true,
         acceptBurns: false, monthlyFallback: false },
     });
     expect(launchConfigErrors(pub)).toEqual([]);
     expect(CURRENT_LAUNCH_RECORD.previous?.state).toBe("scheduled");
-    expect(CURRENT_LAUNCH_RECORD.audit).toHaveLength(2);
+    expect(CURRENT_LAUNCH_RECORD.audit).toHaveLength(3);
   });
 
   test("scheduled: parts from approved UTC instant, calendar offered", () => {
@@ -116,7 +116,7 @@ describe("countdown states", () => {
     const good = cfg({
       state: "live", verifiedLive: true, contract: CA,
       listingUrl: `https://www.hookit.fun/token/${CA}`,
-      gates: { publishIdentity: true, openListing: true, grantPro: false,
+      gates: { publishIdentity: true, openListing: true, grantPro: true,
         acceptBurns: false, monthlyFallback: false },
       feeDisclosure: fee,
     });

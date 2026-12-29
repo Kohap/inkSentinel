@@ -42,7 +42,7 @@ const VERIFIED_CONTRACT = "0x54Fb94bdbA98c7F0AdC730a4a4330d1B6a1B1E88";
 export const CURRENT_LAUNCH_RECORD: LaunchAdminRecord = {
   config: {
     ...structuredClone(SCHEDULED_LAUNCH_CONFIG),
-    revision: 5,
+    revision: 6,
     state: "live",
     countdownVisible: false,
     verifiedLive: true,
@@ -50,7 +50,7 @@ export const CURRENT_LAUNCH_RECORD: LaunchAdminRecord = {
     contract: VERIFIED_CONTRACT,
     listingUrl: `https://www.hookit.fun/token/${VERIFIED_CONTRACT}`,
     gates: {
-      publishIdentity: true, openListing: true, grantPro: false,
+      publishIdentity: true, openListing: true, grantPro: true,
       acceptBurns: false, monthlyFallback: false,
     },
     indexed: false,
@@ -102,6 +102,14 @@ export const CURRENT_LAUNCH_RECORD: LaunchAdminRecord = {
         "Hookit (factory, pool, tx, 0 bps hook tax, expired 30s " +
         "anti-snipe). Identity and listing gates open; Pro, burns " +
         "and fallback remain off.",
+    },
+    {
+      revision: 6, actorId: "owner", at: 1798573124691,
+      action: "launch-change", from: "live", to: "live",
+      note: "Owner instructed Pro kit tonight. grantPro open: saved " +
+        "Radar presets, compound in-app hourly alerts, extra " +
+        "watchlists, dual-provider fresh balance reauthorization, " +
+        "env kill switch. Burns and fallback remain off.",
     },
   ],
 };

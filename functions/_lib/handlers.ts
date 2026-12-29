@@ -39,6 +39,10 @@ import { evaluateProBalance, parseWallet } from "./pro-eligibility";
 import {
   WALLET_LINK_TTL_MS, recoverPersonalSigner, walletLinkMessage,
 } from "./wallet-link";
+import {
+  PRO_FEATURES, applyProOp, compound, isDeleteOp, parseWorkspace,
+  type ProOp, type ProWorkspace, type SnapshotObs,
+} from "./pro-workspace";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Row = Record<string, any>;
@@ -2253,6 +2257,7 @@ async function exportMyData(ctx: Ctx) {
   const user = requireUser(ctx);
   const proWallet = await readPref(ctx, user.id, PRO_WALLET_KEY)
     .catch(() => null);
+  const proWorkspace = await readWorkspace(ctx, user.id).catch(() => null);
   const [watches, rules, prefs, reports] = await Promise.all([
     ctx.db.selectAll<Row>("watches", `select=*&${eq("user_id", user.id)}`),
     loadRules(ctx, user.id),
@@ -2278,6 +2283,7 @@ async function exportMyData(ctx: Ctx) {
             ? proWallet.linkedAtMs : null,
         }
         : null,
+      proWorkspace,
       alertRules: rules.filter((r) => r.deletedAt == null).map((r) => ({
         address: r.address, preset: r.preset, config: r.config,
         active: r.active, createdAt: r.createdAt, updatedAt: r.updatedAt,
@@ -2396,43 +2402,62 @@ async function checkProEligibility(ctx: Ctx, args: Args) {
   return fetchProEligibility(ctx, wallet);
 }
 
+async function rpcCall(rpc: string, method: string, params: unknown[]) {
+  const res = await fetch(rpc, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    signal: AbortSignal.timeout(6_500),
+  });
+  const body = await res.json() as { result?: unknown; error?: unknown };
+  if (!res.ok || body.error || typeof body.result !== "string")
+    throw new Error("rpc");
+  return body.result;
+}
+
+/** Kit rule: two independent Ink providers must agree on chain,
+ *  decimals and balance at a common recent block before any Pro
+ *  decision. Disagreement or lag = unavailable, never a guess. */
 async function fetchProEligibility(ctx: Ctx, wallet: string) {
   const record = await loadLaunchRecord(ctx);
   const config = publicLaunchConfig(record);
   if (config.state !== "live" || !config.verifiedLive || !config.contract)
     throw new Error("Token utility is disabled until the verified launch is live.");
-  const data = "0x70a08231" + wallet.slice(2).padStart(64, "0");
-  let lastError: unknown = null;
-  for (const rpc of [INK_RPC, INK_RPC_SECONDARY]) {
-    try {
-      const call = async (method: string, params: unknown[]) => {
-        const res = await fetch(rpc, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-          signal: AbortSignal.timeout(8_000),
-        });
-        const body = await res.json() as { result?: unknown; error?: unknown };
-        if (!res.ok || body.error || typeof body.result !== "string")
-          throw new Error("rpc");
-        return body.result;
-      };
-      const chainId = Number(BigInt(await call("eth_chainId", [])));
-      if (chainId !== 57073) throw new Error("rpc");
-      const block = Number(BigInt(await call("eth_blockNumber", [])));
-      const raw = await call("eth_call",
-        [{ to: config.contract, data }, "latest"]);
-      return {
-        wallet, contract: config.contract, chainId, block,
-        checkedAtMs: Date.now(),
-        proGateOpen: config.gates.grantPro,
-        burnsGateOpen: config.gates.acceptBurns,
-        ...evaluateProBalance(BigInt(raw)),
-      };
-    } catch (error) { lastError = error; }
+  const contract = config.contract;
+  const rpcs = [INK_RPC, INK_RPC_SECONDARY];
+  try {
+    const chains = await Promise.all(rpcs.map((r) => rpcCall(r, "eth_chainId", [])));
+    if (chains.some((c) => Number(BigInt(c)) !== 57073)) throw new Error("rpc");
+    const heads = await Promise.all(rpcs.map((r) => rpcCall(r, "eth_blockNumber", [])));
+    const nums = heads.map((h) => Number(BigInt(h)));
+    if (Math.abs(nums[0]! - nums[1]!) > 8) throw new Error("rpc");
+    const block = Math.min(...nums);
+    const blockHex = "0x" + block.toString(16);
+    const data = "0x70a08231" + wallet.slice(2).padStart(64, "0");
+    const [decimals, balances] = await Promise.all([
+      Promise.all(rpcs.map((r) => rpcCall(r, "eth_call",
+        [{ to: contract, data: "0x313ce567" }, blockHex]))),
+      Promise.all(rpcs.map((r) => rpcCall(r, "eth_call",
+        [{ to: contract, data }, blockHex]))),
+    ]);
+    if (decimals.some((d) => BigInt(d) !== 18n)) throw new Error("rpc");
+    if (BigInt(balances[0]!) !== BigInt(balances[1]!)) throw new Error("rpc");
+    return {
+      wallet, contract, chainId: 57073, block,
+      checkedAtMs: Date.now(),
+      proGateOpen: config.gates.grantPro && !proPaused(ctx),
+      burnsGateOpen: config.gates.acceptBurns,
+      ...evaluateProBalance(BigInt(balances[0]!)),
+    };
+  } catch {
+    throw new Error("Eligibility check unavailable. Try again shortly.");
   }
-  throw lastError instanceof Error && lastError.message.startsWith("Enter")
-    ? lastError : new Error("Eligibility check unavailable. Try again shortly.");
+}
+
+/** Separate server-side Pro kill switch (kit): env pause overrides
+ *  the grantPro gate instantly on redeploy; default follows gate. */
+function proPaused(ctx: Ctx): boolean {
+  return String((ctx.env as Record<string, unknown>).INKSENTINEL_PRO_PAUSED ?? "") === "true";
 }
 
 // ------------------------------------------- pro wallet linking (phase 2)
@@ -2537,6 +2562,109 @@ async function unlinkProWallet(ctx: Ctx) {
   await ctx.db.delete("preferences",
     `${eq("user_id", user.id)}&${eq("key", PRO_WALLET_KEY)}`);
   return { linked: false, wallet: null, eligibility: null };
+}
+
+
+// ------------------------------------------- pro workspace (kit)
+const PRO_WORKSPACE_KEY = "proWorkspace";
+
+async function readWorkspace(ctx: Ctx, userId: string): Promise<ProWorkspace> {
+  const raw = await readPref(ctx, userId, PRO_WORKSPACE_KEY);
+  return parseWorkspace(raw);
+}
+async function writeWorkspace(ctx: Ctx, userId: string, ws: ProWorkspace) {
+  await ctx.db.upsert("preferences", [{
+    user_id: userId, key: PRO_WORKSPACE_KEY, value: JSON.stringify(ws),
+  }], "user_id,key");
+}
+
+/** Authenticated Pro state. Guest/link/below/active/paused/
+ *  unavailable are distinct; client state never authorizes. */
+async function proStatus(ctx: Ctx) {
+  const record = await loadLaunchRecord(ctx);
+  const config = publicLaunchConfig(record);
+  const gateOpen = config.state === "live" && config.verifiedLive
+    && config.gates.grantPro && !proPaused(ctx);
+  if (!gateOpen) return { state: "paused", features: [] as string[],
+    wallet: null, eligibility: null };
+  if (!ctx.user) return { state: "guest", features: [] as string[],
+    wallet: null, eligibility: null };
+  const link = await readPref(ctx, ctx.user.id, PRO_WALLET_KEY);
+  const wallet = link ? parseWallet(link.wallet) : null;
+  if (!wallet) return { state: "link", features: [] as string[],
+    wallet: null, eligibility: null };
+  try {
+    const eligibility = await fetchProEligibility(ctx, wallet);
+    const active = eligibility.proEligible;
+    return { state: active ? "active" : "below",
+      features: active ? [...PRO_FEATURES] : [], wallet, eligibility };
+  } catch {
+    return { state: "unavailable", features: [] as string[], wallet, eligibility: null };
+  }
+}
+
+async function getProStatus(ctx: Ctx) { return proStatus(ctx); }
+
+/** Compound alerts: evaluate on read against the last two hourly
+ *  snapshots per rule (in-app, hourly). Only while active; unknown
+ *  data never triggers; event key dedupes per snapshot pair. */
+async function evaluateCompound(ctx: Ctx, ws: ProWorkspace): Promise<ProWorkspace> {
+  let changed = false;
+  for (const rule of ws.alerts) {
+    try {
+      const rows = await ctx.db.select<Row>("launch_snapshots",
+        `select=hour_bucket,captured_at,score,liquidity,coverage&${eq("address", rule.contract)}`
+        + `&order=hour_bucket.desc&limit=2`);
+      if (rows.length < 2) continue;
+      const nextRow = rows[0]!, prevRow = rows[1]!;
+      if (num(nextRow.hour_bucket) !== num(prevRow.hour_bucket) + 1) continue;
+      const obs = (r: Row): SnapshotObs => ({
+        id: `${rule.contract}:${num(r.hour_bucket)}`, contract: rule.contract,
+        chain: 57073, scope: "hookit-pool", atMs: num(r.captured_at) * 1000,
+        score: Number.isInteger(r.score) ? r.score : null,
+        liquidityCents: Math.round(num(r.liquidity) * 100),
+        trusted: r.coverage === "complete",
+      });
+      if (compound(rule, obs(prevRow), obs(nextRow)) !== "match") continue;
+      const key = `${rule.id}:${num(prevRow.hour_bucket)}:${num(nextRow.hour_bucket)}`;
+      if (ws.events.some((e) => e.key === key)) continue;
+      ws.events.unshift({ key, ruleId: rule.id, contract: rule.contract,
+        atMs: num(nextRow.captured_at) * 1000,
+        evidence: `Liquidity fell at least ${rule.dropPct}% between hourly snapshots `
+          + `while risk score was ${num(nextRow.score)} (floor ${rule.scoreAtLeast}).` });
+      ws.events = ws.events.slice(0, 100);
+      changed = true;
+    } catch { /* unknown: preserve state, never trigger */ }
+  }
+  if (changed && ctx.user) await writeWorkspace(ctx, ctx.user.id, ws);
+  return ws;
+}
+
+async function getProWorkspace(ctx: Ctx) {
+  const user = requireUser(ctx);
+  const status = await proStatus(ctx);
+  let workspace = await readWorkspace(ctx, user.id);
+  if (status.state === "active") workspace = await evaluateCompound(ctx, workspace);
+  return { status, workspace };
+}
+
+async function mutateProWorkspace(ctx: Ctx, args: Args) {
+  const user = requireUser(ctx);
+  const op = (args.op ?? {}) as ProOp;
+  if (!op || typeof op.kind !== "string") throw new Error("Unknown Pro action.");
+  // Deletes stay available after downgrade/pause; every create or
+  // edit reauthorizes with a fresh dual-provider balance read.
+  if (!isDeleteOp(op)) {
+    const status = await proStatus(ctx);
+    if (status.state !== "active")
+      throw new Error(status.state === "unavailable"
+        ? "Pro check unavailable. Try again shortly."
+        : "InkSentinel Pro is not active for this account.");
+  }
+  const current = await readWorkspace(ctx, user.id);
+  const next = applyProOp(current, op, Date.now(), crypto.randomUUID());
+  await writeWorkspace(ctx, user.id, next);
+  return { workspace: next };
 }
 
 // ------------------------------------------------- sentinel pro (pending)
@@ -2664,6 +2792,9 @@ const HANDLERS = new Map<string, (ctx: Ctx, args: Args) => Promise<unknown>>(Obj
   linkProWallet,
   getProWallet: (ctx) => getProWallet(ctx),
   unlinkProWallet: (ctx) => unlinkProWallet(ctx),
+  getProStatus: (ctx) => getProStatus(ctx),
+  getProWorkspace: (ctx) => getProWorkspace(ctx),
+  mutateProWorkspace,
   getTokenLaunch: (ctx) => getTokenLaunch(ctx),
   tokenLaunchAdmin,
   tokenAdminTransition,
@@ -2685,6 +2816,9 @@ const RATE_LIMITS = new Map<string, { limit: number; windowMs: number }>([
   ["linkProWallet", { limit: 20, windowMs: 5 * 60_000 }],
   ["getProWallet", { limit: 60, windowMs: 60_000 }],
   ["unlinkProWallet", { limit: 20, windowMs: 5 * 60_000 }],
+  ["getProStatus", { limit: 60, windowMs: 60_000 }],
+  ["getProWorkspace", { limit: 60, windowMs: 60_000 }],
+  ["mutateProWorkspace", { limit: 120, windowMs: 60_000 }],
   ["deleteMyData", { limit: 5, windowMs: 60 * 60_000 }],
   ["exportMyData", { limit: 20, windowMs: 60 * 60_000 }],
   // Heavy public reads (multi-query snapshot scans): legit clients
@@ -2705,7 +2839,7 @@ const WRITE_ACTIONS = new Set([
   "setAlertRulePaused", "deleteAlertRule", "testAlertRule",
   "markAlertsRead", "saveReport", "deleteReport",
   "tokenLaunchAdmin", "requestProWalletChallenge", "linkProWallet",
-  "unlinkProWallet",
+  "unlinkProWallet", "mutateProWorkspace",
 ]);
 const rateBuckets = new Map<string, { count: number; resetAt: number }>();
 function checkRateLimit(action: string, key: string): void {

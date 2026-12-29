@@ -196,7 +196,7 @@ describe("fee patch and persisted approval", () => {
   });
   test("persisted record parses; stale or corrupt records throw", () => {
     const body = JSON.stringify(CURRENT_LAUNCH_RECORD);
-    expect(parsePersistedLaunchRecord(body).config.revision).toBe(5);
+    expect(parsePersistedLaunchRecord(body).config.revision).toBe(6);
     expect(() => parsePersistedLaunchRecord("{nope")).toThrow();
     const stale = structuredClone(CURRENT_LAUNCH_RECORD);
     stale.config.revision = 2;

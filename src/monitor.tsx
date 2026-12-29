@@ -1780,6 +1780,19 @@ export function AlertsPage({ onOpen, onScan, onToast }: {
 export function RadarPage({ onOpen }: { onOpen: (address: string) => void }) {
   const radar = useQuery({ queryKey: ["radar"], queryFn: () => api.getRadar({}), refetchInterval: 60_000, staleTime: 30_000 });
   const [filter, setFilter] = useState("all");
+  const [minRisk, setMinRisk] = useState(0);
+  useEffect(() => {
+    try {
+      const raw = sessionStorage.getItem("inksentinel-radar-preset");
+      if (!raw) return;
+      sessionStorage.removeItem("inksentinel-radar-preset");
+      const preset = JSON.parse(raw);
+      const map: Record<string, string> = { launches: "launch", warnings: "warning" };
+      if (typeof preset.signal === "string")
+        setFilter(map[preset.signal] ?? preset.signal);
+      if (Number.isInteger(preset.minRisk)) setMinRisk(preset.minRisk);
+    } catch { /* manual filtering stays free */ }
+  }, []);
   const [search, setSearch] = useState("");
   const [reducedMotion] = useState(() =>
     typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
@@ -1787,6 +1800,7 @@ export function RadarPage({ onOpen }: { onOpen: (address: string) => void }) {
   const all = radar.data?.signals ?? [];
   const signals = all.filter((s: any) =>
     (filter === "all" || s.category === filter)
+    && (minRisk <= 0 || (typeof s.score === "number" && s.score >= minRisk))
     && matchesLaunchSearch(s, search));
   const viewState = radarViewState({
     isPending: radar.isPending, hasData: radar.data != null,

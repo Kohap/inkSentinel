@@ -17,6 +17,8 @@ export interface Env {
   TOKEN_ADMIN_USER_IDS?: string;
   /** Alert outbox host switch; only exact "true" enables. Default OFF. */
   ALERT_OUTBOX_ENABLED?: string;
+  /** Pro kill switch; exact "true" pauses Pro regardless of gate. */
+  INKSENTINEL_PRO_PAUSED?: string;
 }
 
 export interface AuthUser {

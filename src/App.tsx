@@ -1697,10 +1697,10 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
 function TokenPage({ onScan, section }: { onScan: () => void; section?: string }) {
   const { config, serverNow, status } = useLaunchSync();
   useEffect(() => {
-    if (section !== "transparency") return;
+    if (section !== "transparency" && section !== "pro") return;
     let tries = 0;
     const t = window.setInterval(() => {
-      const el = document.getElementById("token-transparency");
+      const el = document.getElementById(section === "pro" ? "token-pro" : "token-transparency");
       if (el || ++tries > 40) {
         window.clearInterval(t);
         el?.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
