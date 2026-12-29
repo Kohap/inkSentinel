@@ -14,8 +14,8 @@ const handlers = read("functions/_lib/handlers.ts");
 
 describe("report save cannot freeze", () => {
   test("every action fetch carries a hard timeout", () => {
-    expect(api).toContain("ACTION_TIMEOUT_MS = 25_000");
-    expect(api).toContain("signal: AbortSignal.timeout(ACTION_TIMEOUT_MS)");
+    expect(api).toContain("ACTION_TIMEOUT_MS = 15_000");
+    expect(api).toContain("AbortSignal.timeout(ACTION_TIMEOUT_MS)");
     expect(api).toContain("Request timed out. Check before retrying.");
   });
 

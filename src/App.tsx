@@ -461,7 +461,7 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
   const queryClient = useQueryClient();
   const detail = useQuery({
     queryKey: ["launch", address],
-    queryFn: () => api.getLaunch({ address }),
+    queryFn: ({ signal }) => api.getLaunch({ address }, signal),
     // An open drawer must converge on a new publication even if the
     // revision check is failing; board/monitor/radar already poll.
     refetchInterval: 60_000,
@@ -1694,8 +1694,21 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
 
 /* ------------------------------------------------ token, methodology, legal */
 
-function TokenPage({ onScan }: { onScan: () => void }) {
-  const { config, serverNow } = useLaunchSync();
+function TokenPage({ onScan, section }: { onScan: () => void; section?: string }) {
+  const { config, serverNow, status } = useLaunchSync();
+  useEffect(() => {
+    if (section !== "transparency") return;
+    let tries = 0;
+    const t = window.setInterval(() => {
+      const el = document.getElementById("token-transparency");
+      if (el || ++tries > 40) {
+        window.clearInterval(t);
+        el?.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+        el?.focus({ preventScroll: true });
+      }
+    }, 100);
+    return () => window.clearInterval(t);
+  }, [section]);
   const display = deriveLaunchDisplay(config, serverNow);
   const explore = () => {
     document.getElementById("token-utility")?.scrollIntoView({
@@ -1705,7 +1718,7 @@ function TokenPage({ onScan }: { onScan: () => void }) {
   return (
     <>
       <Suspense fallback={<LazyFallback label="Loading token status…" />}>
-        <TokenHero config={config} serverNow={serverNow} onExplore={explore} />
+        <TokenHero config={config} serverNow={serverNow} loading={status === "loading"} onExplore={explore} />
       </Suspense>
       <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-2)] p-6">
         <p className="flex items-center gap-2 font-semibold">
@@ -1946,6 +1959,7 @@ type RouteState = {
   token: string | null;
   /** Dedicated full-page token analysis (analysis=full), shareable. */
   fullAnalysis: boolean;
+  section: string;
 };
 
 const ALIASES: Record<string, Page> = {
@@ -1954,7 +1968,7 @@ const ALIASES: Record<string, Page> = {
   alerts: "alerts", monitor: "monitor", radar: "monitor",
   methodology: "methodology", weights: "methodology",
   status: "overview", "system-status": "overview", health: "overview",
-  token: "token", privacy: "privacy", terms: "terms",
+  token: "token", "token-transparency": "token", privacy: "privacy", terms: "terms",
 };
 const SORTS: Sort[] = ["volume", "newest", "mcap", "liquidity", "riskLow", "riskHigh", "change", "trades"];
 const BANDS: ("all" | Band)[] = ["all", "lower", "caution", "high", "extreme"];
@@ -1978,6 +1992,8 @@ function parseRoute(): RouteState {
     pageIndex: Math.max(0, Math.min(4000, Number(params.get("page") ?? 0) || 0)),
     token: EVM_RE.test(tokenParam) ? tokenParam.toLowerCase() : null,
     fullAnalysis: params.get("analysis") === "full" && EVM_RE.test(tokenParam),
+    section: aliasKey === "token-transparency" ? "transparency"
+      : (params.get("section") ?? "").slice(0, 40),
   };
 }
 
@@ -1992,6 +2008,7 @@ function routeHash(state: RouteState): string {
   }
   if (state.token) params.set("token", state.token);
   if (state.token && state.fullAnalysis) params.set("analysis", "full");
+  if (state.page === "token" && state.section) params.set("section", state.section);
   const qs = params.toString();
   return `#${state.page}${qs ? `?${qs}` : ""}`;
 }
@@ -2125,7 +2142,7 @@ export function App() {
     : { search: "", band: "all" as const, view: "all" as const, sort: "volume" as const, limit: PAGE_SIZE, offset: 0 };
   const board = useQuery({
     queryKey: ["board", boardParams],
-    queryFn: () => api.getBoard(boardParams),
+    queryFn: ({ signal }) => api.getBoard(boardParams, signal),
     enabled: true,
     // Board stats/account state feed every route (footer, detail
     // snapshot, watch state), so polling only on scanner/overview
@@ -2133,9 +2150,13 @@ export function App() {
     // whenever the revision check could not run.
     refetchInterval: 60_000,
     staleTime: 30_000,
-    // Filter changes keep the previous results on screen, labelled
-    // as updating below, instead of a multi-second skeleton.
-    placeholderData: keepPreviousData,
+    // Keep previous results only for band/view/sort/page changes.
+    // A new search must never present the old board (e.g. all
+    // 4,432 launches) as matches for the new query.
+    placeholderData: (prev, prevQuery) => {
+      const prevParams = prevQuery?.queryKey?.[1] as { search?: string } | undefined;
+      return prevParams?.search === boardParams.search ? prev : undefined;
+    },
   });
   const data = board.data;
   const stats = data?.stats;
@@ -2460,7 +2481,7 @@ export function App() {
           )}
           {route.page === "privacy" && <LegalPage kind="privacy" onScan={() => go("scanner")} />}
           {route.page === "terms" && <LegalPage kind="terms" onScan={() => go("scanner")} />}
-          {route.page === "token" && <TokenPage onScan={() => go("scanner")} />}
+          {route.page === "token" && <TokenPage section={route.section} onScan={() => go("scanner")} />}
               {route.page === "methodology" && (
             <WeightsPage onScan={() => go("scanner")} onToken={() => go("token")}
               version={stats?.scoringVersion ?? "2.1.0"} />
@@ -2565,7 +2586,7 @@ export function App() {
                 {(route.search || route.band !== "all") && (
                   <p role="status" className="mb-3 flex flex-wrap items-center gap-3 text-sm text-[var(--dim)]">
                     <span>
-                      {data ? `${data.total.toLocaleString()} launches match` : "Filtering"}
+                      {data && !board.isPlaceholderData ? `${data.total.toLocaleString()} launches match` : "Filtering"}
                       {route.search ? <> for “{route.search}”</> : ""}
                       {route.band !== "all" ? <> in {BAND_LABEL[route.band]}</> : ""}.
                     </span>

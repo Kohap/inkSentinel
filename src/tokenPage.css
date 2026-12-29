@@ -84,3 +84,5 @@
 @media(prefers-reduced-motion:reduce){
  .tp-count-num{animation:none}
 }
+
+.tp-transparency,.tp-utility{scroll-margin-top:96px}

@@ -28,6 +28,7 @@ export interface AuthUser {
 // groups every snapshot bucket and was called 2-3x per request,
 // intermittently timing out on launch night (2026-12-29).
 const readRpcCache = new Map<string, { at: number; value: unknown }>();
+const readRpcInflight = new Map<string, Promise<unknown>>();
 
 export class Db {
   // ECMAScript #private, not TS-private: TS-private fields are
@@ -81,12 +82,12 @@ export class Db {
     // load and took Radar/monitor down with them. Retry only
     // idempotent reads (GET selects + named read RPCs), never
     // writes: a retried write could duplicate or double-apply.
-    const attempts = retryRead ? 3 : 1;
+    const attempts = retryRead ? 2 : 1;
     for (let attempt = 1; ; attempt++) {
       try {
         const res = await fetch(`${this.#base}${path}`, {
           ...init,
-          signal: AbortSignal.timeout(20_000),
+          signal: AbortSignal.timeout(8_000),
           headers: { ...this.headers(), ...(init.headers ?? {}) },
         });
         const text = await res.text();
@@ -143,12 +144,21 @@ export class Db {
     table: string,
     query: string,
   ): Promise<{ rows: T[]; total: number }> {
-    const res = await fetch(`${this.#base}/rest/v1/${table}?${query}`, {
-      signal: AbortSignal.timeout(20_000),
-      headers: { ...this.headers(), prefer: "count=exact" },
-    });
-    const data = await res.json().catch(() => null) as T[] | null;
-    if (!res.ok || !Array.isArray(data)) {
+    let res: Response | null = null;
+    let data: T[] | null = null;
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        res = await fetch(`${this.#base}/rest/v1/${table}?${query}`, {
+          signal: AbortSignal.timeout(8_000),
+          headers: { ...this.headers(), prefer: "count=exact" },
+        });
+        data = await res.json().catch(() => null) as T[] | null;
+        if (res.ok && Array.isArray(data)) break;
+        if (attempt === 2 || !(res.status === 429 || res.status >= 500)) break;
+      } catch { if (attempt === 2) break; }
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    if (!res?.ok || !Array.isArray(data)) {
       throw new Error("Database request failed.");
     }
     const range = res.headers.get("content-range") ?? "";
@@ -204,12 +214,21 @@ export class Db {
       const hit = readRpcCache.get(fn);
       if (hit && Date.now() - hit.at < 30_000) return hit.value as T;
     }
-    const value = await this.request(`/rest/v1/rpc/${fn}`, {
-      method: "POST",
-      body: JSON.stringify(args),
-    }, readRpc) as T;
-    if (readRpc) readRpcCache.set(fn, { at: Date.now(), value });
-    return value;
+    if (readRpc) {
+      const pending = readRpcInflight.get(fn);
+      if (pending) return pending as Promise<T>;
+      const promise = this.request(`/rest/v1/rpc/${fn}`, {
+        method: "POST", body: JSON.stringify(args),
+      }, true).then((value) => {
+        readRpcCache.set(fn, { at: Date.now(), value });
+        return value;
+      }).finally(() => readRpcInflight.delete(fn));
+      readRpcInflight.set(fn, promise);
+      return promise as Promise<T>;
+    }
+    return await this.request(`/rest/v1/rpc/${fn}`, {
+      method: "POST", body: JSON.stringify(args),
+    }, false) as T;
   }
 
   // ---------------------------------------------------------- Supabase Auth
@@ -221,7 +240,7 @@ export class Db {
   ): Promise<{ status: number; data: Record<string, unknown> | null }> {
     const res = await fetch(`${this.#base}/auth/v1${path}`, {
       ...init,
-      signal: AbortSignal.timeout(20_000),
+      signal: AbortSignal.timeout(8_000),
       headers: {
         apikey: this.#anonKey,
         "content-type": "application/json",
@@ -282,7 +301,7 @@ export class Db {
   async deleteUser(userId: string): Promise<void> {
     const res = await fetch(`${this.#base}/auth/v1/admin/users/${encodeURIComponent(userId)}`, {
       method: "DELETE",
-      signal: AbortSignal.timeout(20_000),
+      signal: AbortSignal.timeout(8_000),
       headers: {
         apikey: this.#serviceKey,
         authorization: `Bearer ${this.#serviceKey}`,

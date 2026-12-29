@@ -38,18 +38,19 @@ const SESSION_ACTIONS = new Set([
 
 /** Hard ceiling per action so a hung request can never leave a
  *  button stuck on "Saving…" with the whole menu disabled. */
-export const ACTION_TIMEOUT_MS = 25_000;
+export const ACTION_TIMEOUT_MS = 15_000;
 
 async function callAction(
   action: string,
   args: Record<string, unknown> = {},
+  signal?: AbortSignal,
 ): Promise<unknown> {
   const token = SESSION_ACTIONS.has(action) ? getSessionToken() : null;
   let res: Response;
   try {
     res = await fetch("./actions", {
       method: "POST",
-      signal: AbortSignal.timeout(ACTION_TIMEOUT_MS),
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(ACTION_TIMEOUT_MS)]) : AbortSignal.timeout(ACTION_TIMEOUT_MS),
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         action,
@@ -90,13 +91,13 @@ type ActionName =
   | "signOut" | "privyLogin" | "getAccount" | "setAccountsEnabled"
   | "exportMyData" | "deleteMyData" | "getTokenLogos" | "getSentinelPro" | "tokenAdminTransition" | "getTokenLaunch" | "tokenLaunchAdmin";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-type ActionClient = Record<ActionName, (args?: Record<string, unknown>) => Promise<any>>;
+type ActionClient = Record<ActionName, (args?: Record<string, unknown>, signal?: AbortSignal) => Promise<any>>;
 export const api: ActionClient = new Proxy(
   {},
   {
     get: (_target, prop) =>
       typeof prop === "string"
-        ? (args: Record<string, unknown> = {}) => callAction(prop, args)
+        ? (args: Record<string, unknown> = {}, signal?: AbortSignal) => callAction(prop, args, signal)
         : undefined,
   },
 ) as ActionClient;

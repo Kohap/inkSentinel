@@ -313,7 +313,7 @@ async function overlaysFor(
   const latestBucket = Math.max(...rows.map((r) => hourBucket(r.fetchedAt)));
   const snapRows = await ctx.db.selectAll<Row>(
     "launch_snapshots",
-    `select=*&${inList("address", rows.map((r) => r.address))}`
+    `select=address,hour_bucket,captured_at,liquidity,score,band,market_cap,volume24h,trades24h,effective_fee_bps,coverage,hooks,evolve,gated_buy,velocity_fee,name,ticker,creator&${inList("address", rows.map((r) => r.address))}`
       + `&hour_bucket=gte.${latestBucket - 48}&order=hour_bucket.asc`,
   );
   const byAddress = new Map<string, SnapshotPoint[]>();
@@ -371,18 +371,31 @@ async function metaMap(ctx: Ctx): Promise<Map<string, string>> {
   return new Map(rows.map((r) => [String(r.key), String(r.value)]));
 }
 
+async function bucketProbe(ctx: Ctx, order: "asc" | "desc", before?: number) {
+  const rows = await ctx.db.select<Row>("launch_snapshots",
+    `select=hour_bucket,captured_at${before ? `&hour_bucket=lt.${before}` : ""}&order=hour_bucket.${order}&limit=1`);
+  return rows[0] ? { bucket: num(rows[0].hour_bucket), capturedAt: num(rows[0].captured_at) } : null;
+}
+async function bucketCount(ctx: Ctx, bucket: number) {
+  if (!bucket) return 0;
+  const page = await ctx.db.selectPage<Row>("launch_snapshots",
+    `select=address&hour_bucket=eq.${bucket}&limit=1`);
+  return page.total;
+}
 async function snapshotMeta(ctx: Ctx) {
-  const [health, meta] = await Promise.all([
-    ctx.db.rpc<Row>("health_summary"),
-    // Meta is part of the publication identity (below); its failure
-    // must not take snapshot reads down with it.
+  // Emergency: health_summary grouped ~1.5M snapshot rows on every
+  // board/detail/monitor/radar request (29s live). Indexed probes
+  // on (hour_bucket) answer the same identity in milliseconds.
+  const [latest, oldest, meta] = await Promise.all([
+    bucketProbe(ctx, "desc"),
+    bucketProbe(ctx, "asc"),
     metaMap(ctx).catch(() => new Map<string, string>()),
   ]);
-  const buckets = (health.buckets ?? []) as Row[];
-  const latest = buckets[buckets.length - 1];
-  const capturedAt = num(latest?.capturedAt);
-  const bucket = num(latest?.bucket);
-  const launchesTracked = num(latest?.count);
+  const capturedAt = latest?.capturedAt ?? 0;
+  const bucket = latest?.bucket ?? 0;
+  const launchesTracked = await bucketCount(ctx, bucket).catch(() => 0);
+  const buckets = latest && oldest
+    ? Array.from({ length: Math.max(1, bucket - oldest.bucket + 1) }) : [];
   const fetchedAt = num(meta.get("fetchedAt"));
   return {
     hoursTracked: buckets.length,
@@ -528,7 +541,7 @@ async function getBoard(ctx: Ctx, args: Args) {
     trades: "trades24h.desc,address.asc",
   };
   const query = [
-    "select=*",
+    "select=address,name,ticker,quote_asset,rail,creator,launch_id,launched_at,market_cap,liquidity,reported_liquidity,liquidity_unstable,floor_value,price_eth,volume24h,volume1h,trades24h,change24h,change1h,drawdown6h,hook_tax_bps,hooks,score,band,flags,creator_launches,fetched_at,factory,pool_id,market_count,evolve,evolve_fee_bps,evolve_dao,effective_fee_bps,gated_buy,velocity_fee,coverage,unknowns,scoring_version",
     ...conditions,
     `order=${Object.hasOwn(orderings, sort) ? orderings[sort] : orderings.volume}`,
     `limit=${limit}`,
@@ -708,12 +721,10 @@ async function getLaunch(ctx: Ctx, args: Args) {
 }
 
 async function getMonitor(ctx: Ctx) {
-  const health = await ctx.db.rpc<Row>("health_summary");
-  const buckets = ((health.buckets ?? []) as Row[])
-    .map((b) => num(b.bucket))
-    .sort((a, b) => b - a);
-  const latest = buckets[0] ?? 0;
-  const prev = buckets[1] ?? 0;
+  const latestProbe = await bucketProbe(ctx, "desc");
+  const prevProbe = latestProbe ? await bucketProbe(ctx, "desc", latestProbe.bucket) : null;
+  const latest = latestProbe?.bucket ?? 0;
+  const prev = prevProbe?.bucket ?? 0;
   let changes: MonitorEvent[] = [];
   let totalChanges = 0;
   let comparison = { matched: 0, newInLatest: 0, missingFromLatest: 0, feeUnknown: 0, feeComparable: 0, hookComparable: 0 };
@@ -1064,13 +1075,16 @@ async function refreshLaunches(ctx: Ctx) {
 }
 
 async function getDataHealth(ctx: Ctx) {
-  const [health, meta] = await Promise.all([
-    ctx.db.rpc<Row>("health_summary"),
-    metaMap(ctx),
+  const [latestProbe, meta] = await Promise.all([
+    bucketProbe(ctx, "desc"), metaMap(ctx),
   ]);
-  const buckets = ((health.buckets ?? []) as Row[]).map((b) => ({
-    bucket: num(b.bucket), count: num(b.count), capturedAt: num(b.capturedAt),
-  })).sort((a, b) => a.bucket - b.bucket);
+  const prevProbe = latestProbe ? await bucketProbe(ctx, "desc", latestProbe.bucket) : null;
+  const oldestProbe = await bucketProbe(ctx, "asc");
+  const probeList = [oldestProbe, prevProbe, latestProbe].filter(Boolean) as {bucket:number;capturedAt:number}[];
+  const buckets = await Promise.all([...new Map(probeList.map(b=>[b.bucket,b])).values()]
+    .sort((a,b)=>a.bucket-b.bucket)
+    .map(async (b) => ({ ...b, count: await bucketCount(ctx, b.bucket).catch(() => 0) })));
+  const health: Row = { launchesTracked: buckets[buckets.length-1]?.count ?? 0, coverage: {} };
   const latest = buckets[buckets.length - 1];
   const prev = buckets[buckets.length - 2];
   const nowSec = Math.floor(Date.now() / 1000);

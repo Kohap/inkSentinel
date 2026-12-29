@@ -21,9 +21,10 @@ const pad = (n: number) => String(n).padStart(2, "0");
 
 /** Large tabular numerals, subtle vertical digit transition, fine
  *  separators. Screen readers get the static date, not per-second noise. */
-export function LaunchCountdown({ config, serverNow }: {
-  config: LaunchConfig; serverNow: number | null;
+export function LaunchCountdown({ config, serverNow, loading }: {
+  config: LaunchConfig; serverNow: number | null; loading?: boolean;
 }) {
+  if (loading) return <p className="tp-count-status" role="status">Loading token status…</p>;
   const display = deriveLaunchDisplay(config, serverNow);
   if (display.state === "unavailable") {
     return (
@@ -90,8 +91,8 @@ const PLANNED_FACTS: [string, (c: LaunchConfig) => string][] = [
   ["Launch platform", (c) => c.planned.launchPlatform],
 ];
 
-export function TokenHero({ config, serverNow, onExplore }: {
-  config: LaunchConfig; serverNow: number | null; onExplore: () => void;
+export function TokenHero({ config, serverNow, loading, onExplore }: {
+  config: LaunchConfig; serverNow: number | null; loading?: boolean; onExplore: () => void;
 }) {
   const display = deriveLaunchDisplay(config, serverNow);
   // Fee verification pending blocks Copy CA / Buy even if identity is
@@ -125,11 +126,13 @@ export function TokenHero({ config, serverNow, onExplore }: {
         <p className="tp-sub">
           {display.state === "live"
             ? "Live on Ink. The utility token of InkSentinel. Scored by the same published rules as every launch."
-            : display.state === "unavailable"
+            : loading
+              ? "Checking token status. The scanner stays free."
+              : display.state === "unavailable"
               ? "Token status is temporarily unavailable. The scanner stays free."
               : "The planned utility token of InkSentinel. The scanner stays free. Its name and ticker are revealed here at launch, with the verified contract."}
         </p>
-        <LaunchCountdown config={config} serverNow={serverNow} />
+        <LaunchCountdown config={config} serverNow={serverNow} loading={loading} />
         <div className="tp-hero-actions">
           <button type="button" className="tp-btn tp-btn-primary" onClick={onExplore}>
             Explore utility
@@ -176,7 +179,7 @@ export function TokenHero({ config, serverNow, onExplore }: {
                 : " No official contract has been published. We’ll post the verified address here. Anyone selling a token claiming to be ours today is not us. Ignore any contract address in replies or DMs."}
           {display.awaitingIndexing &&
             " Awaiting first scanner snapshot."}
-          {" "}<a href="#token-transparency">Full fee disclosure</a>
+          {" "}<a href="#token?section=transparency">Full fee disclosure</a>
         </p>
         {(gates.copy || gates.scan || display.awaitingIndexing) && config.contract && (
           <p className="tp-ca" tabIndex={0}>{config.contract}</p>
@@ -292,7 +295,7 @@ export function TokenTransparency() {
     "No second fee collection by InkSentinel",
   ];
   return (
-    <section aria-label="Transparency commitments" className="tp-transparency" id="token-transparency">
+    <section aria-label="Transparency commitments" className="tp-transparency" id="token-transparency" tabIndex={-1}>
       <h2>Transparency</h2>
       <ul>
         {commitments.map((c) => (
