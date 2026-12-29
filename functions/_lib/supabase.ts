@@ -69,26 +69,45 @@ export class Db {
   private async request(
     path: string,
     init: RequestInit = {},
+    retryRead = false,
   ): Promise<unknown> {
-    const res = await fetch(`${this.#base}${path}`, {
-      ...init,
-      signal: AbortSignal.timeout(20_000),
-      headers: { ...this.headers(), ...(init.headers ?? {}) },
-    });
-    const text = await res.text();
-    let data: unknown = null;
-    try {
-      data = text ? JSON.parse(text) : null;
-    } catch {
-      data = null;
+    // Launch-night resilience (2026-12-29): heavy read RPCs
+    // (health_summary/board_stats) intermittently timed out under
+    // load and took Radar/monitor down with them. Retry only
+    // idempotent reads (GET selects + named read RPCs), never
+    // writes: a retried write could duplicate or double-apply.
+    const attempts = retryRead ? 3 : 1;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const res = await fetch(`${this.#base}${path}`, {
+          ...init,
+          signal: AbortSignal.timeout(20_000),
+          headers: { ...this.headers(), ...(init.headers ?? {}) },
+        });
+        const text = await res.text();
+        let data: unknown = null;
+        try {
+          data = text ? JSON.parse(text) : null;
+        } catch {
+          data = null;
+        }
+        if (!res.ok) {
+          if (attempt < attempts && (res.status === 429 || res.status >= 500)) {
+            await new Promise((r) => setTimeout(r, 300 * attempt));
+            continue;
+          }
+          // Never forward the PostgREST message: it carries schema,
+          // constraint and sometimes row detail to unauthenticated
+          // callers of public actions.
+          throw new Error("Database request failed.");
+        }
+        return data;
+      } catch (err) {
+        if (attempt >= attempts) throw err;
+        if (err instanceof Error && err.message === "Database request failed.") throw err;
+        await new Promise((r) => setTimeout(r, 300 * attempt));
+      }
     }
-    if (!res.ok) {
-      // Never forward the PostgREST message: it carries schema,
-      // constraint and sometimes row detail to unauthenticated
-      // callers of public actions.
-      throw new Error("Database request failed.");
-    }
-    return data;
   }
 
   /** Paginated select; returns every matching row. */
@@ -100,6 +119,7 @@ export class Db {
     for (let offset = 0; ; offset += 1000) {
       const page = await this.request(
         `/rest/v1/${table}?${query}&limit=1000&offset=${offset}`,
+        {}, true,
       ) as T[];
       rows.push(...page);
       if (page.length < 1000) return rows;
@@ -110,7 +130,7 @@ export class Db {
     table: string,
     query: string,
   ): Promise<T[]> {
-    return await this.request(`/rest/v1/${table}?${query}`) as T[];
+    return await this.request(`/rest/v1/${table}?${query}`, {}, true) as T[];
   }
 
   /** One page plus the exact total (PostgREST count=exact). */
@@ -177,7 +197,7 @@ export class Db {
     return await this.request(`/rest/v1/rpc/${fn}`, {
       method: "POST",
       body: JSON.stringify(args),
-    }) as T;
+    }, fn === "board_stats" || fn === "health_summary") as T;
   }
 
   // ---------------------------------------------------------- Supabase Auth

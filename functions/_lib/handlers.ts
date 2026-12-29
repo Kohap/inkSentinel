@@ -413,7 +413,16 @@ async function snapshotMeta(ctx: Ctx) {
  *  ingestion, no private data: latest accepted capture + board
  *  fetch identity only. */
 async function getPublicationRevision(ctx: Ctx) {
-  const [snapshot, meta] = await Promise.all([snapshotMeta(ctx), metaMap(ctx)]);
+  // Lightweight sync must not 400 when health_summary blips:
+  // fall back to meta identity so clients keep polling.
+  const [snapshot, meta] = await Promise.all([
+    snapshotMeta(ctx).catch(() => ({
+      hoursTracked: 0, lastCapturedAt: 0, launchesTracked: 0,
+      retentionDays: 14,
+      publication: { revision: "", capturedAt: 0, fetchedAt: 0, bucket: null, launchesTracked: 0 },
+    })),
+    metaMap(ctx).catch(() => new Map<string, string>()),
+  ]);
   const fetchedAt = num(meta.get("fetchedAt"));
   const scoringVersion = meta.get("scoringVersion") ?? SCORING_VERSION;
   return {
@@ -792,7 +801,17 @@ async function getMonitor(ctx: Ctx) {
 
 
 async function getRadar(ctx: Ctx) {
-  const monitor = await getMonitor(ctx);
+  // Radar chain signals must survive a monitor/health blip
+  // (2026-12-29 launch check: getMonitor intermittently 400ed
+  // and took all of Radar down). Degrade to no snapshot changes.
+  const monitor = await getMonitor(ctx).catch(async () => {
+    const snapshot = await snapshotMeta(ctx).catch(() => ({
+      hoursTracked: 0, lastCapturedAt: 0, launchesTracked: 0,
+      retentionDays: 14,
+      publication: { revision: "", capturedAt: 0, fetchedAt: 0, bucket: null, launchesTracked: 0 },
+    }));
+    return { snapshot, changes: [] as MonitorEvent[] };
+  });
   let chainEvents: Row[] = []; let checkpoint: Row | null = null; let token: Row | null = null;
   // Launch events only: MarketLaunched rows are stored for evidence
   // but never shown, and fetching them halved the launch window
