@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "InkSentinel on inksentinel.xyz: Cloudflare Pages + Supabase Postgres/Auth + GitHub Actions hourly refresh. Free tiers only; no token, payment or wallet.",
+  "description": "InkSentinel on inksentinel.xyz: Hookit launch risk scanner on Ink, Cloudflare Pages + Supabase Postgres/Auth + GitHub Actions hourly refresh. Spectra (ISPEC) live with holder Pro; burns closed. Free tiers only.",
   "scripts": {
     "dev": "vite",
     "build": "vite build",

@@ -29,11 +29,11 @@ describe("bundle: heavy code is off the entry path", () => {
     expect(read("src/privyBridge.tsx")).toContain("PrivyProvider");
   });
 
-  test("monitor, chart and pro panels are lazy", () => {
+  test("monitor, chart and token panels are lazy", () => {
     expect(app).not.toContain('from "./monitor"');
     expect(app).not.toContain('from "./pro"');
     expect(app).not.toContain('from "recharts"');
-    for (const chunk of ["./monitor", "./chart", "./pro"]) {
+    for (const chunk of ["./monitor", "./chart", "./tokenPage"]) {
       expect(app).toContain(`import("${chunk}")`);
     }
     // Closed scanner details must not mount chart/monitor chunks.

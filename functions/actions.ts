@@ -40,6 +40,30 @@ const SAFE_ERROR_PREFIXES = [
   "Token registry revision conflict",
   "Inactive or invalid token policy",
   "Database request failed",
+  // Wallet-link, Pro workspace and launch-admin user errors: exact
+  // safe messages written for the account holder, never internals.
+  "Link request expired",
+  "Signature did not match that wallet",
+  "That wallet is already linked to another account",
+  "Unknown Pro action",
+  "InkSentinel Pro is not active for this account",
+  "Pro check unavailable",
+  "Name must be 1 to 48 characters",
+  "Risk floor must be a whole number",
+  "Liquidity drop must be a whole number",
+  "Unknown item",
+  "That name is already used here",
+  "Preset limit reached",
+  "Pick a signal filter",
+  "Unknown preset",
+  "Alert limit reached",
+  "Watchlist limit reached",
+  "Unknown watchlist",
+  "Watchlist is full",
+  "Fresh admin confirmation required",
+  "Unknown launch action",
+  "Launch configuration change rejected",
+  "That launch is not in the current Hookit snapshot",
 ];
 
 function json(body: unknown, status = 200): Response {
@@ -103,6 +127,13 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
     return json({ result });
   } catch (error) {
     const raw = error instanceof Error ? error.message : "";
+    // Structured server log: action name and error class only.
+    // Never args, session tokens or upstream bodies.
+    console.error(JSON.stringify({
+      event: "action_error", action,
+      error: error instanceof Error ? error.name : "unknown",
+      safe: SAFE_ERROR_PREFIXES.some((prefix) => raw.startsWith(prefix)),
+    }));
     const safe = SAFE_ERROR_PREFIXES.some((prefix) => raw.startsWith(prefix));
     const message = safe ? raw : "Something went wrong. Try again.";
     const status = message.startsWith("Unknown action") ? 404

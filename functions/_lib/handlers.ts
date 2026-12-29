@@ -23,9 +23,9 @@ import {
 } from "../../shared/monitor";
 import { MAX_LOGO_BYTES, isCid, sniffImage, thumbUrl } from "../../shared/logos";
 import { Db, eq, inList, type AuthUser, type Env } from "./supabase";
-import { classifySignal, OFFICIAL_TOKEN_DEFAULT } from "../../shared/radar";
+import { classifySignal } from "../../shared/radar";
 import { heartbeatStatus, liquidityProvenance, publicationIdentity } from "../../shared/provenance";
-import { unifyRegistries, guardedTransition } from "./token-host";
+import { guardedTransition } from "./token-host";
 import { tokenUtilityEnabled, PRO_BENEFITS } from "./token-utility";
 import { alertOutboxEnabled, idempotencyKey, selectFreshAlertEvents } from "./alert-outbox";
 import {
@@ -37,7 +37,7 @@ import { PENDING_LAUNCH_CONFIG } from "../../shared/tokenLaunch";
 import { INK_RPC, INK_RPC_SECONDARY } from "../../shared/radar";
 import { evaluateProBalance, parseWallet } from "./pro-eligibility";
 import {
-  WALLET_LINK_TTL_MS, recoverPersonalSigner, walletLinkMessage,
+  WALLET_LINK_TTL_MS, accountIdHash, recoverPersonalSigner, walletLinkMessage,
 } from "./wallet-link";
 import {
   PRO_FEATURES, applyProOp, compound, isDeleteOp, parseWorkspace,
@@ -117,6 +117,20 @@ interface LaunchRow {
   coverage: "complete" | "partial" | "insufficient";
   unknowns: string[]; scoringVersion: string; imageCid: string;
 }
+
+/** Columns mapLaunch reads; select=* dragged description/markets/
+ *  modules blobs through every list query. */
+const LAUNCH_COLS = "address,name,ticker,description,twitter,website,telegram,"
+  + "quote_asset,rail,creator,launch_id,launched_at,market_cap,liquidity,"
+  + "reported_liquidity,liquidity_unstable,floor_value,price_eth,volume24h,"
+  + "volume1h,trades24h,change24h,change1h,drawdown6h,hook_tax_bps,hooks,"
+  + "score,band,breakdown,flags,creator_launches,fetched_at,factory,pool_id,"
+  + "market_count,markets,modules,evolve,evolve_fee_bps,evolve_dao,"
+  + "effective_fee_bps,gated_buy,velocity_fee,coverage,unknowns,"
+  + "scoring_version,image_cid";
+const SNAPSHOT_COLS = "address,hour_bucket,captured_at,name,ticker,creator,"
+  + "score,band,market_cap,liquidity,volume24h,trades24h,effective_fee_bps,"
+  + "coverage,hooks,evolve,gated_buy,velocity_fee";
 
 function mapLaunch(r: Row): LaunchRow {
   return {
@@ -488,12 +502,16 @@ async function getPublicationRevision(ctx: Ctx) {
 }
 
 async function timelineFor(ctx: Ctx, address: string): Promise<SnapshotPoint[]> {
-  const rows = await ctx.db.selectAll<Row>(
+  // Retention is 14 days (336 hourly buckets): bound server-side
+  // with only the columns toPoint reads, never select=* + slice.
+  const rows = await ctx.db.select<Row>(
     "launch_snapshots",
-    `select=*&${eq("address", address)}&order=hour_bucket.desc`,
+    "select=address,hour_bucket,captured_at,name,ticker,creator,score,band,"
+      + "market_cap,liquidity,volume24h,trades24h,effective_fee_bps,coverage,"
+      + `hooks,evolve,gated_buy,velocity_fee&${eq("address", address)}`
+      + "&order=hour_bucket.desc&limit=336",
   );
-  // Retention is 14 days (336 hourly buckets); trim defensively.
-  return rows.slice(0, 336).reverse().map(toPoint);
+  return rows.reverse().map(toPoint);
 }
 
 async function watchedAddresses(ctx: Ctx): Promise<Set<string>> {
@@ -562,7 +580,7 @@ async function getBoard(ctx: Ctx, args: Args) {
   if (isEvmAddress(q)) {
     conditions.push(`or=(creator.eq.${q},address.eq.${q})`);
   } else if (q) {
-    const pattern = encodeURIComponent(`*${q.replace(/[%_*(),]/g, "")}*`);
+    const pattern = encodeURIComponent(`*${q.replace(/[%_*(),\\]/g, "")}*`);
     conditions.push(
       `or=(name.ilike.${pattern},ticker.ilike.${pattern},`
       + `address.ilike.${pattern},creator.ilike.${pattern})`,
@@ -875,17 +893,17 @@ async function getRadar(ctx: Ctx) {
   // Launch events only: MarketLaunched rows are stored for evidence
   // but never shown, and fetching them halved the launch window
   // (live: 100 rows -> 50 signals, chainEventCount read as a total).
-  const [chainEvents, checkpoint, token, utility, recent] = await Promise.all([
-    ctx.db.select<Row>("chain_events", "select=*&event_type=eq.launch&order=block_number.desc,log_index.desc&limit=100").catch(() => [] as Row[]),
-    ctx.db.select<Row>("indexer_checkpoints", "select=*&name=eq.hookit-launches")
+  const [chainEvents, checkpoint, launchRecord, recent] = await Promise.all([
+    ctx.db.select<Row>("chain_events", "select=id,token,launch_id,factory_label,factory,creator,tx_hash,block_number,block_timestamp,observed_at&event_type=eq.launch&order=block_number.desc,log_index.desc&limit=100").catch(() => [] as Row[]),
+    ctx.db.select<Row>("indexer_checkpoints", "select=block_number,updated_at&name=eq.hookit-launches")
       .then((rows) => rows[0] ?? null).catch(() => null),
-    ctx.db.select<Row>("official_token_registry", "select=*&id=eq.1")
-      .then((rows) => rows[0] ?? null).catch(() => null),
-    ctx.db.select<Row>("token_utility_registry", "select=*&id=eq.1")
-      .then((rows) => rows[0] ?? null).catch(() => null),
+    // Official token truth is the same launch record getTokenLaunch
+    // serves. The legacy registries were never updated at launch, so
+    // reading them here reported not_launched beside live Pro.
+    loadLaunchRecord(ctx).catch(() => null),
     ctx.db.select<Row>("launches", "select=address,name,ticker,creator,launched_at,score,band&order=launched_at.desc&limit=50").catch(() => [] as Row[]),
   ]);
-  const unified = unifyRegistries(token, utility, { env: ctx.env as Record<string, unknown> });
+  const launchConfig = launchRecord ? publicLaunchConfig(launchRecord) : null;
   // Enrich chain events by exact contract (chain 57073): once
   // Hookit indexes a launch its name/ticker must ride on the event
   // so symbol/name search finds it (2026-12-28 audit: MIND opened
@@ -952,12 +970,25 @@ async function getRadar(ctx: Ctx) {
     checkpoint: checkpoint ? { blockNumber: num(checkpoint.block_number), updatedAt: checkpoint.updated_at } : null,
     indexerStatus: !chainEvents.length ? "initializing"
       : checkpointAgeMs > 30 * 60_000 ? "stale" : "publishing",
-    officialToken: {
-      state: unified.mode === "pending" ? "not_launched" : unified.mode,
-      chainId: unified.chain, contract: unified.contract, symbol: unified.symbol,
-      thresholdRaw: unified.thresholdRaw, affiliation: OFFICIAL_TOKEN_DEFAULT.affiliation,
-      consistent: unified.consistent, conflicts: unified.conflicts,
-      grantsAllowed: unified.grantsAllowed, enabled: unified.enabled,
+    officialToken: launchConfig ? {
+      state: launchConfig.state === "live" ? "active"
+        : launchConfig.state === "paused" ? "suspended"
+        : launchConfig.state === "pending" ? "not_launched" : launchConfig.state,
+      chainId: 57073, contract: launchConfig.contract,
+      symbol: launchConfig.identity?.symbol ?? null,
+      thresholdRaw: null,
+      affiliation: "InkSentinel official token. Same scoring weights as every launch; no preferential scoring.",
+      consistent: true, conflicts: [] as string[],
+      grantsAllowed: launchConfig.state === "live" && launchConfig.verifiedLive
+        && launchConfig.gates.grantPro && !proPaused(ctx),
+      enabled: launchConfig.gates.grantPro,
+      gates: launchConfig.gates,
+    } : {
+      state: "unavailable", chainId: 57073, contract: null, symbol: null,
+      thresholdRaw: null,
+      affiliation: "InkSentinel official token. Same scoring weights as every launch; no preferential scoring.",
+      consistent: false, conflicts: ["launch-record-unavailable"],
+      grantsAllowed: false, enabled: false, gates: null,
     } };
 }
 
@@ -965,7 +996,7 @@ async function getCreator(ctx: Ctx, args: Args) {
   const creator = cleanAddress(args.address);
   const rows = (await ctx.db.selectAll<Row>(
     "launches",
-    `select=*&${eq("creator", creator)}&order=launched_at.desc,address.asc`,
+    `select=${LAUNCH_COLS}&${eq("creator", creator)}&order=launched_at.desc,address.asc`,
   )).map(mapLaunch);
   const overlays = await overlaysFor(ctx, rows);
   const bandCounts = { lower: 0, caution: 0, high: 0, extreme: 0 };
@@ -1338,9 +1369,54 @@ async function getDataHealth(ctx: Ctx) {
 
 // Bounded isolate cache: logos are content-addressed by CID, so a
 // repeat board view should not refetch the same thumbnails upstream.
-const logoCache = new Map<string, { url: string; at: number }>();
+// Capped by total bytes (not just entry count) with oldest-first
+// eviction; failures get a brief negative entry so a dead CID is
+// not refetched on every board view.
+const logoCache = new Map<string, { url: string | null; at: number }>();
 const LOGO_CACHE_MAX = 300;
+const LOGO_CACHE_MAX_BYTES = 8_000_000;
 const LOGO_CACHE_TTL_MS = 60 * 60 * 1000;
+const LOGO_NEGATIVE_TTL_MS = 5 * 60 * 1000;
+let logoCacheBytes = 0;
+
+function logoCacheSet(cid: string, url: string | null): void {
+  const prior = logoCache.get(cid);
+  if (prior?.url) logoCacheBytes -= prior.url.length;
+  logoCache.delete(cid);
+  logoCache.set(cid, { url, at: Date.now() });
+  if (url) logoCacheBytes += url.length;
+  while (logoCache.size > LOGO_CACHE_MAX
+      || logoCacheBytes > LOGO_CACHE_MAX_BYTES) {
+    const oldest = logoCache.keys().next().value;
+    if (!oldest || oldest === cid) break;
+    const entry = logoCache.get(oldest);
+    if (entry?.url) logoCacheBytes -= entry.url.length;
+    logoCache.delete(oldest);
+  }
+}
+
+/** Stream-read with a hard byte cap: abort as soon as the body
+ *  passes the cap instead of buffering an unbounded arrayBuffer. */
+async function readCapped(res: Response, cap: number): Promise<Uint8Array | null> {
+  if (!res.body) return null;
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > cap) {
+      await reader.cancel().catch(() => undefined);
+      return null;
+    }
+    chunks.push(value);
+  }
+  const buf = new Uint8Array(total);
+  let off = 0;
+  for (const chunk of chunks) { buf.set(chunk, off); off += chunk.length; }
+  return buf;
+}
 
 async function getTokenLogos(ctx: Ctx, args: Args) {
   const requested = Array.isArray(args.addresses) ? args.addresses : [];
@@ -1369,10 +1445,16 @@ async function getTokenLogos(ctx: Ctx, args: Args) {
     // ever poisoned); refresh already stores extractCid() output.
     if (!cid || !isCid(cid)) return { address, url: null };
     const hit = logoCache.get(cid);
-    if (hit && Date.now() - hit.at < LOGO_CACHE_TTL_MS) {
-      if (hit.url.length > budget) return { address, url: null };
-      budget -= hit.url.length;
-      return { address, url: hit.url };
+    if (hit) {
+      const ttl = hit.url ? LOGO_CACHE_TTL_MS : LOGO_NEGATIVE_TTL_MS;
+      if (Date.now() - hit.at < ttl) {
+        if (!hit.url) return { address, url: null };
+        if (hit.url.length > budget) return { address, url: null };
+        budget -= hit.url.length;
+        return { address, url: hit.url };
+      }
+      if (hit.url) logoCacheBytes -= hit.url.length;
+      logoCache.delete(cid);
     }
     try {
       const res = await fetch(thumbUrl(cid), {
@@ -1380,29 +1462,30 @@ async function getTokenLogos(ctx: Ctx, args: Args) {
         headers: { accept: "image/webp,image/png,image/jpeg,image/gif" },
         redirect: "error",
       });
-      if (!res.ok) return { address, url: null };
+      if (!res.ok) { logoCacheSet(cid, null); return { address, url: null }; }
       const declared = Number(res.headers.get("content-length") ?? 0);
-      if (declared > MAX_LOGO_BYTES) return { address, url: null };
-      const buf = new Uint8Array(await res.arrayBuffer());
-      if (buf.length === 0 || buf.length > MAX_LOGO_BYTES) {
+      if (declared > MAX_LOGO_BYTES) {
+        logoCacheSet(cid, null);
+        return { address, url: null };
+      }
+      const buf = await readCapped(res, MAX_LOGO_BYTES);
+      if (!buf || buf.length === 0) {
+        logoCacheSet(cid, null);
         return { address, url: null };
       }
       const sniffed = sniffImage(buf);
-      if (!sniffed) return { address, url: null };
+      if (!sniffed) { logoCacheSet(cid, null); return { address, url: null }; }
       let binary = "";
       for (let i = 0; i < buf.length; i += 8192) {
         binary += String.fromCharCode(...buf.slice(i, i + 8192));
       }
       const url = `data:${sniffed.contentType};base64,${btoa(binary)}`;
-      if (logoCache.size >= LOGO_CACHE_MAX) {
-        const oldest = logoCache.keys().next().value;
-        if (oldest) logoCache.delete(oldest);
-      }
+      logoCacheSet(cid, url);
       if (url.length > budget) return { address, url: null };
       budget -= url.length;
-      logoCache.set(cid, { url, at: Date.now() });
       return { address, url };
     } catch {
+      logoCacheSet(cid, null);
       return { address, url: null };
     }
   };
@@ -1685,7 +1768,9 @@ function mapRule(r: Row): LoadedRule {
 
 async function loadRules(ctx: Ctx, userId: string): Promise<LoadedRule[]> {
   const rows = await ctx.db.selectAll<Row>(
-    "alert_rules", `select=*&${eq("user_id", userId)}`,
+    "alert_rules",
+    "select=address,preset,config,revisions,pauses,active,paused_at,"
+      + `deleted_at,created_at,updated_at&${eq("user_id", userId)}`,
   );
   return rows.map(mapRule);
 }
@@ -1788,7 +1873,8 @@ async function getAlerts(ctx: Ctx) {
   const [{ prefs, history }, watchRows, rules] = await Promise.all([
     loadPrefs(ctx, user.id),
     ctx.db.selectAll<Row>(
-      "watches", `select=*&${eq("user_id", user.id)}&watched=eq.true`,
+      "watches",
+      `select=address,added_at_ms&${eq("user_id", user.id)}&watched=eq.true`,
     ),
     loadRules(ctx, user.id),
   ]);
@@ -1807,11 +1893,11 @@ async function getAlerts(ctx: Ctx) {
     const [snapRows, launchRows] = await Promise.all([
       ctx.db.selectAll<Row>(
         "launch_snapshots",
-        `select=*&${inList("address", watched)}`
+        `select=${SNAPSHOT_COLS}&${inList("address", watched)}`
           + `&hour_bucket=gte.${sinceBucket}&order=hour_bucket.asc`,
       ),
       ctx.db.selectAll<Row>(
-        "launches", `select=*&${inList("address", watched)}`,
+        "launches", `select=${LAUNCH_COLS}&${inList("address", watched)}`,
       ),
     ]);
     for (const r of snapRows) {
@@ -1845,11 +1931,12 @@ async function getAlerts(ctx: Ctx) {
 
   if (creatorSources.size) {
     const since = nowSec - 14 * 24 * 3600;
-    const fresh = (await ctx.db.selectAll<Row>(
+    // Server limit before the slice: only the newest 100 can show.
+    const fresh = (await ctx.db.select<Row>(
       "launches",
-      `select=*&${inList("creator", [...creatorSources.keys()])}`
-        + `&launched_at=gt.${since}&order=launched_at.desc`,
-    )).map(mapLaunch).slice(0, 100);
+      `select=${LAUNCH_COLS}&${inList("creator", [...creatorSources.keys()])}`
+        + `&launched_at=gt.${since}&order=launched_at.desc&limit=100`,
+    )).map(mapLaunch);
     const watchedSet = new Set(watched);
     for (const launch of fresh) {
       if (watchedSet.has(launch.address)) continue;
@@ -2197,8 +2284,11 @@ async function testAlertRule(ctx: Ctx, args: Args) {
 
 async function markAlertsRead(ctx: Ctx, args: Args) {
   const user = requireUser(ctx);
+  // Event keys are server-shaped (address:bucket:kind and friends):
+  // reject anything outside that charset instead of storing junk.
   const keys = Array.isArray(args.keys)
-    ? [...new Set(args.keys.map((k: unknown) => String(k).slice(0, 200)))].slice(0, 500)
+    ? [...new Set(args.keys.map((k: unknown) => String(k))
+        .filter((k: string) => /^[A-Za-z0-9:._-]{1,200}$/.test(k)))].slice(0, 500)
     : [];
   if (keys.length === 0) return { marked: 0 };
   const nowSec = Math.floor(Date.now() / 1000);
@@ -2350,11 +2440,10 @@ async function deleteMyData(ctx: Ctx) {
 }
 
 // ------------------------------------------- pre-launch token config
-/** Public, read-only launch config + server clock for countdown sync.
- *  Current record is SCHEDULED (owner-approved countdown to Tue
- *  2026-12-29 19:00 UTC) with no contract/listing and every financial
- *  switch off; candidate identity never leaks through
- *  publicLaunchConfig. Core scanner reads never depend on this action. */
+/** Public, read-only launch config + server clock. The persisted
+ *  record is live (grantPro open; acceptBurns and
+ *  monthlyFallback closed) and publicLaunchConfig is the only
+ *  projection clients see. Core scanner reads never depend on it. */
 async function loadLaunchRecord(ctx: Ctx): Promise<LaunchAdminRecord> {
   const rows = await ctx.db.select<Row>(
     "meta", `select=value&${eq("key", LAUNCH_RECORD_META_KEY)}`);
@@ -2381,10 +2470,9 @@ async function getTokenLaunch(ctx: Ctx) {
 
 /** Persisted owner approval for the launch config. Allowlist-only
  *  (TOKEN_ADMIN_USER_IDS; unset = nobody), revision-checked, audited
- *  in the meta table (no migration). Switches ship OFF: this endpoint
- *  changes nothing until the owner calls it. A timestamp alone still
- *  authorizes nothing; gate/live transitions need evidence digests
- *  enforced by applyLaunchChange. */
+ *  in the meta table (no migration). A timestamp alone authorizes
+ *  nothing; gate/live transitions need evidence digests enforced by
+  applyLaunchChange, and rollback never reopens burns/fallback. */
 async function tokenLaunchAdmin(ctx: Ctx, args: Args) {
   const user = requireUser(ctx);
   const admins = String(ctx.env.TOKEN_ADMIN_USER_IDS ?? "").split(",")
@@ -2437,10 +2525,10 @@ async function tokenLaunchAdmin(ctx: Ctx, args: Args) {
 
 
 // --------------------------------------- pro eligibility (read-only)
-/** Utility phase 1: public read-only balance check against the
- *  verified live contract. Grants nothing, asks for no signature,
- *  and cannot open Pro/burn gates. Unknown RPC state = error,
- *  never a guessed balance. */
+/** Public read-only balance check against the verified live
+ *  contract. Grants nothing by itself and asks for no signature;
+ *  Pro access is rechecked server-side on every workspace edit.
+ *  Unknown RPC state = error, never a guessed balance. */
 async function checkProEligibility(ctx: Ctx, args: Args) {
   const wallet = parseWallet(args.wallet);
   if (!wallet) throw new Error("Enter a valid EVM wallet address.");
@@ -2506,12 +2594,11 @@ function proPaused(ctx: Ctx): boolean {
 }
 
 // ------------------------------------------- pro wallet linking (phase 2)
-/** Utility phase 2, first live Pro feature: a signed-in account links
- *  one wallet by EIP-191 signature proof, so Pro eligibility is bound
- *  to that account instead of a pasted address anyone could claim.
- *  Stored in the existing preferences table (no migration; cascades
- *  on account deletion). Linking grants no Pro features, burn credit
- *  or spending approval; grantPro/acceptBurns gates stay as recorded. */
+/** A signed-in account links one wallet by EIP-191 signature proof,
+ *  so Pro eligibility is bound to that account instead of a pasted
+ *  address anyone could claim. Stored in the existing preferences
+ *  table (no migration; cascades on account deletion). Linking
+ *  grants no burn credit or spending approval; burns stay closed. */
 const PRO_WALLET_KEY = "proWalletLink";
 const PRO_CHALLENGE_KEY = "proWalletChallenge";
 
@@ -2537,7 +2624,7 @@ async function requestProWalletChallenge(ctx: Ctx, args: Args) {
   }], "user_id,key");
   return {
     wallet, expiresAtMs,
-    message: walletLinkMessage(wallet, nonce, expiresAtMs),
+    message: walletLinkMessage(wallet, nonce, expiresAtMs, accountIdHash(user.id)),
   };
 }
 
@@ -2546,17 +2633,20 @@ async function linkProWallet(ctx: Ctx, args: Args) {
   const wallet = parseWallet(args.wallet);
   if (!wallet) throw new Error("Enter a valid EVM wallet address.");
   const challenge = await readPref(ctx, user.id, PRO_CHALLENGE_KEY);
-  // Single-use: consume the challenge whatever the outcome, so a
-  // captured signature can never be replayed against a fresh link.
-  await ctx.db.delete("preferences",
+  // Single-use under parallel replay: the delete must return the
+  // challenge row. Two concurrent links race on the same row and
+  // only the winner gets it back; the loser stops here.
+  const consumed = await ctx.db.deleteReturning("preferences",
     `${eq("user_id", user.id)}&${eq("key", PRO_CHALLENGE_KEY)}`);
+  if (consumed.length !== 1)
+    throw new Error("Link request expired. Start again.");
   if (!challenge || challenge.wallet !== wallet
       || typeof challenge.nonce !== "string"
       || typeof challenge.expiresAtMs !== "number"
       || challenge.expiresAtMs < Date.now())
     throw new Error("Link request expired. Start again.");
   const message = walletLinkMessage(
-    wallet, challenge.nonce, challenge.expiresAtMs);
+    wallet, challenge.nonce, challenge.expiresAtMs, accountIdHash(user.id));
   if (recoverPersonalSigner(message, args.signature) !== wallet)
     throw new Error("Signature did not match that wallet. Nothing was linked.");
   // One wallet, one account: another account holding this wallet
@@ -2712,22 +2802,30 @@ async function mutateProWorkspace(ctx: Ctx, args: Args) {
   return { workspace: next };
 }
 
-// ------------------------------------------------- sentinel pro (pending)
+// ------------------------------------------------- sentinel pro
+/** Same launch record as getTokenLaunch/getRadar: the legacy
+ *  registries were never updated at launch and reported Pro inactive
+ *  beside the live workspace. */
 async function getSentinelPro(ctx: Ctx) {
-  let official: Row | null = null; let utility: Row | null = null;
-  try { official = (await ctx.db.select<Row>("official_token_registry", "select=*&id=eq.1"))[0] ?? null; } catch { /* pending */ }
-  try { utility = (await ctx.db.select<Row>("token_utility_registry", "select=*&id=eq.1"))[0] ?? null; } catch { /* staging migration not run */ }
-  const view = unifyRegistries(official, utility, { env: ctx.env as Record<string, unknown> });
+  const record = await loadLaunchRecord(ctx).catch(() => null);
+  const config = record ? publicLaunchConfig(record) : null;
   const admins = String(ctx.env.TOKEN_ADMIN_USER_IDS ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+  const proOpen = !!config && config.state === "live" && config.verifiedLive
+    && config.gates.grantPro && !proPaused(ctx);
   return {
-    state: view.mode === "pending" ? "pending" : view.mode,
-    enabled: view.enabled, grantsAllowed: view.grantsAllowed,
-    contract: view.contract, minimum: view.minimum, features: view.features,
-    consistent: view.consistent, conflicts: view.conflicts, revision: view.revision,
+    state: !config ? "unavailable" : proOpen ? "active"
+      : config.state === "live" ? "paused" : config.state,
+    enabled: proOpen, grantsAllowed: proOpen,
+    contract: config?.contract ?? null,
+    minimum: config?.planned.proHold ?? null,
+    features: proOpen ? [...PRO_FEATURES] : [],
+    consistent: config != null,
+    conflicts: config ? [] as string[] : ["launch-record-unavailable"],
+    revision: config?.revision ?? 0,
     benefits: PRO_BENEFITS, isAdmin: !!ctx.user && admins.includes(ctx.user.id),
-    copy: view.contract
-      ? "The scanner is free. Verify the official contract here before acting."
-      : "The scanner is free. The token is live; verify the official contract on the token page before acting. Ignore any contract address in replies or DMs. Sentinel Pro is not active yet.",
+    copy: proOpen
+      ? "The scanner is free. InkSentinel Pro is live for holders of 25,000 tokens in one linked wallet: saved Radar presets, compound alerts and extra watchlists. Burns are not open. Verify the official contract here before acting."
+      : "The scanner is free. Verify the official contract on the token page before acting. Ignore any contract address in replies or DMs. Burns are not open.",
     alertOutboxEnabled: alertOutboxEnabled(ctx.env as Record<string, unknown>),
   };
 }
@@ -2753,7 +2851,7 @@ async function tokenAdminTransition(ctx: Ctx, args: Args) {
     reviewedPolicy: args.reviewedPolicy ?? undefined,
     freshAdminConfirmation: args.freshAdminConfirmation === true,
     confirmedDescriptor: typeof args.confirmedDescriptor === "string" ? args.confirmedDescriptor : undefined,
-    confirmedAt: typeof args.confirmedAt === "number" ? args.confirmedAt : undefined,
+    confirmedAt: Date.now(), // server-derived; never client-supplied
   });
   const newRevision = await ctx.db.rpc<number>("token_utility_transition", {
     p_expected_revision: current.revision, p_mode: registry.mode,
@@ -2893,8 +2991,15 @@ function checkRateLimit(action: string, key: string): void {
       ? { limit: 180, windowMs: 60_000 }
       : { limit: 600, windowMs: 60_000 });
   const now = Date.now();
-  if (rateBuckets.size > 10_000) {
+  // Hard size cap: expired buckets first, then oldest-inserted, so
+  // a flood of distinct IPs cannot grow the map without bound.
+  if (rateBuckets.size >= 10_000) {
     for (const [k, v] of rateBuckets) if (v.resetAt <= now) rateBuckets.delete(k);
+    while (rateBuckets.size >= 10_000) {
+      const oldest = rateBuckets.keys().next().value;
+      if (!oldest) break;
+      rateBuckets.delete(oldest);
+    }
   }
   const bucketKey = `${action}:${key}`;
   const bucket = rateBuckets.get(bucketKey);

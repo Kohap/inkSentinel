@@ -75,8 +75,15 @@ async function flush() {
       const { logos } = await api.getTokenLogos({ addresses: chunk });
       const seen = new Set<string>();
       for (const { address, url } of logos) {
-        cache.set(address, url);
-        if (url) preload(url);
+        // Never trust an API-supplied URL blindly: data:image or a
+        // same-origin path only, so a poisoned response cannot make
+        // the browser contact a third party.
+        const safe = typeof url === "string"
+          && (DATA_URL_RE.test(url)
+            || (url.startsWith("/") && !url.startsWith("//")))
+          ? url : null;
+        cache.set(address, safe);
+        if (safe) preload(safe);
         seen.add(address);
       }
       persistCache();

@@ -587,10 +587,11 @@ function PrefsForm({ prefs }: { prefs: Alerts["prefs"] }) {
   const [newCreatorLaunch, setNewCreatorLaunch] = useState(prefs.newCreatorLaunch);
   const [saved, setSaved] = useState(false);
   const save = useMutation({
-    mutationFn: (values: { scoreMove: number; liquidityDropPct: number }) =>
-      api.setAlertPrefs({
-        ...values, bandChange, feeChange, hookChange, newCreatorLaunch,
-      }),
+    mutationFn: (values: {
+      scoreMove: number; liquidityDropPct: number;
+      bandChange: boolean; feeChange: boolean;
+      hookChange: boolean; newCreatorLaunch: boolean;
+    }) => api.setAlertPrefs(values),
     onSuccess: () => {
       setSaved(true);
       void queryClient.invalidateQueries({ queryKey: ["alerts"] });
@@ -618,7 +619,10 @@ function PrefsForm({ prefs }: { prefs: Alerts["prefs"] }) {
           return;
         }
         setFormError("");
-        save.mutate({ scoreMove: move, liquidityDropPct: drop });
+        save.mutate({
+          scoreMove: move, liquidityDropPct: drop,
+          bandChange, feeChange, hookChange, newCreatorLaunch,
+        });
       }}
       className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5">
       <h2 className="text-[15px] font-semibold tracking-[-0.015em]">Global thresholds</h2>
@@ -657,7 +661,7 @@ function PrefsForm({ prefs }: { prefs: Alerts["prefs"] }) {
         ))}
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-3">
-        <button type="submit" disabled={save.isPending} className={btnDark}>
+        <button type="submit" className={btnDark}>
           {save.isPending ? "Saving…" : "Save thresholds"}
         </button>
         {saved && <span role="status" className="text-sm text-[var(--emerald)]">Saved.</span>}
@@ -698,7 +702,13 @@ function SavedReports({ onOpen, onToast }: {
         );
       } else {
         try {
-          await navigator.clipboard.writeText(r.markdown);
+          // Same 5s race as ReportButtons: a hung clipboard write
+          // must not leave Copy pending forever.
+          await Promise.race([
+            navigator.clipboard.writeText(r.markdown),
+            new Promise((_, reject) =>
+              window.setTimeout(() => reject(new Error("clipboard timeout")), 5_000)),
+          ]);
           onToast("Report copied: paste it anywhere.");
         } catch {
           setError("Copy was blocked here. Use Download instead.");
@@ -723,6 +733,13 @@ function SavedReports({ onOpen, onToast }: {
         InkSentinel does not publish report links.
       </p>
       {reports.isPending && <p className="py-3 text-sm text-[var(--dim)]">Loading reports…</p>}
+      {reports.error && (
+        <p className="py-3 text-sm text-[var(--dim)]" role="alert">
+          Saved reports could not load.{" "}
+          <button type="button" className="inline-flex min-h-11 items-center font-medium text-[var(--purple-deep)] underline"
+            onClick={() => void reports.refetch()}>Retry</button>
+        </p>
+      )}
       {reports.data && list.length === 0 && (
         <p className="py-3 text-sm leading-relaxed text-[var(--dim)]">
           None yet. Open any launch and choose “Save report”.
@@ -942,7 +959,8 @@ function RuleEditor({ target, onClose, onSaved }: {
   const [config, setConfig] = useState<RuleConfig>(target.config);
   const [error, setError] = useState("");
   const save = useMutation({
-    mutationFn: () => api.saveAlertRule({ address: target.address, preset, config }),
+    mutationFn: (snapshot: { preset: RulePreset; config: RuleConfig }) =>
+      api.saveAlertRule({ address: target.address, ...snapshot }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["alerts"] });
       onSaved();
@@ -970,14 +988,14 @@ function RuleEditor({ target, onClose, onSaved }: {
       onClose={onClose}
       footer={<>
         <button type="button" className={btnOutline} onClick={onClose}>Cancel</button>
-        <button type="button" className={btnDark} disabled={save.isPending}
+        <button type="button" className={btnDark}
           onClick={() => {
             if (summarizeRule(config).length === 0) {
               setError("Choose at least one condition.");
               return;
             }
             setError("");
-            save.mutate();
+            save.mutate({ preset, config: { ...config } });
           }}>
           {save.isPending ? "Saving…" : "Save rule"}
         </button>
@@ -1214,6 +1232,13 @@ export function AlertsPage({ onOpen, onScan, onToast }: {
           </p>
           {intentLaunch.isPending && (
             <p className="mt-2 text-sm text-[var(--dim)]">Verifying this launch against the current snapshot…</p>
+          )}
+          {intentLaunch.error && (
+            <p className="mt-2 text-sm text-[var(--dim)]" role="alert">
+              This launch could not be verified right now. Your selection is kept here.{" "}
+              <button type="button" className="inline-flex min-h-11 items-center font-medium text-[var(--purple-deep)] underline"
+                onClick={() => void intentLaunch.refetch()}>Retry</button>
+            </p>
           )}
           {intentLaunch.data && !verifiedIntent && (
             <p className="mt-2 text-sm text-[var(--dim)]">
@@ -1806,7 +1831,7 @@ export function RadarPage({ onOpen }: { onOpen: (address: string) => void }) {
     isPending: radar.isPending, hasData: radar.data != null,
     error: Boolean(radar.error), total: all.length,
     filtered: signals.length,
-    filtering: filter !== "all" || search.trim() !== "",
+    filtering: filter !== "all" || search.trim() !== "" || minRisk > 0,
     indexerStale: radar.data?.indexerStatus === "stale",
   });
   const plotted = signals.slice(0, 16);
@@ -1850,6 +1875,16 @@ export function RadarPage({ onOpen }: { onOpen: (address: string) => void }) {
         <input aria-label="Search signals" placeholder="Search ticker or address" value={search}
           onChange={(e) => setSearch(e.target.value)}
           className="min-h-11 w-full min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 text-sm placeholder:text-[var(--faint)] focus:border-[var(--purple-line)] sm:w-auto sm:min-w-52" />
+        {minRisk > 0 && (
+          <span className="inline-flex min-h-11 items-center gap-2 rounded-full border border-[var(--purple-line)] bg-[var(--purple-soft)] px-3 text-sm font-medium text-[var(--purple-text)]">
+            Risk ≥ {minRisk} (saved preset)
+            <button type="button" aria-label="Clear minimum risk filter"
+              onClick={() => setMinRisk(0)}
+              className="inline-flex min-h-11 items-center font-semibold underline">
+              Clear
+            </button>
+          </span>
+        )}
       </div>
       {radar.isPending && (
         <div aria-label="Loading radar" className="grid gap-4 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)]">
@@ -1996,7 +2031,7 @@ export function RadarPage({ onOpen }: { onOpen: (address: string) => void }) {
               <p className="py-4 text-sm text-[var(--dim)]">
                 No events match this filter or search.{" "}
                 <button type="button" className="inline-flex min-h-11 items-center font-medium text-[var(--purple-text)] underline"
-                  onClick={() => { setFilter("all"); setSearch(""); }}>
+                  onClick={() => { setFilter("all"); setSearch(""); setMinRisk(0); }}>
                   Clear filter and search
                 </button>
               </p>

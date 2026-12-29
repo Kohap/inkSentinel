@@ -1,8 +1,8 @@
-// InkSentinel pre-launch token page (staging). One backend-controlled
-// launch config drives hero, countdown and footer. Starts PENDING: no
-// date, no countdown digits, no contract, no purchase link. The client
-// never invents a date and never trusts the device clock alone: it syncs
-// server time from getTokenLaunch and falls back to pending on failure.
+// InkSentinel token page. One backend-controlled launch config
+// drives hero, utility, Pro workspace and footer. The client never
+// invents a date or contract and never trusts the device clock
+// alone: it syncs server time from getTokenLaunch, shows a neutral
+// checking state while loading, and closes gates on failure.
 import { useEffect, useId, useRef, useState } from "react";
 import { CalendarPlus, Check, Copy, ExternalLink } from "lucide-react";
 
@@ -234,8 +234,8 @@ export function TokenUtilitySections({ config, serverNow }: {
         "workspace features, advanced alerts, saved radar filters and " +
         "expanded research tools. Tokens stay in your wallet: no lockup, " +
         "no staking, no spending approval, no transfer.",
-      points: ["Extra lists and alert rules", "Saved radar filters",
-        "Expanded research workspace", "Wallet linking and balance check live"],
+      points: ["Extra watchlists", "Saved Radar presets",
+        "Compound in-app alerts", "Wallet linking and balance check live"],
     },
     {
       name: "InkSentinel Advanced Mode", tag: advTag,
@@ -255,11 +255,13 @@ export function TokenUtilitySections({ config, serverNow }: {
     <section id="token-utility" aria-label="Token utility" className="tp-utility">
       <h2>Utility</h2>
       <p className="tp-section-sub">
-        {display.gates.pro || display.gates.burns || display.gates.monthlyFallback
-          ? "Only the utility gates marked active are open; the rest stays planned until implemented and verified."
-          : live
-            ? display.gates.pro ? "InkSentinel Pro is live for holders of 25,000 tokens in one linked wallet: saved Radar presets, compound alerts and extra watchlists below. Burns are not open. Holding never requires a spending approval." : "Utility is launching in phases: the read-only Pro eligibility checker and signature-proved wallet linking below are live. Pro features and burns open only after independent testing, and holding never requires a spending approval."
-            : "Future functionality is planned until implemented and verified."}{" "}
+        {display.gates.pro
+          ? "InkSentinel Pro is live for holders of 25,000 tokens in one linked wallet: saved Radar presets, compound alerts and extra watchlists below. Burns are not open. Holding never requires a spending approval."
+          : display.gates.burns || display.gates.monthlyFallback
+            ? "Only the utility gates marked active are open; the rest stays planned until implemented and verified."
+            : live
+              ? "Utility is launching in phases: the read-only Pro eligibility checker and signature-proved wallet linking below are live. Burns open only after independent testing, and holding never requires a spending approval."
+              : "Future functionality is planned until implemented and verified."}{" "}
         {config.feeDisclosure.status === "verified"
           ? "No additional hook tax is charged"
           : "No additional hook tax is planned"}; the Hookit base fee applies to
@@ -288,23 +290,32 @@ export function TokenUtilitySections({ config, serverNow }: {
 }
 
 /** Read-only balance checker: paste any wallet, no signature, no
- *  transaction, nothing granted. Pro features and burns stay gated
- *  until independently tested. */
+ *  transaction, nothing granted by the check itself. Burns stay
+ *  closed; Pro access needs the linked wallet below. */
 function ProEligibilityChecker({ unit }: { unit: string }) {
   const [wallet, setWallet] = useState("");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<null | {
+    wallet: string;
     balance: string; proEligible: boolean; burnReady: boolean;
     shortfallForPro: string; shortfallForBurn: string; block: number;
   }>(null);
   const [error, setError] = useState("");
+  const checkSeq = useRef(0);
   const check = async () => {
+    const checkedWallet = wallet.trim().toLowerCase();
+    const seq = ++checkSeq.current;
     setBusy(true); setError(""); setResult(null);
     try {
-      setResult(await api.checkProEligibility({ wallet: wallet.trim() }));
+      const r = await api.checkProEligibility({ wallet: checkedWallet });
+      // Sequence guard: a slower earlier check never overwrites a
+      // newer one, and the result stays bound to its wallet.
+      if (seq !== checkSeq.current) return;
+      setResult({ ...r, wallet: checkedWallet });
     } catch (e) {
+      if (seq !== checkSeq.current) return;
       setError(e instanceof Error ? e.message : "Check failed. Try again.");
-    } finally { setBusy(false); }
+    } finally { if (seq === checkSeq.current) setBusy(false); }
   };
   return (
     <div className="tp-checker">
@@ -319,7 +330,14 @@ function ProEligibilityChecker({ unit }: { unit: string }) {
         <label className="sr-only" htmlFor="pro-wallet">Wallet address</label>
         <input id="pro-wallet" value={wallet} spellCheck={false}
           autoComplete="off" placeholder="0x wallet address"
-          onChange={(e) => setWallet(e.target.value)}
+          onChange={(e) => {
+            setWallet(e.target.value);
+            // Editing invalidates the shown result: it described the
+            // previous wallet, not this one.
+            setResult(null); setError("");
+            checkSeq.current++;
+            setBusy(false);
+          }}
           onKeyDown={(e) => { if (e.key === "Enter" && !busy) void check(); }} />
         <button type="button" className="tp-btn tp-btn-primary"
           disabled={busy || wallet.trim().length < 42} onClick={() => void check()}>
@@ -327,9 +345,9 @@ function ProEligibilityChecker({ unit }: { unit: string }) {
         </button>
       </div>
       {error && <p role="alert">{error}</p>}
-      {result && (
+      {result && result.wallet === wallet.trim().toLowerCase() && (
         <p role="status">
-          Balance {result.balance} {unit} at Ink block {result.block}.{" "}
+          Balance {result.balance} {unit} for {result.wallet.slice(0, 6)}…{result.wallet.slice(-4)} at Ink block {result.block}.{" "}
           {result.proEligible
             ? "Meets the 25,000 Pro minimum."
             : `Below Pro by ${result.shortfallForPro} ${unit}.`}{" "}
@@ -342,11 +360,10 @@ function ProEligibilityChecker({ unit }: { unit: string }) {
   );
 }
 
-/** First live Pro feature: link one wallet to the signed-in account
- *  by signature proof, so eligibility belongs to the account, not a
- *  pasted address. Signing is free, is not a transaction, and grants
- *  no spending approval. Pro features and burns stay gated until
- *  independently tested; the linked balance is shown live. */
+/** Link one wallet to the signed-in account by signature proof, so
+ *  Pro eligibility belongs to the account, not a pasted address.
+ *  Signing is free, is not a transaction, and grants no spending
+ *  approval. Burns stay closed; the linked balance is shown live. */
 function ProWalletLink({ unit }: { unit: string }) {
   const signedIn = !!getSessionToken();
   const [state, setState] = useState<null | {
@@ -360,13 +377,14 @@ function ProWalletLink({ unit }: { unit: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
+  const [loadSeq, setLoadSeq] = useState(0);
   useEffect(() => {
     if (!signedIn) return;
     let alive = true;
-    api.getProWallet().then((r) => { if (alive) setState(r); })
+    api.getProWallet().then((r) => { if (alive) { setState(r); setError(""); } })
       .catch(() => { if (alive) setError("Could not load your linked wallet."); });
     return () => { alive = false; };
-  }, [signedIn]);
+  }, [signedIn, loadSeq]);
 
   const link = async () => {
     setBusy(true); setError("");
@@ -408,8 +426,7 @@ function ProWalletLink({ unit }: { unit: string }) {
         it to your account, so Pro eligibility is yours and cannot be
         claimed with a pasted address. Signing is free, is not a
         transaction, and grants no spending approval. One wallet per
-        account. Pro features and burns open only after independent
-        testing.
+        account. Burns are not open.
       </p>
       {!signedIn ? (
         <p role="status">Sign in first, then link your wallet here.</p>
@@ -432,11 +449,18 @@ function ProWalletLink({ unit }: { unit: string }) {
             </button>
           </div>
         </>
+      ) : state === null && error ? (
+        <div className="tp-checker-row">
+          <button type="button" className="tp-btn tp-btn-primary"
+            onClick={() => { setError(""); setLoadSeq((n) => n + 1); }}>
+            Retry
+          </button>
+        </div>
       ) : (
         <div className="tp-checker-row">
           <button type="button" className="tp-btn tp-btn-primary"
             disabled={busy || state === null} onClick={() => void link()}>
-            {busy ? "Waiting for signature…" : "Link wallet"}
+            {busy ? "Waiting for signature…" : state === null ? "Checking link…" : "Link wallet"}
           </button>
         </div>
       )}
@@ -467,7 +491,7 @@ function ProWorkspacePanel({ unit }: { unit: string }) {
     try { setData(await api.getProWorkspace()); setError(""); }
     catch (e) { setError(e instanceof Error ? e.message : "Pro workspace unavailable."); }
   };
-  useEffect(() => { if (signedIn) void load(); }, []);
+  useEffect(() => { if (signedIn) void load(); }, [signedIn]);
   const mutate = async (op: Record<string, unknown>) => {
     setBusy(true);
     try {
@@ -498,6 +522,14 @@ function ProWorkspacePanel({ unit }: { unit: string }) {
       </p>
       {!signedIn ? <p role="status">Sign in and link your wallet to use Pro.</p>
       : !data && !error ? <p role="status">Checking Pro access…</p>
+      : !data && error ? (
+        <p role="alert">
+          {error}{" "}
+          <button type="button" className="tp-btn" onClick={() => void load()}>
+            Retry
+          </button>
+        </p>
+      )
       : (
         <>
           <p role="status">

@@ -67,7 +67,7 @@ describe("header cannot overlap at 1363 or collapse late", () => {
   });
 
   test("one token entry per viewport is preserved", () => {
-    expect(shellCss).toContain("@media(min-width:791px){");
+    expect(shellCss).toContain("@media(min-width:64.0625em){");
     expect(shellCss).toContain(".tk-header{display:none}");
     expect(shellCss).toContain(".is-header nav a.is-token-link{display:inline-flex}");
   });

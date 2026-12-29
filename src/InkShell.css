@@ -100,7 +100,7 @@ details.is-group .is-group-links a{min-height:44px}
  .is-solid{margin-left:0;margin-right:0;font-size:13px;padding:0 14px;height:44px;gap:0}
  .is-solid .is-arrow{display:none}
  .is-menu{display:flex;align-items:center;justify-content:center;min-width:44px;height:44px;padding:0 4px;border:0;background:none;cursor:pointer;color:inherit}
- .is-header nav{display:none;position:absolute;left:0;top:100%;transform:none;background:var(--header-bg);flex-direction:column;width:100%;padding:10px 24px 20px;border-bottom:1px solid var(--line);gap:0;align-items:stretch;box-shadow:var(--shadow-lg)}
+ .is-header nav{display:none;position:absolute;left:0;top:100%;transform:none;background:var(--header-bg);flex-direction:column;width:100%;padding:10px 24px 20px;border-bottom:1px solid var(--line);gap:0;align-items:stretch;box-shadow:var(--shadow-lg);max-height:calc(100dvh - 68px);overflow-y:auto}
  .is-header nav[data-open=true]{display:flex;animation:is-enter .17s ease-out}
  .is-header nav a{padding:14px 4px;font-size:16px}
  .is-footinner{padding:0 6%}
@@ -148,9 +148,11 @@ details.is-group .is-group-links a{min-height:44px}
    outside the menu; the wordmark yields below 430px (eye mark and
    home link remain) so brand, Token, account, theme and menu all fit
    at 320px with 44px targets. */
-@media(min-width:791px){
+@media(min-width:64.0625em){
  /* Desktop: nav "Token / Coming soon" is the single token entry;
-    the status pill would duplicate it and crowd account controls. */
+    the status pill would duplicate it and crowd account controls.
+    Same 64em breakpoint as the nav collapse, so the pill is
+    present exactly while the nav is in the menu. */
  .tk-header{display:none}
 }
 @media(min-width:791px) and (max-width:1180px){
@@ -193,7 +195,7 @@ details.is-group .is-group-links a{min-height:44px}
 }
 @media(max-width:64em){
  .is-menu{display:flex;align-items:center;justify-content:center;min-width:44px;height:44px;padding:0 4px;border:0;background:none;cursor:pointer;color:inherit}
- .is-header nav{display:none;position:absolute;left:0;right:0;top:100%;transform:none;background:var(--header-bg);flex-direction:column;width:100%;padding:10px 24px 20px;border-bottom:1px solid var(--line);gap:0;align-items:stretch;box-shadow:var(--shadow-lg);z-index:41}
+ .is-header nav{display:none;position:absolute;left:0;right:0;top:100%;transform:none;background:var(--header-bg);flex-direction:column;width:100%;padding:10px 24px 20px;border-bottom:1px solid var(--line);gap:0;align-items:stretch;box-shadow:var(--shadow-lg);z-index:41;max-height:calc(100dvh - 68px);overflow-y:auto}
  .is-header nav[data-open=true]{display:flex;animation:is-enter .17s ease-out}
  .is-header nav a{padding:14px 4px;font-size:16px}
  /* The menu has room for the pill the inline nav shed. */

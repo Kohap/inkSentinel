@@ -128,6 +128,11 @@ export class Db {
     table: string,
     query: string,
   ): Promise<T[]> {
+    // Hard ceiling: 50 pages / 50,000 rows. Every legitimate caller
+    // is far below this (board ~5k launches, snapshots bounded by
+    // retention, private rows capped per account); past it the query
+    // is a bug or an attack, and paging forever is the DoS.
+    const MAX_PAGES = 50;
     const pageAt = (offset: number) => this.request(
       `/rest/v1/${table}?${query}&limit=1000&offset=${offset}`,
       {}, true,
@@ -135,7 +140,7 @@ export class Db {
     const first = await pageAt(0);
     if (first.length < 1000) return first;
     const rows: T[] = [...first];
-    for (let base = 1000; ; base += 8000) {
+    for (let base = 1000; base < MAX_PAGES * 1000; base += 8000) {
       const pages = await Promise.all(
         Array.from({ length: 8 }, (_, i) => pageAt(base + i * 1000)),
       );
@@ -144,6 +149,7 @@ export class Db {
         if (page.length < 1000) return rows;
       }
     }
+    throw new Error("Database request failed.");
   }
 
   async select<T = Record<string, unknown>>(
@@ -220,6 +226,17 @@ export class Db {
       method: "DELETE",
       headers: { prefer: "return=minimal" },
     });
+  }
+
+  /** Delete and return the removed rows, so single-use records can
+   *  prove this caller consumed the row (parallel replay loses). */
+  async deleteReturning<T = Record<string, unknown>>(
+    table: string, query: string,
+  ): Promise<T[]> {
+    return await this.request(`/rest/v1/${table}?${query}`, {
+      method: "DELETE",
+      headers: { prefer: "return=representation" },
+    }) as T[];
   }
 
   async rpc<T = unknown>(fn: string, args: Record<string, unknown> = {}): Promise<T> {

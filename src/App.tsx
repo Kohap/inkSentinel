@@ -28,7 +28,7 @@ const LazyFallback = ({ label }: { label: string }) => (
   <p role="status" className="py-6 text-center text-sm text-[var(--dim)]">{label}</p>
 );
 import { TokenLogo } from "./logo";
-const SentinelProPanel = lazy(() => import("./pro").then((m) => ({ default: m.SentinelProPanel })));
+import { LazyBoundary } from "./lazyBoundary";
 const TokenHero = lazy(() => import("./tokenPage").then((m) => ({ default: m.TokenHero })));
 const TokenUtilitySections = lazy(() => import("./tokenPage").then((m) => ({ default: m.TokenUtilitySections })));
 const TokenTransparency = lazy(() => import("./tokenPage").then((m) => ({ default: m.TokenTransparency })));
@@ -529,8 +529,10 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
 
   const saveNote = useMutation({
     mutationFn: (note: string) => api.setWatchNote({ address, note }),
-    onSuccess: () => {
-      setNoteDraft(null);
+    onSuccess: (_r, savedNote) => {
+      // Only clear the draft this save actually sent; a newer edit
+      // typed mid-save (if the field was re-enabled) stays dirty.
+      setNoteDraft((draft) => (draft === savedNote ? null : draft));
       setConfirmDiscard(false);
       void queryClient.invalidateQueries({ queryKey: ["launch", address] });
       void queryClient.invalidateQueries({ queryKey: ["board"] });
@@ -1054,7 +1056,7 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
               {tab === "timeline" && (
               <div key={`timeline-${address}`} role="tabpanel" id="detail-panel-timeline"
                 aria-labelledby="detail-tab-timeline" className="detail-panel">
-              <Suspense fallback={<LazyFallback label="Loading timeline…" />}><TimelineSection detail={d} onOpen={requestOpen} /></Suspense>
+              <LazyBoundary><Suspense fallback={<LazyFallback label="Loading timeline…" />}><TimelineSection detail={d} onOpen={requestOpen} /></Suspense></LazyBoundary>
               </div>
               )}
 
@@ -1261,10 +1263,10 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
                 {overflowOpen && (
                   <div ref={overflowRef} aria-label="Share report"
                     className="detail-panel absolute bottom-full left-0 z-10 mb-2 w-60 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2 shadow-[0_16px_40px_rgba(13,13,16,0.16)] max-sm:left-auto max-sm:right-0">
-                    <Suspense fallback={<LazyFallback label="Loading report actions…" />}>
+                    <LazyBoundary><Suspense fallback={<LazyFallback label="Loading report actions…" />}>
                       <ReportButtons address={launch.address} ticker={launch.ticker}
                         canSave={owner} onToast={onToast} menu />
-                    </Suspense>
+                    </Suspense></LazyBoundary>
                   </div>
                 )}
               </span>
@@ -1335,7 +1337,7 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
   onCreator: (wallet: string) => void;
   onNavigate: (route: Route) => void;
 }) {
-  const { config: launchConfig, serverNow: launchNow } = useLaunchSync();
+  const { config: launchConfig, serverNow: launchNow, status: launchStatus } = useLaunchSync();
   const launchDisplay = deriveLaunchDisplay(launchConfig, launchNow);
   const stats = data?.stats;
   const top = data?.launches[0];
@@ -1465,10 +1467,10 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
                   </span>
                 </span>
                 {evidence === "market" ? (
-                  <span key="m1" className="pv-pop"><em>FDV</em><b>{displayAmount(launch, "marketCap")}</b></span>
+                  <span key="m1" className="pv-pop"><em>FDV (max supply)</em><b>{displayAmount(launch, "marketCap")}</b></span>
                 ) : (
                   <span key="r1" className="pv-pop">
-                    <em>{launch.liquidityUnstable ? "Liquidity (last stable)" : "Liquidity"}</em>
+                    <em>{launch.liquidityUnstable ? "Liquidity (last stable)" : "Liquidity (Hookit pool)"}</em>
                     <b>{displayAmount(launch, "liquidity")}</b>
                     {launch.liquidityUnstable && (
                       <small className="block text-[11px] font-medium text-[var(--amber)]"
@@ -1676,9 +1678,11 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
           <div className="max-w-2xl">
             <h2 className="text-[24px] font-semibold tracking-[-0.02em]">Token &amp; pricing</h2>
             <p className="mt-2 text-[15px] leading-relaxed text-[var(--dim)]">
-              {launchStatusCopy(launchConfig, launchDisplay)}{" "}
-              {feeDisclosureSummary(launchConfig.feeDisclosure)}
-              {!launchDisplay.gates.copy &&
+              {launchStatus === "loading"
+                ? "Checking token status."
+                : launchStatusCopy(launchConfig, launchDisplay)}{" "}
+              {launchStatus !== "loading" && feeDisclosureSummary(launchConfig.feeDisclosure)}
+              {launchStatus !== "loading" && !launchDisplay.gates.copy &&
                 " Anyone selling a token claiming to be ours today is not us. Ignore any contract address in replies or DMs."}
             </p>
           </div>
@@ -1717,9 +1721,9 @@ function TokenPage({ onScan, section }: { onScan: () => void; section?: string }
   };
   return (
     <>
-      <Suspense fallback={<LazyFallback label="Loading token status…" />}>
+      <LazyBoundary><Suspense fallback={<LazyFallback label="Loading token status…" />}>
         <TokenHero config={config} serverNow={serverNow} loading={status === "loading"} onExplore={explore} />
-      </Suspense>
+      </Suspense></LazyBoundary>
       <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-2)] p-6">
         <p className="flex items-center gap-2 font-semibold">
           <BadgeCheck className="h-5 w-5" aria-hidden /> No paid scores. Ever.
@@ -1730,20 +1734,19 @@ function TokenPage({ onScan, section }: { onScan: () => void; section?: string }
           inputs are Hookit's public data, and every coin is scored by the same code.
         </p>
       </div>
-      <Suspense fallback={<LazyFallback label="Loading token utility…" />}>
+      <LazyBoundary><Suspense fallback={<LazyFallback label="Loading token utility…" />}>
         <TokenUtilitySections config={config} serverNow={serverNow} />
         <TokenTransparency />
-      </Suspense>
+      </Suspense></LazyBoundary>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <button type="button" onClick={onScan} className={`${btnPrimary} px-5`}>
           Use the free scanner
         </button>
         <p className="text-xs text-[var(--dim)]">
           <span className="font-medium text-[var(--text)]">Free today.</span>{" "}
-          {launchStatusCopy(config, display)}
+          {status === "loading" ? "Checking token status." : launchStatusCopy(config, display)}
         </p>
       </div>
-      <Suspense fallback={<LazyFallback label="Loading Sentinel Pro…" />}><SentinelProPanel state="pending-launch" /></Suspense>
       <Panel>
         <PanelHeader title="Where the money goes" description="Three streams, none of them touching the scoring code." />
         <div className="space-y-3 px-5 pb-5 pt-3 text-sm leading-relaxed text-[var(--dim)]">
@@ -1751,7 +1754,7 @@ function TokenPage({ onScan, section }: { onScan: () => void; section?: string }
             {display.gates.pro || display.gates.burns || display.gates.monthlyFallback
               ? "Only the token utility gates shown as active above are approved."
               : display.state === "live"
-                ? "The token is live; Pro and Advanced Mode gates are not active yet."
+                ? "The token is live and InkSentinel Pro is open for qualifying holders. Advanced Mode burns are not open."
                 : "No token economics are active or approved."}{" "}
             {feeDisclosureSummary(config.feeDisclosure)}{" "}
             {display.state === "live"
@@ -1848,7 +1851,7 @@ function WeightsPage({ onScan, onToken, version }: {
           Back to the scanner
         </button>
         <button type="button" onClick={onToken} className="min-h-11 text-sm font-medium text-[var(--purple-deep)] underline decoration-[var(--purple-line)] underline-offset-4 hover:decoration-[var(--purple)]">
-          Token &amp; pricing (roadmap)
+          Token &amp; pricing
         </button>
         <p className="text-xs text-[var(--faint)]">Same weights, every coin. No paid scores.</p>
       </div>
@@ -1905,15 +1908,15 @@ function CookieNotice({ onPrivacy, hidden = false }: { onPrivacy: () => void; hi
 
 function LegalPage({ kind, onScan }: { kind: "privacy" | "terms"; onScan: () => void }) {
   const sections: [string, string][] = kind === "privacy" ? [
-    ["What we store", "Your watchlist (contract addresses you star), the private notes you write on them, your alert thresholds and per-token alert rules (including their edit history, so past alerts keep their meaning), which alerts you have read, and any reports you save. Removing a star keeps the note until you clear it. Hourly snapshots of public Hookit launch data are kept for 14 days to power timelines, alerts and the hook monitor. Sign-in uses Privy (external wallet or email code); we store only an opaque account identifier to scope your private data. No payment details are stored, and signing in never requests a transaction or approval."],
-    ["Where launch data comes from", "Hookit's public launches API (hookit.fun) for Ink chain 57073. Creator wallets, pool figures and hook settings shown here are public launchpad data. Token logos are creator-supplied IPFS images that InkSentinel caches on its own server and serves from there, so your browser never contacts Hookit, IPFS gateways or creator websites to display them. Search filters appear in your browser history as part of the page link; note content never does."],
-    ["Cookies and analytics", "No advertising cookies, no analytics, no third-party trackers. Browser storage holds your light/dark mode choice, a flag remembering you dismissed the cookie notice, and, only while you are signed in, your session token, which signing out revokes on the server. Fonts are served with the app itself."],
-    ["Accounts and sharing", "Anyone can sign in free with a wallet or email code through Privy; the scanner itself needs no account and stays read-only for guests. Every account's watchlist, notes, alert settings, read state and saved reports are scoped to that account on the server; no other visitor can read them. Your private records are never sold or sent anywhere; reports leave only when you copy or download and share them yourself. Outbound links (Hookit, Ink explorer, X, project websites) take you to those sites under their own policies."],
-    ["Your control", "Remove a launch from your watchlist or clear its note at any time in the scanner, and delete saved reports on the Alerts page; deletion is immediate. From the account menu you can export everything stored for your account as JSON, sign out, or delete your account and all its data at once."],
+    ["What we store", "Your watchlist (contract addresses you star), the private notes you write on them, your alert thresholds and per-token alert rules (including their edit history, so past alerts keep their meaning), which alerts you have read, and any reports you save. Removing a star keeps the note until you clear it. If you use InkSentinel Pro, we also store the wallet address you link to your account (and when you linked it), your saved Radar presets, compound alert rules and the in-app events they produce, and your extra watchlists. A short-lived signature challenge (wallet, nonce and expiry) is stored only while you are linking a wallet and is consumed on use. Hourly snapshots of public Hookit launch data are kept for 14 days to power timelines, alerts and the hook monitor. Sign-in uses Privy (external wallet or email code); we store only an opaque account identifier to scope your private data. No payment details are stored, and signing in or linking a wallet never requests a transaction, approval or transfer."],
+    ["Where launch data comes from", "Hookit's public launches API (hookit.fun) for Ink chain 57073, plus Ink chain data for launch events and Pro balance checks. Creator wallets, pool figures and hook settings shown here are public launchpad data. Token logos are creator-supplied IPFS images that InkSentinel caches on its own server and serves from there, so your browser never contacts Hookit, IPFS gateways or creator websites to display them. Search filters appear in your browser history as part of the page link; note content never does."],
+    ["Cookies and browser storage", "No advertising cookies, no analytics, no third-party trackers. Browser storage holds your light/dark mode choice and a flag remembering you dismissed the cookie notice. Session storage (cleared when the tab closes) holds, only while relevant: your sign-in session token, which signing out revokes on the server; a pending alert selection (public launch identity only) so it survives sign-in; a saved Radar preset you asked to restore; and cached token logo images so pages paint without refetching them. Fonts are served with the app itself."],
+    ["Accounts and sharing", "Anyone can sign in free with a wallet or email code through Privy; the scanner itself needs no account and stays read-only for guests. Every account's watchlist, notes, alert settings, read state, saved reports, linked wallet and Pro workspace are scoped to that account on the server; no other visitor can read them. Your private records are never sold or sent anywhere; reports leave only when you copy or download and share them yourself. Outbound links (Hookit, Ink explorer, X, project websites) take you to those sites under their own policies."],
+    ["Your control", "Remove a launch from your watchlist or clear its note at any time in the scanner, delete saved reports on the Alerts page, and unlink your Pro wallet or delete Pro presets, compound alerts and extra watchlists on the token page; deletion is immediate. From the account menu you can export everything stored for your account as JSON (including your linked wallet and Pro workspace), sign out, or delete your account and all its data at once, which also removes the linked wallet and Pro workspace."],
   ] : [
     ["What InkSentinel is", "A triage signal built from public Hookit data: a 0–100 descriptive risk index with published weights, Hookit-reported settings, illustrative depth comparisons and creator history. It is not financial advice, not a safety guarantee, not a probability of loss, and not an audit."],
     ["No paid scores", "Nobody can pay to raise a score, remove a flag, or hide a launch. A project badge, if offered, verifies identity only and never changes the score."],
-    ["Token status", "The utility token of InkSentinel is live on Ink. The only official contract is the one published on the token page; ignore any contract address in replies or DMs. Pro and Advanced Mode are not active yet, and holding or burning never changes any risk score."],
+    ["Token status", "The utility token of InkSentinel is live on Ink. The only official contract is the one published on the token page; ignore any contract address in replies or DMs. InkSentinel Pro is live for accounts holding at least 25,000 tokens in one linked wallet. Advanced Mode burns and the monthly fallback are not open. Holding or burning never changes any risk score, and Pro never requires a spending approval or transfer."],
     ["Your responsibility", "Verify contracts on the Ink explorer, check liquidity and holders yourself, and never risk money you cannot lose. Scores can be wrong, stale between refreshes, or blind to holder concentration and insider wallets. Depth comparisons are not quotes and do not prove a sale will fill."],
     ["Data accuracy", "Figures come from Hookit's public API and Ink chain data. Verify contracts and liquidity yourself before acting."],
   ];
@@ -1924,7 +1927,7 @@ function LegalPage({ kind, onScan }: { kind: "privacy" | "terms"; onScan: () => 
           {kind === "privacy" ? "Privacy policy" : "Terms of use"}
         </h1>
         <p className="mt-3 text-[15px] leading-relaxed text-[var(--dim)]">
-          Last updated 25 December 2026.
+          Last updated 30 December 2026.
         </p>
       </div>
       <Panel>
@@ -2039,6 +2042,39 @@ const PAGE_DESCRIPTIONS: Record<Page, string> = {
 
 function setMeta(selector: string, content: string) {
   document.querySelector<HTMLMetaElement>(selector)?.setAttribute("content", content);
+}
+
+/** Sign-in chunk fallback: closable, Escape-aware, and honest if
+ *  the chunk is taking too long instead of spinning forever. */
+function SignInFallback({ onClose }: { onClose: () => void }) {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const t = window.setTimeout(() => setSlow(true), 12_000);
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    document.addEventListener("keydown", esc);
+    return () => {
+      window.clearTimeout(t);
+      document.removeEventListener("keydown", esc);
+    };
+  }, [onClose]);
+  return (
+    <div role="dialog" aria-modal="true" aria-label="Sign in"
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/30 p-4"
+      onClick={onClose}>
+      <div className="rounded-2xl bg-[var(--surface)] px-6 py-5 text-center"
+        onClick={(e) => e.stopPropagation()}>
+        <p role="status" className="text-sm text-[var(--dim)]">
+          {slow
+            ? "Sign-in is taking longer than usual. Check your connection, or close this and try again."
+            : "Loading sign-in…"}
+        </p>
+        <button type="button" onClick={onClose}
+          className="mt-4 inline-flex min-h-11 items-center rounded-full border border-[var(--border-strong)] px-5 text-sm font-medium">
+          Close
+        </button>
+      </div>
+    </div>
+  );
 }
 
 export function App() {
@@ -2487,11 +2523,11 @@ export function App() {
             <WeightsPage onScan={() => go("scanner")} onToken={() => go("token")}
               version={stats?.scoringVersion ?? "2.1.0"} />
           )}
-          {route.page === "monitor" && (<Suspense fallback={<LazyFallback label="Loading monitor…" />}><RadarPage onOpen={openLaunch} /></Suspense>)}
+          {route.page === "monitor" && (<LazyBoundary><Suspense fallback={<LazyFallback label="Loading monitor…" />}><RadarPage onOpen={openLaunch} /></Suspense></LazyBoundary>)}
           {route.page === "alerts" && (
-            <Suspense fallback={<LazyFallback label="Loading alerts…" />}>
+            <LazyBoundary><Suspense fallback={<LazyFallback label="Loading alerts…" />}>
               <AlertsPage onOpen={openLaunch} onScan={() => go("scanner")} onToast={showToast} />
-            </Suspense>
+            </Suspense></LazyBoundary>
           )}
           {route.page === "notfound" && (
             <div className="mx-auto max-w-lg py-16 text-center">
@@ -2622,8 +2658,8 @@ export function App() {
                 <div className="pv-columns pv-scgrid" aria-hidden="true">
                   <span>Launch</span>
                   <span className={route.sort === "newest" ? "pv-chosen" : ""}>Age</span>
-                  <span className={route.sort === "mcap" ? "pv-chosen" : ""}>FDV</span>
-                  <span className={route.sort === "liquidity" ? "pv-chosen" : ""}>Liquidity</span>
+                  <span className={route.sort === "mcap" ? "pv-chosen" : ""}>FDV (max supply)</span>
+                  <span className={route.sort === "liquidity" ? "pv-chosen" : ""}>Liquidity (Hookit pool)</span>
                   <span className={route.sort === "volume" ? "pv-chosen" : ""}>24h volume</span>
                   <span className={route.sort === "change" ? "pv-chosen" : ""}>24h change</span>
                   <span className={route.sort === "riskHigh" || route.sort === "riskLow" ? "pv-chosen" : ""}>Risk index</span>
@@ -2749,7 +2785,7 @@ export function App() {
                               {BAND_LABEL[route.band]} <X className="h-3.5 w-3.5" aria-hidden />
                             </button>
                           ) : undefined} />
-                        <Suspense fallback={<div className="px-5 py-10 text-center text-sm text-[var(--dim)]" role="status">Loading chart…</div>}><RiskDistributionChart stats={stats} band={route.band} onPick={pickBand} /></Suspense>
+                        <LazyBoundary><Suspense fallback={<div className="px-5 py-10 text-center text-sm text-[var(--dim)]" role="status">Loading chart…</div>}><RiskDistributionChart stats={stats} band={route.band} onPick={pickBand} /></Suspense></LazyBoundary>
                       </Panel>
                       <div className="space-y-6">
                         <div>
@@ -2815,7 +2851,7 @@ export function App() {
                         </div>
                       </div>
                     </div>
-                    <Suspense fallback={<LazyFallback label="Loading hook monitor…" />}><HookMonitorPanel onOpen={openLaunch} /></Suspense>
+                    <LazyBoundary><Suspense fallback={<LazyFallback label="Loading hook monitor…" />}><HookMonitorPanel onOpen={openLaunch} /></Suspense></LazyBoundary>
                   </div>
                   )}
                 </details>
@@ -2847,7 +2883,7 @@ export function App() {
       )}
 
       {passport && (
-        <Suspense fallback={<LazyFallback label="Loading creator passport…" />}>
+        <LazyBoundary><Suspense fallback={<LazyFallback label="Loading creator passport…" />}>
         <CreatorPassport
           address={passport}
           onClose={() => setPassport(null)}
@@ -2857,18 +2893,16 @@ export function App() {
             navigate({ page: "scanner", search: creator, band: "all", view: "all", pageIndex: 0, token: null, fullAnalysis: false });
           }}
         />
-        </Suspense>
+        </Suspense></LazyBoundary>
       )}
 
       <CookieNotice hidden={Boolean(route.token) || Boolean(passport)} onPrivacy={() => go("privacy")} />
       {signInLoaded && (
-        <Suspense fallback={signInOpen ? (
-          <div role="dialog" aria-modal="true" aria-label="Sign in" className="fixed inset-0 z-[70] flex items-center justify-center bg-black/30 p-4">
-            <p role="status" className="rounded-2xl bg-[var(--surface)] px-6 py-5 text-sm text-[var(--dim)]">Loading sign-in…</p>
-          </div>
+        <LazyBoundary><Suspense fallback={signInOpen ? (
+          <SignInFallback onClose={() => setSignInOpen(false)} />
         ) : null}>
           <SignInDialog open={signInOpen} onClose={() => setSignInOpen(false)} onToast={showToast} />
-        </Suspense>
+        </Suspense></LazyBoundary>
       )}
 
       {toast && (

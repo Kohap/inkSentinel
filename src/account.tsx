@@ -11,6 +11,7 @@ const PrivyLogout = lazy(() => import("./privyBridge").then((m) => ({ default: m
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleUserRound, X } from "lucide-react";
 import { api, setSessionToken } from "./api";
+import { LazyBoundary } from "./lazyBoundary";
 import type { Navigate } from "./InkShell";
 
 function downloadJson(filename: string, text: string) {
@@ -104,8 +105,8 @@ export function AccountMenu({ go, onToast, onSignIn }: {
       setOpen(false);
       if (a?.state === "visitor") setSessionToken(null);
       onToast(a?.state === "visitor"
-        ? "Your account and InkSentinel data were deleted."
-        : "Your InkSentinel data was deleted.");
+        ? "Your account and InkSentinel data were deleted, including any linked wallet and Pro workspace."
+        : "Your InkSentinel data was deleted, including any linked wallet and Pro workspace.");
       resetPrivate();
     },
     onError: () => onToast("Delete failed. Your data is unchanged."),
@@ -143,7 +144,31 @@ export function AccountMenu({ go, onToast, onSignIn }: {
     };
   }, [open ]);
 
-  if (!a) return null;
+  if (!a) {
+    // Loading or failed account read must never leave the header
+    // without a sign-in path.
+    return (
+      <span className="inline-flex items-center gap-1.5">
+        <button
+          type="button"
+          aria-label="Sign in"
+          onClick={onSignIn}
+          className="inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--line)] bg-[var(--field)] px-3.5 text-sm font-medium text-[var(--ink)] transition-colors duration-150 hover:border-[var(--purple-line)] hover:text-[var(--purple-text)] max-[640px]:px-2.5"
+        >
+          <CircleUserRound className="h-[18px] w-[18px] shrink-0" aria-hidden />
+          <span className="max-[640px]:hidden">
+            {account.error ? "Sign in" : "Checking account…"}
+          </span>
+        </button>
+        {account.error && (
+          <button type="button" onClick={() => void account.refetch()}
+            className="inline-flex min-h-11 items-center px-2 text-sm font-medium text-[var(--purple-text)] underline">
+            Retry
+          </button>
+        )}
+      </span>
+    );
+  }
 
   if (a.state === "guest" || a.state === "legacy-guest") {
     return (
@@ -176,9 +201,11 @@ export function AccountMenu({ go, onToast, onSignIn }: {
   return (
     <span ref={wrapRef} className="relative inline-flex">
       {privyLogout && (
-        <Suspense fallback={null}>
-          <PrivyLogout onDone={() => setPrivyLogout(false)} />
-        </Suspense>
+        <LazyBoundary label="Sign-out">
+          <Suspense fallback={null}>
+            <PrivyLogout onDone={() => setPrivyLogout(false)} />
+          </Suspense>
+        </LazyBoundary>
       )}
       <button
         ref={btnRef}
@@ -266,8 +293,8 @@ export function AccountMenu({ go, onToast, onSignIn }: {
                 <span className="block px-3 py-2">
                   <span className="block text-[13px] leading-relaxed text-[var(--dim)]">
                     {isVisitor
-                      ? "Delete your account, watchlist, notes, alert settings and saved reports now? This cannot be undone."
-                      : "Delete your watchlist, notes, alert settings and saved reports now? This cannot be undone."}
+                      ? "Delete your account, watchlist, notes, alert settings, saved reports, linked wallet and Pro workspace now? This cannot be undone."
+                      : "Delete your watchlist, notes, alert settings, saved reports, linked wallet and Pro workspace now? This cannot be undone."}
                   </span>
                   <span className="mt-2 flex gap-2">
                     <button type="button" disabled={deleteData.isPending}

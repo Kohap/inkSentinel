@@ -34,6 +34,7 @@ const SESSION_ACTIONS = new Set([
   "deleteAlertRule", "testAlertRule", "markAlertsRead", "saveReport",
   "listReports", "getReport", "deleteReport", "getAccount",
   "exportMyData", "deleteMyData", "signOut", "getSentinelPro", "tokenAdminTransition",
+  "tokenLaunchAdmin",
   "requestProWalletChallenge", "linkProWallet", "getProWallet", "unlinkProWallet",
   "getProStatus", "getProWorkspace", "mutateProWorkspace",
 ]);

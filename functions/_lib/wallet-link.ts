@@ -155,8 +155,19 @@ export function recoverPersonalSigner(
 // ------------------------------------------------------------ challenge
 export const WALLET_LINK_TTL_MS = 10 * 60_000;
 
+/** Short non-reversible account binding for the signed message, so
+ *  a signature captured for one account cannot link another. The
+ *  raw account id never appears in what the wallet displays. */
+export function accountIdHash(accountId: string): string {
+  const digest = keccak256(new TextEncoder().encode(
+    `inksentinel.xyz account ${accountId}`));
+  return [...digest.slice(0, 8)]
+    .map((x) => x.toString(16).padStart(2, "0")).join("");
+}
+
 export function walletLinkMessage(
   wallet: string, nonce: string, expiresAtMs: number,
+  accountHash = "",
 ): string {
   return [
     "InkSentinel Pro wallet link",
@@ -164,6 +175,8 @@ export function walletLinkMessage(
     "Sign to link this wallet to your InkSentinel account for Pro eligibility.",
     "This is not a transaction, costs no gas, and grants no spending approval.",
     "",
+    "Domain: inksentinel.xyz",
+    ...(accountHash ? [`Account: ${accountHash}`] : []),
     `Wallet: ${wallet}`,
     "Chain: Ink (57073)",
     `Nonce: ${nonce}`,

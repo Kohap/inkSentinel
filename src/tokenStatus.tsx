@@ -1,65 +1,24 @@
-// InkSentinel token staging UI: pending status only.
-//
-// One launch record drives every placement (header, bottom sheet,
-// footer). It starts pending with every switch off: no contract, no
-// listing, no symbol and no amount exist here, so Copy CA and Buy on
-// Hookit render disabled and nothing can be copied or opened. A future
-// verified revision must replace this record through the server-side
-// approval flow before any action enables; editing copy alone must
-// never turn an action on. Core scanning never depends on this file.
+// InkSentinel token status UI: one backend launch record drives
+// every placement (header, bottom sheet, footer). Copy CA, Buy and
+// Scan enable only from the verified gates on that record; editing
+// copy here can never turn an action on. While the record is still
+// loading, placements say so neutrally instead of flashing the
+// pending/unavailable state. Core scanning never depends on this file.
 
 import { useEffect, useId, useRef, useState } from "react";
 import { Coins, Copy, ExternalLink, X } from "lucide-react";
 
 import {
-  PLANNED_FEE_DISCLOSURE, allocationCopy, deriveLaunchDisplay,
-  feeDisclosureSummary, formatBps, launchDateLabel, launchStatusCopy,
+  allocationCopy, deriveLaunchDisplay,
+  feeDisclosureSummary, launchDateLabel, launchStatusCopy,
   tokenDisplayLabel, tokenDisplayName, tokenUnit,
   type LaunchConfig, type LaunchDisplay,
 } from "../shared/tokenLaunch";
 import { useLaunchSync } from "./launchSync";
 import "./tokenStatus.css";
 
-export const TOKEN_LAUNCH = {
-  state: "pending",
-  chainId: 57073,
-  contract: null,
-  listingUrl: null,
-  revision: 3,
-  reportMode: "off",
-  // Proposal only, separate from active terms. Nothing is approved.
-  proposal: { supply: "1,000,000,000", proHold: "25,000", burn: "250" },
-  // Fee verification pending: activation blocked.
-  feeVerificationPending: true,
-  indexed: false,
-  switches: {
-    publishIdentity: false,
-    openListing: false,
-    grantPro: false,
-    acceptBurns: false,
-    scheduleReviews: false,
-    monthlyFallback: false,
-  },
-} as const;
-
-/** Actions enable only from a verified, approved revision. */
-export const tokenActionsEnabled =
-  TOKEN_LAUNCH.state !== "pending" &&
-  TOKEN_LAUNCH.contract !== null &&
-  !TOKEN_LAUNCH.feeVerificationPending &&
-  TOKEN_LAUNCH.switches.publishIdentity;
-
-export const TOKEN_STATUS_COPY =
-  "The planned utility token of InkSentinel. The scanner stays free. No official contract has been published. Ignore any contract address in replies or DMs.";
 export const TOKEN_PENDING_COPY =
   "Contract verification pending. Check back here for the official address.";
-// Derived from the one versioned fee disclosure, not hand-maintained copy.
-// Renders: "0% team allocation planned · 1,000,000,000 initial supply
-// planned · zero developer buy · 0% hook tax planned".
-export const TOKEN_ALLOCATION_COPY =
-  `${formatBps(PLANNED_FEE_DISCLOSURE.teamAllocationBps)} team allocation planned · ` +
-  `1,000,000,000 initial supply planned · zero developer buy · ` +
-  `${formatBps(PLANNED_FEE_DISCLOSURE.hookTax.buyBps)} hook tax planned`;
 
 /** Independent gate actions: Copy, Buy and Scan open separately.
  *  Scan appears only when the indexed flag is set; before that a
@@ -125,13 +84,13 @@ export function TokenUtilityCopy({ config, display }: {
         <h3>InkSentinel Pro <span>{proTag}</span></h3>
         <p>
           {display.gates.pro ? "Minimum" : "Proposed initial minimum"}: hold{" "}
-          {config.planned.proHold} {tokenUnit(config)} (exactly {config.planned.proHold} {tokenUnit(config)}{" "}
-          would qualify). A {display.gates.pro ? "verified" : "future verified"}{" "}
-          holding may unlock extra workspace
-          tools such as extra lists, rules and saved radar filters. Your
-          tokens would stay in your wallet:
-          no lockup, spending approval or transfer, and never spent to unlock Pro. Existing free features
-          stay free.{display.gates.pro ? "" : " This amount is a proposal, not approved or active."}
+          {config.planned.proHold} {tokenUnit(config)} in one linked wallet
+          (exactly {config.planned.proHold} {tokenUnit(config)}{" "}
+          {display.gates.pro ? "qualifies" : "would qualify"}).{" "}
+          {display.gates.pro
+            ? "Pro is live: saved Radar presets, compound alerts and extra watchlists. Your tokens stay in your wallet: no lockup, spending approval or transfer, and never spent to unlock Pro."
+            : "A future verified holding may unlock extra workspace tools such as extra lists, rules and saved radar filters. Your tokens would stay in your wallet: no lockup, spending approval or transfer. This amount is a proposal, not approved or active."}{" "}
+          Existing free features stay free.
         </p>
       </section>
       <section aria-label="InkSentinel Advanced Mode">
@@ -158,13 +117,13 @@ export function TokenUtilityCopy({ config, display }: {
         </p>
       </section>
       <p className="tk-note">
-        Holding or paying would never change any score, position, warning
-        or evidence. {tokenDisplayName(config)} would be scored under the same published
+        Holding or paying never changes any score, position, warning
+        or evidence. {tokenDisplayName(config)} is scored under the same published
         rules, with affiliation disclosed.
         {display.gates.pro || display.gates.burns || display.gates.monthlyFallback
           ? " Only the utility gates marked active above are open."
           : display.state === "live"
-            ? " The token is live; utility gates stay off until each is implemented, tested and approved."
+            ? " The token is live; burns and the monthly fallback are not open."
             : " Token utility stays off while fee verification is pending."}{" "}
         {config.feeDisclosure.status === "verified"
           ? "No additional hook tax is charged"
@@ -179,7 +138,8 @@ function TokenSheet({ onClose, onSeeUtility }: {
   onClose: () => void;
   onSeeUtility: (section: TokenSection) => void;
 }) {
-  const { config, serverNow } = useLaunchSync();
+  const { config, serverNow, status } = useLaunchSync();
+  const loading = status === "loading";
   const display = deriveLaunchDisplay(config, serverNow);
   const noteId = useId();
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
@@ -243,9 +203,9 @@ function TokenSheet({ onClose, onSeeUtility }: {
           </button>
         </div>
         <p role="status" className="tk-status">
-          {launchStatusCopy(config, display)}
+          {loading ? "Checking token status." : launchStatusCopy(config, display)}
         </p>
-        {display.parts && config.launchAtUtcMs && (
+        {!loading && display.parts && config.launchAtUtcMs && (
           <p className="tk-pending">
             <span aria-hidden="true">
               {display.parts.days}d {display.parts.hours}h {display.parts.minutes}m{" "}
@@ -257,14 +217,15 @@ function TokenSheet({ onClose, onSeeUtility }: {
         <dl className="tk-facts">
           <div><dt>Network</dt><dd>Ink · 57073</dd></div>
           <div><dt>Contract</dt><dd className="tk-contract">
-            {(display.gates.copy || display.gates.scan || display.awaitingIndexing) && config.contract
-              ? config.contract
-              : display.state === "unavailable" ? "Status unavailable" : "Not published yet"}
+            {loading ? "Checking token status."
+              : (display.gates.copy || display.gates.scan || display.awaitingIndexing) && config.contract
+                ? config.contract
+                : display.state === "unavailable" ? "Status unavailable" : "Not published yet"}
           </dd></div>
           <div><dt>Team allocation</dt><dd>{allocationCopy(config)}</dd></div>
           <div><dt>Fees</dt><dd>{feeDisclosureSummary(config.feeDisclosure)}</dd></div>
         </dl>
-        {!display.gates.copy && !display.awaitingIndexing &&
+        {!loading && !display.gates.copy && !display.awaitingIndexing &&
           <p className="tk-pending">{TOKEN_PENDING_COPY}</p>}
         <GateActions variant="sheet" describedBy={noteId} config={config}
           display={display} copyState={copyState} onCopy={copyCa} />
@@ -292,7 +253,7 @@ function TokenSheet({ onClose, onSeeUtility }: {
 export function TokenHeaderControl({ onSeeUtility }: {
   onSeeUtility: (section: TokenSection) => void;
 }) {
-  const { config, serverNow } = useLaunchSync();
+  const { config, serverNow, status } = useLaunchSync();
   const display = deriveLaunchDisplay(config, serverNow);
   const [open, setOpen] = useState(false);
   return (
@@ -307,7 +268,7 @@ export function TokenHeaderControl({ onSeeUtility }: {
         <Coins aria-hidden size={16} />
         <span className="tk-token-label">Token</span>
         <span className="tk-dot" aria-hidden />
-        <span className="tk-sr">status {display.state}{display.gates.copy ? "" : ", no official contract published"}</span>
+        <span className="tk-sr">{status === "loading" ? "checking token status" : `status ${display.state}${display.gates.copy ? "" : ", no official contract published"}`}</span>
       </button>
       {open && (
         <TokenSheet
@@ -325,8 +286,9 @@ export function TokenHeaderControl({ onSeeUtility }: {
 export function TokenFooterGroup({ onSeeUtility }: {
   onSeeUtility: (section: TokenSection) => void;
 }) {
-  const { config, serverNow } = useLaunchSync();
+  const { config, serverNow, status } = useLaunchSync();
   const display = deriveLaunchDisplay(config, serverNow);
+  const loading = status === "loading";
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const noteId = useId();
   const copyCa = async () => {
@@ -339,9 +301,9 @@ export function TokenFooterGroup({ onSeeUtility }: {
       <div className="tk-footer-main">
         <p className="tk-eyebrow">{tokenDisplayLabel(config)} · Ink</p>
         <p role="status" className="tk-status">
-          {launchStatusCopy(config, display)}
+          {loading ? "Checking token status." : launchStatusCopy(config, display)}
         </p>
-        {display.parts && config.launchAtUtcMs && (
+        {!loading && display.parts && config.launchAtUtcMs && (
           <p className="tk-pending">
             <span aria-hidden="true">
               {display.parts.days}d {display.parts.hours}h {display.parts.minutes}m{" "}
@@ -350,18 +312,19 @@ export function TokenFooterGroup({ onSeeUtility }: {
             {launchDateLabel(config.launchAtUtcMs)}
           </p>
         )}
-        {!display.gates.copy && !display.awaitingIndexing &&
+        {!loading && !display.gates.copy && !display.awaitingIndexing &&
           <p className="tk-pending">{TOKEN_PENDING_COPY}</p>}
         <dl className="tk-facts tk-facts-footer">
           <div><dt>Network</dt><dd>Ink · 57073</dd></div>
           <div>
             <dt>Contract</dt>
             <dd className="tk-contract">
-              {(display.gates.copy || display.gates.scan || display.awaitingIndexing) && config.contract
-                ? config.contract
-                : display.state === "unavailable"
-                  ? "Status unavailable."
-                  : "Not published yet. No contract address exists to copy."}
+              {loading ? "Checking token status."
+                : (display.gates.copy || display.gates.scan || display.awaitingIndexing) && config.contract
+                  ? config.contract
+                  : display.state === "unavailable"
+                    ? "Status unavailable."
+                    : "Not published yet. No contract address exists to copy."}
             </dd>
           </div>
           <div><dt>Allocation</dt><dd>{allocationCopy(config)}.{display.state === "live" ? " Liquidity sits in the Hookit pool." : " Liquidity ownership will be disclosed separately before launch."}</dd></div>

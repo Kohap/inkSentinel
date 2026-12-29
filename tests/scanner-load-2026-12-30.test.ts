@@ -63,7 +63,7 @@ describe("refreshLaunches honesty", () => {
 describe("scanner load shape", () => {
   test("radar selects run in parallel, not sequentially", () => {
     const h = read("functions/_lib/handlers.ts");
-    expect(h).toContain("const [chainEvents, checkpoint, token, utility, recent] = await Promise.all([");
+    expect(h).toContain("const [chainEvents, checkpoint, launchRecord, recent] = await Promise.all([");
   });
 
   test("shared read headers are inflight-deduped, never TTL-cached", () => {

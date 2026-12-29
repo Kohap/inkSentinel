@@ -14,14 +14,13 @@ const tokenCss = read("src/tokenStatus.css");
 const app = read("src/App.tsx");
 const page = read("src/tokenPage.tsx");
 
-describe("pending launch record fails closed", () => {
-  test("no contract, listing, symbol or amount; every switch off", () => {
-    expect(token).toContain('state: "pending"');
-    expect(token).toContain("contract: null");
-    expect(token).toContain("listingUrl: null");
-    for (const sw of ["publishIdentity", "openListing", "grantPro", "acceptBurns", "scheduleReviews", "monthlyFallback"]) {
-      expect(token).toContain(`${sw}: false`);
-    }
+describe("launch record drives placements, no stale pending record", () => {
+  test("no hardcoded pending record or switches in the status UI", () => {
+    expect(token).not.toContain("TOKEN_LAUNCH");
+    expect(token).not.toContain("tokenActionsEnabled");
+    expect(token).not.toContain("TOKEN_STATUS_COPY");
+    expect(token).toContain("useLaunchSync()");
+    expect(token).toContain("deriveLaunchDisplay(config, serverNow)");
     // No demo address, guessed Hookit listing or preview amounts.
     expect(token).not.toMatch(/0x[0-9a-fA-F]{40}/);
     expect(token).not.toContain("hookit.fun/token");
@@ -31,18 +30,14 @@ describe("pending launch record fails closed", () => {
     expect(token).not.toContain("Spectra");
   });
 
-  test("checklist pending copy and 0% team planned, never achieved", () => {
-    expect(token).toContain(
-      "The planned utility token of InkSentinel. The scanner stays free. No official contract has been published. Ignore any contract address in replies or DMs.",
-    );
+  test("loading is neutral, allocation is config-driven", () => {
+    expect(token).toContain("Checking token status.");
+    expect(token).toContain("allocationCopy(config)");
     expect(token).toContain(
       "Contract verification pending. Check back here for the official address.",
     );
-    expect(token).toContain("0% team allocation planned");
-    expect(token).not.toContain("0% team allocation ·");
     expect(app).toContain("feeDisclosureSummary(launchConfig.feeDisclosure)");
     expect(app).toContain("feeDisclosureSummary(config.feeDisclosure)");
-    expect(token).toContain("0% hook tax planned");
     expect(token).not.toContain("zero optional hook tax");
     expect(token).not.toContain("2% hook tax");
   });
@@ -70,9 +65,10 @@ describe("placement", () => {
     expect(control).toBeLessThan(account);
     expect(token).toContain('aria-label={`${tokenDisplayLabel(config)} on Ink`}');
     expect(token).toContain('className="tk-token-label">Token</span>');
-    // Desktop nav is the single token entry (pill hidden >=791px);
-    // on phones the pill label stays visible outside the menu.
-    expect(shellCss).toContain("@media(min-width:791px){");
+    // Desktop nav is the single token entry (pill hidden above the
+    // 64em nav-collapse breakpoint); below it the pill stays visible
+    // outside the menu.
+    expect(shellCss).toContain("@media(min-width:64.0625em){");
     expect(shellCss).toContain(".tk-header{display:none}");
     expect(shellCss).not.toMatch(/@media\(max-width:(790|640|430)px\)\{[^}]*tk-token-label/);
     expect(tokenCss).toContain("min-height:44px");
@@ -108,15 +104,18 @@ describe("placement", () => {
 });
 
 describe("Pro and Advanced copy, scanner preserved", () => {
-  test("planned utility copy, proposal amounts not approved", () => {
+  test("live Pro copy, burns still closed", () => {
     for (const src of [token, page]) {
       expect(src).toContain("InkSentinel Pro");
       expect(src).toContain("InkSentinel Advanced Mode");
     }
     expect(token).toContain("no lockup, spending approval or transfer");
     expect(token).toContain("nontransferable, nonexpiring report credit");
-    expect(token).toContain("saved report would"); expect(token).toContain("25,000"); expect(token).toContain("not approved or active");
-    expect(token).toContain("never change any score");
+    expect(token).toContain("Pro is live: saved Radar presets, compound alerts and extra watchlists");
+    expect(token).toContain("config.planned.proHold");
+    expect(page).toContain("25,000");
+    expect(token).toContain("burns and the monthly fallback are not open");
+    expect(token).toContain("never changes any score");
     expect(app).not.toContain("Possible future Pro");
     expect(app).not.toContain("Possible future API");
   });

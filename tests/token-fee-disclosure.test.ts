@@ -291,8 +291,8 @@ describe("surfaces render the one disclosure and stay blocked", () => {
     expect(page).toContain("feeDisclosureLines(d)");
     expect(page).toContain("Not applicable: no hook tax");
     expect(page).toContain("Total before other charges");
-    expect(status).toContain("feeVerificationPending: true");
-    expect(status).toContain("!TOKEN_LAUNCH.feeVerificationPending");
+    expect(status).not.toContain("TOKEN_LAUNCH");
+    expect(status).toContain("display.gates.copy");
     expect(status).toContain('className="tk-btn tk-btn-copy" disabled');
     expect(status).toContain('className="tk-btn tk-btn-buy" disabled');
     expect(page).toContain("disabled aria-describedby={noteId}");

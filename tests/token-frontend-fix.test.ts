@@ -24,7 +24,7 @@ describe("token frontend fixes", () => {
 
   test("one token entry per viewport: nav on desktop, pill on phones", () => {
     expect(shell).toContain("launchDisplay.headerLabel");
-    expect(shellCss).toContain("@media(min-width:791px){");
+    expect(shellCss).toContain("@media(min-width:64.0625em){");
     expect(shellCss).toContain(".tk-header{display:none}");
     // Pill label is never hidden at phone widths.
     expect(shellCss).not.toMatch(/@media\(max-width:(790|640|430)px\)\{[^}]*tk-token-label/);
@@ -69,8 +69,8 @@ describe("token frontend fixes", () => {
     expect(sheet).toContain("display.gates.copy");
     expect(status).toContain('Scan {config.identity?.name ?? "token"}');
     expect(status).toContain("Awaiting first scanner snapshot");
-    expect(status).toContain('state: "pending"');
-    expect(status).toContain("contract: null");
+    expect(status).not.toContain("TOKEN_LAUNCH");
+    expect(status).toContain("Checking token status.");
   });
 
   test("no per-second rerender or pull spam while pending", () => {

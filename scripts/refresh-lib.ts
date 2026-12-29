@@ -40,13 +40,19 @@ function validatePool(raw: unknown): PoolInput | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const src = raw as Record<string, unknown>;
   const pool: Record<string, unknown> = {};
+  const STRING_CAPS: Record<string, number> = {
+    name: 200, ticker: 60, description: 2_000, image: 2_000,
+    twitter: 500, website: 500, telegram: 500, quoteAsset: 40,
+    contractAddress: 64, id: 64, creator: 64, creatorWallet: 64,
+    rail: 40, factory: 64, poolId: 100,
+  };
   for (const key of STRING_KEYS) {
     const value = src[key];
     if (value == null) continue;
     if (typeof value !== "string") return null;
     // An over-long creator string truncates; it must not delete the
     // launch from the board and every count derived from it.
-    pool[key] = value.slice(0, 20_000);
+    pool[key] = value.slice(0, STRING_CAPS[key] ?? 500);
   }
   for (const key of NUMERIC_KEYS) {
     const value = src[key];
@@ -116,6 +122,22 @@ function validatePool(raw: unknown): PoolInput | null {
         || p.marketCount > 100)) {
     p.marketCount = null;
   }
+  // One bad pool must not stale the board: absurd launch time/id or
+  // price nulls that field only. launchedAt is unix seconds; a
+  // millisecond value or far-future stamp would pin the launch as
+  // newest forever and break age scoring for the whole snapshot.
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (p.launchedAt != null
+      && (!Number.isInteger(p.launchedAt) || p.launchedAt < 0
+        || p.launchedAt > nowSec + 86_400)) {
+    p.launchedAt = null;
+  }
+  if (p.launchId != null
+      && (!Number.isInteger(p.launchId) || p.launchId < 0
+        || p.launchId > 1e9)) {
+    p.launchId = 0; // unknown id, same as unreported
+  }
+  if ((p.priceEth ?? 0) > 1e6) p.priceEth = null;
   const address = (p.contractAddress ?? p.id ?? "").trim().toLowerCase();
   if (!isEvmAddress(address)) return null;
   return p;
@@ -128,6 +150,11 @@ export function validateFeed(data: unknown): Feed {
   const feed = data as { pools?: unknown; ethUsd?: unknown };
   if (!Array.isArray(feed.pools) || feed.pools.length === 0) {
     throw new Error("Hookit feed contained no pools; keeping the previous snapshot.");
+  }
+  // Bound the work one feed can demand: the board tracks thousands
+  // of launches, never hundreds of thousands.
+  if (feed.pools.length > 50_000) {
+    throw new Error("Hookit feed contained too many pools; keeping the previous snapshot.");
   }
   const pools: PoolInput[] = [];
   let dropped = 0;
@@ -145,7 +172,7 @@ export function validateFeed(data: unknown): Feed {
   return {
     pools,
     ethUsd: typeof feed.ethUsd === "number" && Number.isFinite(feed.ethUsd)
-      && feed.ethUsd > 0 && feed.ethUsd < 1e7
+      && feed.ethUsd > 1 && feed.ethUsd < 1e6
       ? feed.ethUsd : undefined,
     rawCount: feed.pools.length,
     dropped,

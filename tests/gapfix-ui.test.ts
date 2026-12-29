@@ -24,20 +24,21 @@ const STATES = [
 ] as const;
 
 describe("sentinel pro panel states", () => {
-  test("all seven states exist and pending launch is the safe default", () => {
+  test("all seven states exist and checking is the safe default", () => {
     for (const state of STATES) {
       expect(pro).toContain(`"${state}"`);
       expect(pro).toContain(`data-state={state}`);
     }
-    expect(pro).toContain('state = "pending-launch"');
+    expect(pro).toContain('state = "checking"');
+    expect(pro).not.toContain('state = "pending-launch"');
   });
 
-  test("pro not active carries free-scanner / live-token copy", () => {
-    expect(pro).toContain("Not active yet");
-    expect(pro).toContain("Sentinel Pro is not active yet");
-    expect(pro).toContain("The token is live, but Sentinel Pro is");
-    expect(pro).toContain("existing scanner feature stays free");
-    expect(pro).toContain("ignore addresses in replies or DMs");
+  test("pending state carries live Pro copy, never inactive", () => {
+    expect(pro).toContain("InkSentinel Pro is live for holders of");
+    expect(pro).toContain("Burns are not open");
+    expect(pro).not.toContain("not active yet, so no wallet check");
+    expect(pro).toContain("The scanner is free.");
+    expect(pro).toContain("ignore addresses ");
     expect(pro).not.toContain("no official token has launched");
   });
 

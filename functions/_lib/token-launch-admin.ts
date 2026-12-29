@@ -30,10 +30,9 @@ export const PENDING_LAUNCH_RECORD: LaunchAdminRecord = {
  * Current shipped record: verified live 2026-12-29. Owner supplied the
  * contract at launch; identity, factory, pool, launch transaction,
  * Hookit listing and fee settings were verified read-only on Ink
- * 57073 before this record shipped. Only publishIdentity and
- * openListing gates are open: Pro, burns and monthly fallback stay
- * OFF until independently tested. indexed stays false until the
- * scanner snapshot contains the token (awaiting first snapshot).
+ * 57073 before this record shipped. publishIdentity, openListing
+ * and grantPro are open; burns and monthly fallback stay OFF.
+ * indexed is true: the scanner snapshot contains Spectra.
  * Previous scheduled config is kept for one-step rollback.
  */
 const VERIFIED_EVIDENCE_DIGEST =
@@ -272,6 +271,10 @@ export function rollbackLaunch(
   const next: LaunchConfig = {
     ...structuredClone(record.previous), revision: cur.revision + 1,
   };
+  // Rollback is not an evidence path: it must never reopen the burn
+  // or monthly-fallback gates, whatever the previous config held.
+  // Reopening either needs applyLaunchChange with fresh evidence.
+  next.gates = { ...next.gates, acceptBurns: false, monthlyFallback: false };
   if (launchConfigErrors(next).length > 0) throw new Error(INVALID);
   return {
     config: next, previous: structuredClone(cur),

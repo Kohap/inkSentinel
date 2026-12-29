@@ -1,15 +1,16 @@
 // Sentinel Pro panel + private admin review panel.
 //
-// Disjoint staging component: nothing here is wired into App.tsx or
-// account.tsx yet. The host page owns all data fetching and passes the
-// resolved state in as props; this file performs no network calls, holds
-// no secrets, and never asks a wallet to sign or send anything.
+// Props-driven panel: the host page owns all data fetching and
+// passes the resolved state in as props; this file performs no
+// network calls, holds no secrets, and never asks a wallet to sign
+// or send anything. The live Pro workspace on the token page is the
+// mounted surface; this panel remains for host-resolved states.
 //
-// Safe default: with no props the panel renders the pending-launch state,
-// because Sentinel Pro is not active yet. There is deliberately no token
-// contract address, threshold, or ticker anywhere in this file; the host
-// supplies display labels (minimumLabel / walletLabel) only after the
-// server has an approved, verified policy to describe.
+// Safe default: with no props the panel renders the checking state,
+// never a claim that Pro is inactive. There is deliberately no
+// token contract address, threshold, or ticker anywhere in this
+// file; the host supplies display labels (minimumLabel /
+// walletLabel) from the server record.
 
 import { useEffect, useId, useState } from "react";
 import {
@@ -35,7 +36,7 @@ export type SentinelProState =
   | "paused";
 
 export interface SentinelProPanelProps {
-  /** Resolved by the host from the server. Defaults to pending launch. */
+  /** Resolved by the host from the server. Defaults to checking. */
   state?: SentinelProState;
   /** Host-supplied display label for the approved minimum, if any. */
   minimumLabel?: string;
@@ -78,10 +79,11 @@ function stateBody(
   switch (state) {
     case "pending-launch":
       return (
-        "The scanner is free. The token is live, but Sentinel Pro is " +
-        "not active yet, so no wallet check is needed and every " +
-        "existing scanner feature stays free. Verify the official " +
-        "contract on the token page; ignore addresses in replies or DMs."
+        "The scanner is free. InkSentinel Pro is live for holders of " +
+        "25,000 tokens in one linked wallet; link your wallet on the " +
+        "token page to check eligibility. Burns are not open. Verify " +
+        "the official contract on the token page; ignore addresses " +
+        "in replies or DMs."
       );
     case "wallet-required":
       return (
@@ -119,7 +121,7 @@ function stateBody(
 }
 
 export function SentinelProPanel({
-  state = "pending-launch",
+  state = "checking",
   minimumLabel,
   walletLabel,
   benefits,

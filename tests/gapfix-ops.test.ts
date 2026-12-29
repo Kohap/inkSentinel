@@ -25,7 +25,7 @@ describe("identity matrix (source-enforced owner scope)", () => {
 });
 
 describe("mobile matrix (source breakpoints)", () => {
-  const css = ["src/Preview.css", "src/InkShell.css", "src/theme.css", "src/status.css"]
+  const css = ["src/Preview.css", "src/InkShell.css", "src/theme.css", "src/tokenStatus.css"]
     .map(read).join("\n");
   test("small widths, nav collapse, reduced motion, safe area", () => {
     expect(css).toContain("max-width:365px");
