@@ -118,19 +118,31 @@ export class Db {
     }
   }
 
-  /** Paginated select; returns every matching row. */
+  /** Paginated select; returns every matching row. Pages after a
+   *  full first page fetch in parallel batches: sequential paging
+   *  put Monitor/Radar at 8-16s live (9 snapshot pages + 5 launch
+   *  pages), past the 15s client timeout, so scanner data read as
+   *  not loading (2026-12-30). Small tables keep the single fetch;
+   *  row order is preserved by offset assembly. */
   async selectAll<T = Record<string, unknown>>(
     table: string,
     query: string,
   ): Promise<T[]> {
-    const rows: T[] = [];
-    for (let offset = 0; ; offset += 1000) {
-      const page = await this.request(
-        `/rest/v1/${table}?${query}&limit=1000&offset=${offset}`,
-        {}, true,
-      ) as T[];
-      rows.push(...page);
-      if (page.length < 1000) return rows;
+    const pageAt = (offset: number) => this.request(
+      `/rest/v1/${table}?${query}&limit=1000&offset=${offset}`,
+      {}, true,
+    ) as Promise<T[]>;
+    const first = await pageAt(0);
+    if (first.length < 1000) return first;
+    const rows: T[] = [...first];
+    for (let base = 1000; ; base += 8000) {
+      const pages = await Promise.all(
+        Array.from({ length: 8 }, (_, i) => pageAt(base + i * 1000)),
+      );
+      for (const page of pages) {
+        rows.push(...page);
+        if (page.length < 1000) return rows;
+      }
     }
   }
 

@@ -80,3 +80,35 @@ describe("scanner load shape", () => {
     expect(app).toContain("Data is stale and refresh could not start");
   });
 });
+
+import { Db } from "../functions/_lib/supabase";
+
+describe("selectAll parallel paging", () => {
+  test("returns every row in offset order across parallel pages", async () => {
+    const total = 4506;
+    let inflight = 0; let maxInflight = 0;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      const offset = Number(url.searchParams.get("offset") ?? 0);
+      inflight++; maxInflight = Math.max(maxInflight, inflight);
+      await new Promise((r) => setTimeout(r, 5));
+      inflight--;
+      const rows = Array.from(
+        { length: Math.max(0, Math.min(1000, total - offset)) },
+        (_, i) => ({ n: offset + i }),
+      );
+      return jsonResponse(rows);
+    }) as typeof fetch;
+    const db = new Db({
+      SUPABASE_URL: "https://example.supabase.co",
+      SUPABASE_ANON_KEY: "anon-placeholder",
+      SUPABASE_SERVICE_ROLE_KEY: "service-placeholder-secret",
+    });
+    const rows = await db.selectAll<{ n: number }>("launches", "select=n&order=n.asc");
+    expect(rows.length).toBe(total);
+    expect(rows[0]?.n).toBe(0);
+    expect(rows[total - 1]?.n).toBe(total - 1);
+    expect(rows.every((r, i) => r.n === i)).toBe(true);
+    expect(maxInflight).toBeGreaterThan(1);
+  });
+});
