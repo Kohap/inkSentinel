@@ -2288,9 +2288,10 @@ export function App() {
   const refresh = useMutation({
     mutationFn: () => api.refreshLaunches({}),
     onSuccess: (r) => {
-      if (r.outcome === "updated") showToast(`Board updated: ${r.count.toLocaleString()} launches rescored.`);
+      if (r.outcome === "updated") showToast("Refresh started. New data lands in a few minutes.");
+      else if (r.outcome === "queued") showToast("Refresh already running. New data lands in a few minutes.");
       else if (r.outcome === "already-current") showToast("Already current: no refresh is due yet.");
-      else showToast("Refresh failed.");
+      else showToast("Data is stale and refresh could not start. Showing the last snapshot.");
     },
     onError: () => showToast("Refresh failed."),
     onSettled: invalidate,

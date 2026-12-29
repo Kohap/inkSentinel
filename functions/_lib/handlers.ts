@@ -375,9 +375,34 @@ function toLaunch(row: LaunchRow, watched: Set<string>, overlay?: LaunchOverlay)
   };
 }
 
+// Inflight dedupe for shared read headers: a page load fires board,
+// revision, monitor, radar and alerts together, and each used to
+// re-fetch meta/snapshot identity/board stats from Supabase,
+// multiplying DB load exactly when launch traffic arrives
+// (2026-12-30: scanner data intermittently not loading). Concurrent
+// callers share one in-flight promise; nothing is cached past
+// settle, so no surface ever serves stale identity from this.
+const inflightReads = new Map<string, Promise<unknown>>();
+function dedupeRead<T>(ctx: Ctx, name: string, run: () => Promise<T>): Promise<T> {
+  const key = `${ctx.env.SUPABASE_URL ?? ""}:${name}`;
+  const hit = inflightReads.get(key);
+  if (hit) return hit as Promise<T>;
+  const value = run().finally(() => {
+    if (inflightReads.get(key) === value) inflightReads.delete(key);
+  });
+  inflightReads.set(key, value);
+  return value;
+}
+
 async function metaMap(ctx: Ctx): Promise<Map<string, string>> {
-  const rows = await ctx.db.selectAll<Row>("meta", "select=key,value");
-  return new Map(rows.map((r) => [String(r.key), String(r.value)]));
+  return dedupeRead(ctx, "meta", async () => {
+    const rows = await ctx.db.selectAll<Row>("meta", "select=key,value");
+    return new Map(rows.map((r) => [String(r.key), String(r.value)]));
+  });
+}
+
+async function boardStats(ctx: Ctx): Promise<Row> {
+  return dedupeRead(ctx, "board_stats", () => ctx.db.rpc<Row>("board_stats"));
 }
 
 async function bucketProbe(ctx: Ctx, order: "asc" | "desc", before?: number) {
@@ -392,6 +417,10 @@ async function bucketCount(ctx: Ctx, bucket: number) {
   return page.total;
 }
 async function snapshotMeta(ctx: Ctx) {
+  return dedupeRead(ctx, "snapshotMeta", () => snapshotMetaUncached(ctx));
+}
+
+async function snapshotMetaUncached(ctx: Ctx) {
   // Emergency: health_summary grouped ~1.5M snapshot rows on every
   // board/detail/monitor/radar request (29s live). Indexed probes
   // on (hour_bucket) answer the same identity in milliseconds.
@@ -504,7 +533,7 @@ async function getBoard(ctx: Ctx, args: Args) {
   // filtered board. Only the watchlist view needs watched first.
   const watchedPromise = watchedAddresses(ctx);
   const [stats, meta, snapshot] = await Promise.all([
-    ctx.db.rpc<Row>("board_stats"),
+    boardStats(ctx),
     metaMap(ctx),
     // Publication identity must never take the board down with it:
     // on failure the board still serves with its fetch identity.
@@ -840,17 +869,23 @@ async function getRadar(ctx: Ctx) {
     }));
     return { snapshot, changes: [] as MonitorEvent[] };
   });
-  let chainEvents: Row[] = []; let checkpoint: Row | null = null; let token: Row | null = null;
+  // Independent selects run together: sequential round-trips put
+  // Radar at 8-12s live, against a 15s client timeout, so a slow
+  // phone network read as "data not loading" (2026-12-30).
   // Launch events only: MarketLaunched rows are stored for evidence
   // but never shown, and fetching them halved the launch window
   // (live: 100 rows -> 50 signals, chainEventCount read as a total).
-  try { chainEvents = await ctx.db.select<Row>("chain_events", "select=*&event_type=eq.launch&order=block_number.desc,log_index.desc&limit=100"); } catch { /* migration pending */ }
-  try { checkpoint = (await ctx.db.select<Row>("indexer_checkpoints", "select=*&name=eq.hookit-launches"))[0] ?? null; } catch { /* pending */ }
-  try { token = (await ctx.db.select<Row>("official_token_registry", "select=*&id=eq.1"))[0] ?? null; } catch { /* pending */ }
-  let utility: Row | null = null;
-  try { utility = (await ctx.db.select<Row>("token_utility_registry", "select=*&id=eq.1"))[0] ?? null; } catch { /* staging migration not run */ }
+  const [chainEvents, checkpoint, token, utility, recent] = await Promise.all([
+    ctx.db.select<Row>("chain_events", "select=*&event_type=eq.launch&order=block_number.desc,log_index.desc&limit=100").catch(() => [] as Row[]),
+    ctx.db.select<Row>("indexer_checkpoints", "select=*&name=eq.hookit-launches")
+      .then((rows) => rows[0] ?? null).catch(() => null),
+    ctx.db.select<Row>("official_token_registry", "select=*&id=eq.1")
+      .then((rows) => rows[0] ?? null).catch(() => null),
+    ctx.db.select<Row>("token_utility_registry", "select=*&id=eq.1")
+      .then((rows) => rows[0] ?? null).catch(() => null),
+    ctx.db.select<Row>("launches", "select=address,name,ticker,creator,launched_at,score,band&order=launched_at.desc&limit=50").catch(() => [] as Row[]),
+  ]);
   const unified = unifyRegistries(token, utility, { env: ctx.env as Record<string, unknown> });
-  const recent = await ctx.db.select<Row>("launches", "select=address,name,ticker,creator,launched_at,score,band&order=launched_at.desc&limit=50").catch(() => []);
   // Enrich chain events by exact contract (chain 57073): once
   // Hookit indexes a launch its name/ticker must ride on the event
   // so symbol/name search finds it (2026-12-28 audit: MIND opened
@@ -1043,17 +1078,27 @@ async function refreshLaunches(ctx: Ctx) {
   // current snapshot honestly instead of pretending to refresh.
   const meta = await metaMap(ctx);
   const fetchedAt = num(meta.get("fetchedAt"));
-  const stats = await ctx.db.rpc<Row>("board_stats");
+  const stats = await boardStats(ctx);
   const token = ctx.env.GITHUB_REFRESH_TOKEN;
   const repo = ctx.env.GITHUB_REPO;
-  let outcome: "updated" | "already-current" | "failed" = "already-current";
+  // Honest outcomes (2026-12-30: snapshot 50 min stale, manual
+  // refresh answered "already-current" because dispatch env was
+  // unset, so the button could never recover stale data and lied
+  // about it). already-current only when data is actually fresh.
+  const stale = Date.now() - fetchedAt * 1000 >= REFRESH_STALE_MS;
+  let outcome: "updated" | "queued" | "already-current" | "failed" =
+    stale ? "failed" : "already-current";
   const repoOk = typeof repo === "string"
     && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)
     // Dot segments would let URL normalization rewrite the GitHub
     // API path the refresh token is sent to.
     && !repo.split("/").some((seg) => seg === "." || seg === "..");
-  if (token && repoOk && !refreshDispatchInFlight
-      && Date.now() - fetchedAt * 1000 >= REFRESH_STALE_MS
+  if (stale && token && repoOk
+      && (refreshDispatchInFlight
+        || Date.now() - lastRefreshDispatchAt < REFRESH_DISPATCH_COOLDOWN_MS)) {
+    outcome = "queued"; // a dispatch is already in flight/cooldown
+  } else if (token && repoOk && !refreshDispatchInFlight
+      && stale
       && Date.now() - lastRefreshDispatchAt >= REFRESH_DISPATCH_COOLDOWN_MS) {
     refreshDispatchInFlight = true;
     lastRefreshDispatchAt = Date.now();
@@ -1084,7 +1129,7 @@ async function refreshLaunches(ctx: Ctx) {
     outcome,
     fetchedAt,
     status: {
-      running: outcome === "updated",
+      running: outcome === "updated" || outcome === "queued",
       attemptedAt: fetchedAt ? new Date(fetchedAt * 1000).toISOString() : "",
       error: outcome === "failed" ? "Refresh failed." : "",
     },

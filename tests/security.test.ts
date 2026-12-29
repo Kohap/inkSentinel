@@ -206,7 +206,7 @@ describe("abuse bounds", () => {
     const second = await dispatch(env, "refreshLaunches", {},
       { clientIp: "203.0.113.31" }) as { outcome: string };
     expect(first.outcome).toBe("updated");
-    expect(second.outcome).toBe("already-current");
+    expect(second.outcome).toBe("queued");
     expect(githubDispatches).toBe(1);
   });
 
