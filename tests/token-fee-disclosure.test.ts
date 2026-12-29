@@ -120,14 +120,19 @@ describe("planned disclosure terms", () => {
   });
 
   test("served inside the existing launch config, no handler change", () => {
-    for (const c of [PENDING_LAUNCH_CONFIG, SCHEDULED_LAUNCH_CONFIG,
-      publicLaunchConfig(CURRENT_LAUNCH_RECORD)]) {
+    for (const c of [PENDING_LAUNCH_CONFIG, SCHEDULED_LAUNCH_CONFIG]) {
       expect(c.feeDisclosure).toEqual(PLANNED_FEE_DISCLOSURE);
       expect(c.planned.additionalHookTax).toBe("0%");
       expect(launchConfigErrors(c)).toEqual([]);
       expect(JSON.parse(JSON.stringify(c)).feeDisclosure)
         .toEqual(JSON.parse(JSON.stringify(PLANNED_FEE_DISCLOSURE)));
     }
+    // Shipped live record carries the verified disclosure.
+    const live = publicLaunchConfig(CURRENT_LAUNCH_RECORD);
+    expect(live.feeDisclosure.status).toBe("verified");
+    expect(live.feeDisclosure.hookTax).toMatchObject({ buyBps: 0, sellBps: 0 });
+    expect(live.feeDisclosure.verification.contract).toBe(live.contract);
+    expect(launchConfigErrors(live)).toEqual([]);
     const handlers = read("functions/_lib/handlers.ts");
     expect(handlers).toContain("getTokenLaunch");
     expect(handlers).toContain("publicLaunchConfig(record)");

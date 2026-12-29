@@ -53,9 +53,9 @@ describe("server-only identity", () => {
       expect(src).not.toContain("See beyond the surface");
     }
     expect(SCHEDULED_LAUNCH_CONFIG.identity).toBeNull();
-    expect(publicLaunchConfig(CURRENT_LAUNCH_RECORD).identity).toBeNull();
-    expect(JSON.stringify(publicLaunchConfig(CURRENT_LAUNCH_RECORD)))
-      .not.toContain("Spectra");
+    // Post-launch shipped record reveals identity via the server only.
+    expect(publicLaunchConfig(CURRENT_LAUNCH_RECORD).identity)
+      .toEqual({ name: "Spectra", symbol: "ISPEC" });
   });
   test("identity in a pre-launch config is a config error", () => {
     const leaked = { ...structuredClone(SCHEDULED_LAUNCH_CONFIG),
@@ -66,7 +66,8 @@ describe("server-only identity", () => {
   test("server reveals identity only on verified publishIdentity record", () => {
     const rec = structuredClone(CURRENT_LAUNCH_RECORD);
     rec.config = { ...rec.config, state: "verifying", verifiedLive: true,
-      contract: CA, gates: { ...rec.config.gates, publishIdentity: true } };
+      contract: CA, listingUrl: null,
+      gates: { ...rec.config.gates, publishIdentity: true, openListing: false } };
     const pub = publicLaunchConfig(rec);
     expect(pub.identity).toEqual({ name: "Spectra", symbol: "ISPEC" });
     const d = deriveLaunchDisplay(pub, NOW);

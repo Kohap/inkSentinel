@@ -176,7 +176,8 @@ describe("unavailable and revision guard", () => {
 
 describe("fee patch and persisted approval", () => {
   test("live requires fee patch; gates open only with evidence", () => {
-    const scheduled = structuredClone(CURRENT_LAUNCH_RECORD);
+    const scheduled = { ...structuredClone(CURRENT_LAUNCH_RECORD),
+      config: structuredClone(CURRENT_LAUNCH_RECORD.previous!) };
     expect(() => applyLaunchChange(scheduled, {
       state: "verifying", contract: CA,
       gates: { publishIdentity: true },
@@ -195,7 +196,7 @@ describe("fee patch and persisted approval", () => {
   });
   test("persisted record parses; stale or corrupt records throw", () => {
     const body = JSON.stringify(CURRENT_LAUNCH_RECORD);
-    expect(parsePersistedLaunchRecord(body).config.revision).toBe(4);
+    expect(parsePersistedLaunchRecord(body).config.revision).toBe(5);
     expect(() => parsePersistedLaunchRecord("{nope")).toThrow();
     const stale = structuredClone(CURRENT_LAUNCH_RECORD);
     stale.config.revision = 2;

@@ -65,14 +65,21 @@ describe("countdown states", () => {
     const atZero = deriveLaunchDisplay(c, c.launchAtUtcMs!);
     expect(atZero.state).toBe("verifying");
     expect(atZero.actionsEnabled).toBe(false);
-    // Public projection of the shipped record carries no identity.
+    // Public projection of the shipped record is the verified live
+    // launch: identity and listing gates open, utility gates off.
     const pub = publicLaunchConfig(CURRENT_LAUNCH_RECORD);
     expect(pub).toMatchObject({
-      revision: 4, state: "scheduled", countdownVisible: true,
-      verifiedLive: false, contract: null, listingUrl: null,
+      revision: 5, state: "live", countdownVisible: false,
+      verifiedLive: true,
+      contract: "0x54Fb94bdbA98c7F0AdC730a4a4330d1B6a1B1E88",
+      listingUrl: "https://www.hookit.fun/token/0x54Fb94bdbA98c7F0AdC730a4a4330d1B6a1B1E88",
+      identity: { name: "Spectra", symbol: "ISPEC" },
+      gates: { publishIdentity: true, openListing: true, grantPro: false,
+        acceptBurns: false, monthlyFallback: false },
     });
-    expect(CURRENT_LAUNCH_RECORD.previous?.state).toBe("pending");
-    expect(CURRENT_LAUNCH_RECORD.audit).toHaveLength(1);
+    expect(launchConfigErrors(pub)).toEqual([]);
+    expect(CURRENT_LAUNCH_RECORD.previous?.state).toBe("scheduled");
+    expect(CURRENT_LAUNCH_RECORD.audit).toHaveLength(2);
   });
 
   test("scheduled: parts from approved UTC instant, calendar offered", () => {

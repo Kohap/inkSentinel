@@ -5,7 +5,8 @@
 // persist {config, audit} atomically. A timestamp alone can never move
 // the config to live: that transition demands verified identity evidence.
 import {
-  LAUNCH_GATES_OFF, PENDING_LAUNCH_CONFIG, SCHEDULED_LAUNCH_CONFIG,
+  LAUNCH_GATES_OFF, PENDING_LAUNCH_CONFIG, PLANNED_FEE_DISCLOSURE,
+  SCHEDULED_LAUNCH_CONFIG,
   feeDisclosureBlocksActivation, launchConfigErrors, normalizeLaunchConfig,
   type FeeDisclosure, type LaunchConfig, type LaunchGates, type LaunchState,
 } from "../../shared/tokenLaunch";
@@ -26,19 +27,83 @@ export const PENDING_LAUNCH_RECORD: LaunchAdminRecord = {
 };
 
 /**
- * Current shipped record: countdown scheduled by the owner on
- * 2026-12-27 for Tue 2026-12-29 19:00 UTC. Previous pending config is
- * kept for one-step rollback. No contract, listing or financial switch
- * is authorized by this schedule.
+ * Current shipped record: verified live 2026-12-29. Owner supplied the
+ * contract at launch; identity, factory, pool, launch transaction,
+ * Hookit listing and fee settings were verified read-only on Ink
+ * 57073 before this record shipped. Only publishIdentity and
+ * openListing gates are open: Pro, burns and monthly fallback stay
+ * OFF until independently tested. indexed stays false until the
+ * scanner snapshot contains the token (awaiting first snapshot).
+ * Previous scheduled config is kept for one-step rollback.
  */
+const VERIFIED_EVIDENCE_DIGEST =
+  "sha256:4e4d8be48d3603a50c7147c7af49e57bfb5658379ec7cce639dac329dc4a8742";
+const VERIFIED_CONTRACT = "0x54Fb94bdbA98c7F0AdC730a4a4330d1B6a1B1E88";
 export const CURRENT_LAUNCH_RECORD: LaunchAdminRecord = {
-  config: SCHEDULED_LAUNCH_CONFIG,
-  previous: structuredClone(PENDING_LAUNCH_CONFIG),
-  audit: [{
-    revision: 4, actorId: "owner", at: 1_798_394_363_000,
-    action: "launch-change", from: "pending", to: "scheduled",
-    note: "Owner approved countdown Tue 2026-12-29 19:00 UTC; switches off, no contract.",
-  }],
+  config: {
+    ...structuredClone(SCHEDULED_LAUNCH_CONFIG),
+    revision: 5,
+    state: "live",
+    countdownVisible: false,
+    verifiedLive: true,
+    identity: null,
+    contract: VERIFIED_CONTRACT,
+    listingUrl: `https://www.hookit.fun/token/${VERIFIED_CONTRACT}`,
+    gates: {
+      publishIdentity: true, openListing: true, grantPro: false,
+      acceptBurns: false, monthlyFallback: false,
+    },
+    indexed: false,
+    feeDisclosure: {
+      ...structuredClone(PLANNED_FEE_DISCLOSURE),
+      status: "verified",
+      baseFee: {
+        ...structuredClone(PLANNED_FEE_DISCLOSURE.baseFee),
+        creatorDestinationStatus: "verified",
+        creatorDestination:
+          "Factory v3 FeeEscrow, claimed by launching wallet " +
+          "0xEB31bE939C5dD99Cf9C27A217a9C3F860bc1F6b3 " +
+          "(no hook redirect: hookToCreator and creatorShareToHook are off)",
+      },
+      temporaryFees: {
+        status: "active-verified",
+        charges: [{
+          label: "Anti-snipe buy tax, 90% initial decaying over 30 seconds",
+          direction: "buy",
+          bps: 9_000,
+          expiresAtUtcMs: 1_798_570_856_000,
+          expiryLabel: "expired 2026-12-29 19:00:56 UTC",
+        }],
+      },
+      verification: {
+        evidenceDigest: VERIFIED_EVIDENCE_DIGEST,
+        verifiedAtUtcMs: 1_798_570_922_328,
+        contract: VERIFIED_CONTRACT,
+        factory: "0x8098eD381d8145682618Eb2de779dB0d06d4050a",
+        poolId:
+          "0xe02cbe8cb76f64d7755c44860b98b38dde1086d0906d3b26549d58545f5be209",
+        launchTransaction:
+          "0xcd77ef93bf5d2de4c3fde511d7871fe5e8839634401b6184997958311c05ac7f",
+        mismatchReason: null,
+      },
+    },
+  },
+  previous: structuredClone(SCHEDULED_LAUNCH_CONFIG),
+  audit: [
+    {
+      revision: 4, actorId: "owner", at: 1_798_394_363_000,
+      action: "launch-change", from: "pending", to: "scheduled",
+      note: "Owner approved countdown Tue 2026-12-29 19:00 UTC; switches off, no contract.",
+    },
+    {
+      revision: 5, actorId: "owner", at: 1_798_570_922_328,
+      action: "launch-change", from: "scheduled", to: "live",
+      note: "Owner supplied CA at launch; verified on Ink 57073 and " +
+        "Hookit (factory, pool, tx, 0 bps hook tax, expired 30s " +
+        "anti-snipe). Identity and listing gates open; Pro, burns " +
+        "and fallback remain off.",
+    },
+  ],
 };
 
 export interface LaunchAdminCtx {
