@@ -34,6 +34,7 @@ const SESSION_ACTIONS = new Set([
   "deleteAlertRule", "testAlertRule", "markAlertsRead", "saveReport",
   "listReports", "getReport", "deleteReport", "getAccount",
   "exportMyData", "deleteMyData", "signOut", "getSentinelPro", "tokenAdminTransition",
+  "requestProWalletChallenge", "linkProWallet", "getProWallet", "unlinkProWallet",
 ]);
 
 /** Hard ceiling per action so a hung request can never leave a
@@ -89,7 +90,8 @@ type ActionName =
   | "getDataHealth" | "getPublicationRevision" | "getCreator" | "reportMarkdown" | "saveReport"
   | "listReports" | "getReport" | "deleteReport"
   | "signOut" | "privyLogin" | "getAccount" | "setAccountsEnabled"
-  | "exportMyData" | "deleteMyData" | "getTokenLogos" | "getSentinelPro" | "checkProEligibility" | "tokenAdminTransition" | "getTokenLaunch" | "tokenLaunchAdmin";
+  | "exportMyData" | "deleteMyData" | "getTokenLogos" | "getSentinelPro" | "checkProEligibility" | "tokenAdminTransition" | "getTokenLaunch" | "tokenLaunchAdmin"
+  | "requestProWalletChallenge" | "linkProWallet" | "getProWallet" | "unlinkProWallet";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type ActionClient = Record<ActionName, (args?: Record<string, unknown>, signal?: AbortSignal) => Promise<any>>;
 export const api: ActionClient = new Proxy(

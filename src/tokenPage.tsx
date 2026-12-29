@@ -15,7 +15,7 @@ import {
 export { useLaunchSync } from "./launchSync";
 import { useLaunchSync } from "./launchSync";
 import { HeroMotion } from "./motion";
-import { api } from "./api";
+import { api, getSessionToken } from "./api";
 import "./tokenPage.css";
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -214,7 +214,7 @@ export function TokenUtilitySections({ config, serverNow }: {
   const display = deriveLaunchDisplay(config, serverNow ?? null);
   const live = display.state === "live";
   const proTag = display.gates.pro ? "Active"
-    : live ? "Eligibility checker live"
+    : live ? "Wallet linking live"
     : display.state === "paused" ? "Paused" : "Planned";
   const advTag = display.gates.burns || display.gates.monthlyFallback
     ? "Active" : live ? "Burns not open yet"
@@ -235,7 +235,7 @@ export function TokenUtilitySections({ config, serverNow }: {
         "expanded research tools. Tokens stay in your wallet: no lockup, " +
         "no staking, no spending approval, no transfer.",
       points: ["Extra lists and alert rules", "Saved radar filters",
-        "Expanded research workspace", "Read-only balance check"],
+        "Expanded research workspace", "Wallet linking and balance check live"],
     },
     {
       name: "InkSentinel Advanced Mode", tag: advTag,
@@ -258,7 +258,7 @@ export function TokenUtilitySections({ config, serverNow }: {
         {display.gates.pro || display.gates.burns || display.gates.monthlyFallback
           ? "Only the utility gates marked active are open; the rest stays planned until implemented and verified."
           : live
-            ? "Utility is launching in phases: the read-only Pro eligibility checker below is live. Pro features and burns open only after independent testing, and holding never requires a spending approval."
+            ? "Utility is launching in phases: the read-only Pro eligibility checker and signature-proved wallet linking below are live. Pro features and burns open only after independent testing, and holding never requires a spending approval."
             : "Future functionality is planned until implemented and verified."}{" "}
         {config.feeDisclosure.status === "verified"
           ? "No additional hook tax is charged"
@@ -281,6 +281,7 @@ export function TokenUtilitySections({ config, serverNow }: {
         ))}
       </div>
       {live && config.contract && <ProEligibilityChecker unit={tokenUnit(config)} />}
+      {live && config.contract && <ProWalletLink unit={tokenUnit(config)} />}
     </section>
   );
 }
@@ -336,6 +337,109 @@ function ProEligibilityChecker({ unit }: { unit: string }) {
             : `Needs ${result.shortfallForBurn} more ${unit} to burn 250 and retain Pro.`}
         </p>
       )}
+    </div>
+  );
+}
+
+/** First live Pro feature: link one wallet to the signed-in account
+ *  by signature proof, so eligibility belongs to the account, not a
+ *  pasted address. Signing is free, is not a transaction, and grants
+ *  no spending approval. Pro features and burns stay gated until
+ *  independently tested; the linked balance is shown live. */
+function ProWalletLink({ unit }: { unit: string }) {
+  const signedIn = !!getSessionToken();
+  const [state, setState] = useState<null | {
+    linked: boolean; wallet: string | null;
+    eligibility: null | {
+      balance: string; proEligible: boolean; burnReady: boolean;
+      shortfallForPro: string; block: number;
+    };
+    eligibilityError?: string | null;
+  }>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (!signedIn) return;
+    let alive = true;
+    api.getProWallet().then((r) => { if (alive) setState(r); })
+      .catch(() => { if (alive) setError("Could not load your linked wallet."); });
+    return () => { alive = false; };
+  }, [signedIn]);
+
+  const link = async () => {
+    setBusy(true); setError("");
+    try {
+      const eth = (window as unknown as {
+        ethereum?: { request: (a: { method: string; params?: unknown[] }) => Promise<unknown> };
+      }).ethereum;
+      if (!eth) throw new Error(
+        "No browser wallet found. Open this page in a wallet browser or install a wallet extension, then try again.");
+      const accounts = await eth.request({ method: "eth_requestAccounts" }) as string[];
+      const wallet = String(accounts?.[0] ?? "").toLowerCase();
+      if (!/^0x[0-9a-f]{40}$/.test(wallet))
+        throw new Error("Wallet did not return an address.");
+      const challenge = await api.requestProWalletChallenge({ wallet });
+      const signature = await eth.request({
+        method: "personal_sign", params: [challenge.message, wallet],
+      }) as string;
+      setState(await api.linkProWallet({ wallet, signature }));
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "";
+      setError(/reject|denied|cancel/i.test(msg)
+        ? "Signature cancelled. Nothing was linked."
+        : msg || "Linking failed. Try again.");
+    } finally { setBusy(false); }
+  };
+
+  const unlink = async () => {
+    setBusy(true); setError("");
+    try { setState(await api.unlinkProWallet()); }
+    catch { setError("Unlink failed. Try again."); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <div className="tp-checker">
+      <h3>Link your wallet for Pro</h3>
+      <p>
+        Live now: prove you own the wallet holding your {unit} and bind
+        it to your account, so Pro eligibility is yours and cannot be
+        claimed with a pasted address. Signing is free, is not a
+        transaction, and grants no spending approval. One wallet per
+        account. Pro features and burns open only after independent
+        testing.
+      </p>
+      {!signedIn ? (
+        <p role="status">Sign in first, then link your wallet here.</p>
+      ) : state?.linked && state.wallet ? (
+        <>
+          <p role="status">
+            Linked wallet {state.wallet.slice(0, 6)}…{state.wallet.slice(-4)}.{" "}
+            {state.eligibility
+              ? <>Balance {state.eligibility.balance} {unit} at Ink block{" "}
+                  {state.eligibility.block}.{" "}
+                  {state.eligibility.proEligible
+                    ? "Meets the 25,000 Pro minimum."
+                    : `Below Pro by ${state.eligibility.shortfallForPro} ${unit}.`}</>
+              : state.eligibilityError ?? "Balance check unavailable."}
+          </p>
+          <div className="tp-checker-row">
+            <button type="button" className="tp-btn"
+              disabled={busy} onClick={() => void unlink()}>
+              {busy ? "Working…" : "Unlink wallet"}
+            </button>
+          </div>
+        </>
+      ) : (
+        <div className="tp-checker-row">
+          <button type="button" className="tp-btn tp-btn-primary"
+            disabled={busy || state === null} onClick={() => void link()}>
+            {busy ? "Waiting for signature…" : "Link wallet"}
+          </button>
+        </div>
+      )}
+      {error && <p role="alert">{error}</p>}
     </div>
   );
 }

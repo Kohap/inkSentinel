@@ -36,6 +36,9 @@ import {
 import { PENDING_LAUNCH_CONFIG } from "../../shared/tokenLaunch";
 import { INK_RPC, INK_RPC_SECONDARY } from "../../shared/radar";
 import { evaluateProBalance, parseWallet } from "./pro-eligibility";
+import {
+  WALLET_LINK_TTL_MS, recoverPersonalSigner, walletLinkMessage,
+} from "./wallet-link";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Row = Record<string, any>;
@@ -2248,6 +2251,8 @@ async function deleteReport(ctx: Ctx, args: Args) {
 
 async function exportMyData(ctx: Ctx) {
   const user = requireUser(ctx);
+  const proWallet = await readPref(ctx, user.id, PRO_WALLET_KEY)
+    .catch(() => null);
   const [watches, rules, prefs, reports] = await Promise.all([
     ctx.db.selectAll<Row>("watches", `select=*&${eq("user_id", user.id)}`),
     loadRules(ctx, user.id),
@@ -2266,6 +2271,13 @@ async function exportMyData(ctx: Ctx) {
         note: String(w.note ?? ""), addedAtMs: num(w.added_at_ms),
       })),
       alertPrefs: prefs.prefs,
+      proWalletLink: proWallet && parseWallet(proWallet.wallet)
+        ? {
+          wallet: parseWallet(proWallet.wallet),
+          linkedAtMs: typeof proWallet.linkedAtMs === "number"
+            ? proWallet.linkedAtMs : null,
+        }
+        : null,
       alertRules: rules.filter((r) => r.deletedAt == null).map((r) => ({
         address: r.address, preset: r.preset, config: r.config,
         active: r.active, createdAt: r.createdAt, updatedAt: r.updatedAt,
@@ -2381,6 +2393,10 @@ async function tokenLaunchAdmin(ctx: Ctx, args: Args) {
 async function checkProEligibility(ctx: Ctx, args: Args) {
   const wallet = parseWallet(args.wallet);
   if (!wallet) throw new Error("Enter a valid EVM wallet address.");
+  return fetchProEligibility(ctx, wallet);
+}
+
+async function fetchProEligibility(ctx: Ctx, wallet: string) {
   const record = await loadLaunchRecord(ctx);
   const config = publicLaunchConfig(record);
   if (config.state !== "live" || !config.verifiedLive || !config.contract)
@@ -2417,6 +2433,110 @@ async function checkProEligibility(ctx: Ctx, args: Args) {
   }
   throw lastError instanceof Error && lastError.message.startsWith("Enter")
     ? lastError : new Error("Eligibility check unavailable. Try again shortly.");
+}
+
+// ------------------------------------------- pro wallet linking (phase 2)
+/** Utility phase 2, first live Pro feature: a signed-in account links
+ *  one wallet by EIP-191 signature proof, so Pro eligibility is bound
+ *  to that account instead of a pasted address anyone could claim.
+ *  Stored in the existing preferences table (no migration; cascades
+ *  on account deletion). Linking grants no Pro features, burn credit
+ *  or spending approval; grantPro/acceptBurns gates stay as recorded. */
+const PRO_WALLET_KEY = "proWalletLink";
+const PRO_CHALLENGE_KEY = "proWalletChallenge";
+
+async function readPref(ctx: Ctx, userId: string, key: string): Promise<Row | null> {
+  const rows = await ctx.db.select<Row>("preferences",
+    `select=value&${eq("user_id", userId)}&${eq("key", key)}`);
+  if (!rows[0]) return null;
+  try {
+    const parsed = JSON.parse(String(rows[0].value)) as Row;
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch { return null; }
+}
+
+async function requestProWalletChallenge(ctx: Ctx, args: Args) {
+  const user = requireUser(ctx);
+  const wallet = parseWallet(args.wallet);
+  if (!wallet) throw new Error("Enter a valid EVM wallet address.");
+  const nonce = crypto.randomUUID().replace(/-/g, "");
+  const expiresAtMs = Date.now() + WALLET_LINK_TTL_MS;
+  await ctx.db.upsert("preferences", [{
+    user_id: user.id, key: PRO_CHALLENGE_KEY,
+    value: JSON.stringify({ wallet, nonce, expiresAtMs }),
+  }], "user_id,key");
+  return {
+    wallet, expiresAtMs,
+    message: walletLinkMessage(wallet, nonce, expiresAtMs),
+  };
+}
+
+async function linkProWallet(ctx: Ctx, args: Args) {
+  const user = requireUser(ctx);
+  const wallet = parseWallet(args.wallet);
+  if (!wallet) throw new Error("Enter a valid EVM wallet address.");
+  const challenge = await readPref(ctx, user.id, PRO_CHALLENGE_KEY);
+  // Single-use: consume the challenge whatever the outcome, so a
+  // captured signature can never be replayed against a fresh link.
+  await ctx.db.delete("preferences",
+    `${eq("user_id", user.id)}&${eq("key", PRO_CHALLENGE_KEY)}`);
+  if (!challenge || challenge.wallet !== wallet
+      || typeof challenge.nonce !== "string"
+      || typeof challenge.expiresAtMs !== "number"
+      || challenge.expiresAtMs < Date.now())
+    throw new Error("Link request expired. Start again.");
+  const message = walletLinkMessage(
+    wallet, challenge.nonce, challenge.expiresAtMs);
+  if (recoverPersonalSigner(message, args.signature) !== wallet)
+    throw new Error("Signature did not match that wallet. Nothing was linked.");
+  // One wallet, one account: another account holding this wallet
+  // must unlink first. Value is our own JSON with the lowercase
+  // wallet, matched exactly after the LIKE prefilter.
+  const holders = await ctx.db.select<Row>("preferences",
+    `select=user_id,value&${eq("key", PRO_WALLET_KEY)}`
+    + `&value=like.${encodeURIComponent(`*${wallet}*`)}`);
+  for (const row of holders) {
+    if (String(row.user_id) === user.id) continue;
+    try {
+      const held = JSON.parse(String(row.value)) as Row;
+      if (held.wallet === wallet)
+        throw new Error("That wallet is already linked to another account. Unlink it there first.");
+    } catch (e) {
+      if (e instanceof Error && e.message.startsWith("That wallet")) throw e;
+    }
+  }
+  const linkedAtMs = Date.now();
+  await ctx.db.upsert("preferences", [{
+    user_id: user.id, key: PRO_WALLET_KEY,
+    value: JSON.stringify({ wallet, linkedAtMs, chainId: 57073 }),
+  }], "user_id,key");
+  return getProWallet(ctx);
+}
+
+async function getProWallet(ctx: Ctx) {
+  const user = requireUser(ctx);
+  const link = await readPref(ctx, user.id, PRO_WALLET_KEY);
+  const wallet = link ? parseWallet(link.wallet) : null;
+  if (!wallet) return { linked: false, wallet: null, eligibility: null };
+  let eligibility: unknown = null;
+  let eligibilityError: string | null = null;
+  try {
+    eligibility = await fetchProEligibility(ctx, wallet);
+  } catch {
+    eligibilityError = "Balance check unavailable right now. Your link is saved.";
+  }
+  return {
+    linked: true, wallet,
+    linkedAtMs: typeof link!.linkedAtMs === "number" ? link!.linkedAtMs : null,
+    eligibility, eligibilityError,
+  };
+}
+
+async function unlinkProWallet(ctx: Ctx) {
+  const user = requireUser(ctx);
+  await ctx.db.delete("preferences",
+    `${eq("user_id", user.id)}&${eq("key", PRO_WALLET_KEY)}`);
+  return { linked: false, wallet: null, eligibility: null };
 }
 
 // ------------------------------------------------- sentinel pro (pending)
@@ -2540,6 +2660,10 @@ const HANDLERS = new Map<string, (ctx: Ctx, args: Args) => Promise<unknown>>(Obj
   getTokenLogos,
   getSentinelPro: (ctx) => getSentinelPro(ctx),
   checkProEligibility,
+  requestProWalletChallenge,
+  linkProWallet,
+  getProWallet: (ctx) => getProWallet(ctx),
+  unlinkProWallet: (ctx) => unlinkProWallet(ctx),
   getTokenLaunch: (ctx) => getTokenLaunch(ctx),
   tokenLaunchAdmin,
   tokenAdminTransition,
@@ -2557,6 +2681,10 @@ const RATE_LIMITS = new Map<string, { limit: number; windowMs: number }>([
   ["tokenAdminTransition", { limit: 30, windowMs: 60_000 }],
   ["tokenLaunchAdmin", { limit: 30, windowMs: 60_000 }],
   ["checkProEligibility", { limit: 60, windowMs: 60_000 }],
+  ["requestProWalletChallenge", { limit: 20, windowMs: 5 * 60_000 }],
+  ["linkProWallet", { limit: 20, windowMs: 5 * 60_000 }],
+  ["getProWallet", { limit: 60, windowMs: 60_000 }],
+  ["unlinkProWallet", { limit: 20, windowMs: 5 * 60_000 }],
   ["deleteMyData", { limit: 5, windowMs: 60 * 60_000 }],
   ["exportMyData", { limit: 20, windowMs: 60 * 60_000 }],
   // Heavy public reads (multi-query snapshot scans): legit clients
@@ -2576,7 +2704,8 @@ const WRITE_ACTIONS = new Set([
   "toggleWatch", "setWatchNote", "setAlertPrefs", "saveAlertRule",
   "setAlertRulePaused", "deleteAlertRule", "testAlertRule",
   "markAlertsRead", "saveReport", "deleteReport",
-  "tokenLaunchAdmin",
+  "tokenLaunchAdmin", "requestProWalletChallenge", "linkProWallet",
+  "unlinkProWallet",
 ]);
 const rateBuckets = new Map<string, { count: number; resetAt: number }>();
 function checkRateLimit(action: string, key: string): void {
