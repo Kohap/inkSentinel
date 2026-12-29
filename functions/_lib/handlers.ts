@@ -727,7 +727,7 @@ async function getMonitor(ctx: Ctx) {
   if (latest && prev && latest > prev) {
     const rows = await ctx.db.selectAll<Row>(
       "launch_snapshots",
-      `select=*&hour_bucket=in.(${prev},${latest})&order=hour_bucket.asc`,
+      `select=address,hour_bucket,captured_at,name,ticker,creator,score,band,market_cap,liquidity,volume24h,trades24h,effective_fee_bps,coverage,hooks,evolve,gated_buy,velocity_fee&hour_bucket=in.(${prev},${latest})&order=hour_bucket.asc`,
     );
     const byAddress = new Map<string, SnapshotPoint[]>();
     const prevPoints: SnapshotPoint[] = [];

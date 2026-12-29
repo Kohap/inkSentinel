@@ -24,6 +24,11 @@ export interface AuthUser {
   email: string;
 }
 
+// Isolate-local 30s cache for heavy read RPCs: health_summary
+// groups every snapshot bucket and was called 2-3x per request,
+// intermittently timing out on launch night (2026-12-29).
+const readRpcCache = new Map<string, { at: number; value: unknown }>();
+
 export class Db {
   // ECMAScript #private, not TS-private: TS-private fields are
   // enumerable own properties and serialize with JSON.stringify,
@@ -194,10 +199,17 @@ export class Db {
   }
 
   async rpc<T = unknown>(fn: string, args: Record<string, unknown> = {}): Promise<T> {
-    return await this.request(`/rest/v1/rpc/${fn}`, {
+    const readRpc = fn === "board_stats" || fn === "health_summary";
+    if (readRpc) {
+      const hit = readRpcCache.get(fn);
+      if (hit && Date.now() - hit.at < 30_000) return hit.value as T;
+    }
+    const value = await this.request(`/rest/v1/rpc/${fn}`, {
       method: "POST",
       body: JSON.stringify(args),
-    }, fn === "board_stats" || fn === "health_summary") as T;
+    }, readRpc) as T;
+    if (readRpc) readRpcCache.set(fn, { at: Date.now(), value });
+    return value;
   }
 
   // ---------------------------------------------------------- Supabase Auth
