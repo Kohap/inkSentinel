@@ -6,6 +6,8 @@
 import { decodeLog, dedupeEvents, FACTORIES, INK_CHAIN_ID, INK_RPC, TOPIC, type RawLog } from "../shared/radar";
 const RPC = process.env.INK_RPC_URL || INK_RPC;
 const CONFIRMATIONS = Number(process.env.INDEXER_CONFIRMATIONS || 12);
+if (!Number.isInteger(CONFIRMATIONS) || CONFIRMATIONS < 0)
+  throw new Error("INDEXER_CONFIRMATIONS must be a non-negative integer");
 async function rpc<T>(method: string, params: unknown[]): Promise<T> {
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
@@ -28,6 +30,11 @@ async function main() {
   const write = process.argv.includes("--write");
   const url0 = process.env.SUPABASE_URL, key0 = process.env.SUPABASE_SERVICE_ROLE_KEY;
   let start: number | undefined = arg("--from") ? Number(arg("--from")) : undefined;
+  if (start !== undefined && (!Number.isInteger(start) || start < 0))
+    throw new Error("--from must be a non-negative integer block");
+  const toArg = arg("--to") ? Number(arg("--to")) : undefined;
+  if (toArg !== undefined && (!Number.isInteger(toArg) || toArg < 0))
+    throw new Error("--to must be a non-negative integer block");
   if (start === undefined && write) {
     if (!url0 || !key0)
       throw new Error("--write needs SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY");
@@ -42,7 +49,7 @@ async function main() {
     const rows = await r.json() as { block_number: number }[];
     if (rows[0]) start = Number(rows[0].block_number) + 1;
   }
-  const finalTo = Math.min(Number(arg("--to") || confirmed), confirmed);
+  const finalTo = Math.min(toArg ?? confirmed, confirmed);
   let from = start ?? finalTo - 899;
   if (from > finalTo) { console.log(JSON.stringify({ chainId, head, confirmed, from, to: finalTo, note: "already at checkpoint" })); return; }
   // Catch up in <=900-block batches (bounded: 40 batches/run), checkpointing each.

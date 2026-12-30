@@ -145,8 +145,8 @@ async function main(): Promise<void> {
   if (!fixture) {
     env = supabaseEnv();
     const [boardRows, metaRows, historyRows] = await Promise.all([
-      selectAll(env, "launches", "select=volume24h,trades24h,coverage"),
-      selectAll(env, "meta", "select=key,value"),
+      selectAll(env, "launches", "select=volume24h,trades24h,coverage&order=address.asc"),
+      selectAll(env, "meta", "select=key,value&order=key.asc"),
       // Dense 48h + sparse anchors to the retention edge, slim
       // guard columns (see historyQuery): an unaccepted inflated
       // level must not become verified by history-window expiry.
@@ -222,7 +222,7 @@ async function main(): Promise<void> {
   // a fresh label on a half-written board.
   await upsert("launches", payload.launches, "address");
   const keep = new Set(payload.launches.map((r) => String(r.address)));
-  const stale = (await selectAll(env, "launches", "select=address"))
+  const stale = (await selectAll(env, "launches", "select=address&order=address.asc"))
     .map((r) => String(r.address)).filter((a) => !keep.has(a));
   for (let i = 0; i < stale.length; i += 100) {
     const list = stale.slice(i, i + 100).map((a) => `"${a}"`).join(",");

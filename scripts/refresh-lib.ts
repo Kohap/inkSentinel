@@ -244,7 +244,9 @@ export function historyQuery(bucket: number): string {
     + "volume24h,trades24h,coverage"
     + `&or=(and(hour_bucket.gte.${bucket - 48},hour_bucket.lt.${bucket}),`
     + `hour_bucket.in.(${anchors.join(",")}))`
-    + "&order=hour_bucket.asc";
+    // Total order: hour_bucket alone leaves page boundaries
+    // unstable across thousands of same-bucket rows.
+    + "&order=hour_bucket.asc,address.asc";
 }
 
 export interface PublishPayload {
@@ -427,7 +429,9 @@ export function buildPublishPayload(
     meta: {
       fetchedAt: String(nowSec),
       lastSnapshotAt: String(nowSec),
-      ethUsd: String(feed.ethUsd ?? ""),
+      // Omit rather than overwrite: one feed response without a
+      // valid rate must not erase the last good ethUsd.
+      ...(feed.ethUsd != null ? { ethUsd: String(feed.ethUsd) } : {}),
       scoringVersion: SCORING_VERSION,
       auditCounts: JSON.stringify(auditCounts),
     },

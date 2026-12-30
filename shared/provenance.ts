@@ -115,10 +115,21 @@ export function liquidityProvenance(
             ? ", the conservative lower figure, so the unverified level cannot improve the score."
             : ".")
         : "; no scoring input is available.");
-  } else {
+  } else if (reported != null && lastStable != null && scoring != null) {
     detail =
       `${LIQUIDITY_SCOPE_NOTE} Reported, last-stable and scoring-input ` +
-      `figures agree at ${fmtUsd(scoring ?? reported)}.`;
+      `figures agree at ${fmtUsd(scoring)}.`;
+  } else {
+    // Missing figures cannot agree with present ones; say what is
+    // actually known instead of claiming verified agreement.
+    detail =
+      `${LIQUIDITY_SCOPE_NOTE} ` +
+      (scoring != null
+        ? `Scoring uses ${fmtUsd(scoring)}; ` +
+          (reported == null
+            ? "no reported figure is available to compare."
+            : "no last-stable figure is available to compare.")
+        : `Hookit reported ${fmtUsd(reported)}; no scoring input is available.`);
   }
   if (unstable && !mismatch) {
     detail += " The reported level is currently unverified.";

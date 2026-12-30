@@ -105,11 +105,28 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
   }
   let payload: { action?: unknown; args?: unknown };
   try {
-    const text = await request.text();
-    if (new TextEncoder().encode(text).length > MAX_BODY_BYTES) {
-      return json({ error: "Request too large." }, 413);
+    // Stream with a hard cap: request.text() buffered the whole
+    // body before measuring, so chunked bodies without a declared
+    // length were bounded only by the platform limit.
+    const reader = request.body?.getReader();
+    if (!reader) return json({ error: "Expected a JSON request." }, 400);
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > MAX_BODY_BYTES) {
+        await reader.cancel().catch(() => { /* already closed */ });
+        return json({ error: "Request too large." }, 413);
+      }
+      chunks.push(value);
     }
-    payload = JSON.parse(text) as { action?: unknown; args?: unknown };
+    const bytes = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+    payload = JSON.parse(new TextDecoder().decode(bytes)) as
+      { action?: unknown; args?: unknown };
   } catch {
     return json({ error: "Expected a JSON request." }, 400);
   }

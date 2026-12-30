@@ -60,6 +60,8 @@ export function fmtTime(unixSec: number): string {
   return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${hh}:${mm} UTC`;
 }
 
+// Owner removed the internal status line from the frontend; stale
+// labeling lives on the scanner stamp instead. Keep this null.
 export function SnapshotLine(_: { snapshot: SnapshotMeta | undefined }) { return null; }
 
 const SEVERITY_COLOR: Record<MonitorEvent["severity"], string> = {

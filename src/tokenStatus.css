@@ -5,6 +5,7 @@
 .tk-token-btn:hover{border-color:var(--purple)}
 .tk-token-btn:focus-visible,.tk-close:focus-visible,.tk-see:focus-visible,.tk-footer a:focus-visible{outline:3px solid #8751fa;outline-offset:3px}
 .tk-dot{width:7px;height:7px;border-radius:50%;background:#f59e0b;flex-shrink:0}
+.tk-dot[data-live="true"]{background:#16a34a}
 
 .tk-backdrop{position:fixed;inset:0;z-index:70;background:rgba(10,8,16,.48);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);display:flex;align-items:flex-end;justify-content:center}
 .tk-sheet{width:min(560px,100%);max-height:min(88dvh,760px);overflow-y:auto;background:var(--field);color:var(--ink);border:1px solid var(--line);border-bottom:0;border-radius:22px 22px 0 0;padding:20px 22px calc(22px + env(safe-area-inset-bottom));box-shadow:0 -18px 56px rgba(13,13,16,.28);animation:tk-rise .2s ease-out;font-family:var(--font-sans)}

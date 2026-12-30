@@ -1441,9 +1441,12 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
         )}
         <div className="pv-board">
           {examples.map((launch) => {
+            // Total swap fee including Hookit's mandatory 1% base,
+            // matching every other surface; the extra alone read
+            // as a 0% fee for zero-hook-tax launches.
             const feeText = launch.effectiveFeeBps == null
               ? "Unknown"
-              : `${(launch.effectiveFeeBps / 100).toFixed(launch.effectiveFeeBps % 100 === 0 ? 0 : 2)}%`;
+              : `${((100 + launch.effectiveFeeBps) / 100).toFixed((100 + launch.effectiveFeeBps) % 100 === 0 ? 0 : 2)}%`;
             return (
               <button key={launch.address} type="button" className="pv-row"
                 data-selected={selectedAddress === launch.address || undefined}
@@ -1484,7 +1487,7 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
                   <span key="m2" className="pv-pop"><em>24h volume</em><b>{displayAmount(launch, "volume24h")}</b></span>
                 ) : (
                   <span key="r2" className="pv-pop">
-                    <em>{launch.evolve ? "Evolve fee" : "Hook tax"}</em><b>{feeText}</b>
+                    <em>{launch.evolve ? "Swap fee (Evolve, incl. base)" : "Swap fee (incl. 1% base)"}</em><b>{feeText}</b>
                   </span>
                 )}
                 {evidence === "market" ? (
@@ -1682,7 +1685,8 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
                 ? "Checking token status."
                 : launchStatusCopy(launchConfig, launchDisplay)}{" "}
               {launchStatus !== "loading" && feeDisclosureSummary(launchConfig.feeDisclosure)}
-              {launchStatus !== "loading" && !launchDisplay.gates.copy &&
+              {launchStatus !== "loading" && launchDisplay.state !== "unavailable"
+                && !launchDisplay.gates.copy &&
                 " Anyone selling a token claiming to be ours today is not us. Ignore any contract address in replies or DMs."}
             </p>
           </div>
@@ -1735,7 +1739,7 @@ function TokenPage({ onScan, section }: { onScan: () => void; section?: string }
         </p>
       </div>
       <LazyBoundary><Suspense fallback={<LazyFallback label="Loading token utility…" />}>
-        <TokenUtilitySections config={config} serverNow={serverNow} />
+        <TokenUtilitySections config={config} serverNow={serverNow} loading={status === "loading"} />
         <TokenTransparency />
       </Suspense></LazyBoundary>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -1751,15 +1755,22 @@ function TokenPage({ onScan, section }: { onScan: () => void; section?: string }
         <PanelHeader title="Where the money goes" description="Three streams, none of them touching the scoring code." />
         <div className="space-y-3 px-5 pb-5 pt-3 text-sm leading-relaxed text-[var(--dim)]">
           <p>
-            {display.gates.pro || display.gates.burns || display.gates.monthlyFallback
-              ? "Only the token utility gates shown as active above are approved."
-              : display.state === "live"
-                ? "The token is live and InkSentinel Pro is open for qualifying holders. Advanced Mode burns are not open."
-                : "No token economics are active or approved."}{" "}
-            {feeDisclosureSummary(config.feeDisclosure)}{" "}
+            {status === "loading"
+              ? "Checking token status."
+              : display.state === "unavailable"
+                ? "Token status is temporarily unavailable. The verified contract and fee terms return here when status does; ignore contract addresses in replies or DMs."
+                : display.gates.pro || display.gates.burns || display.gates.monthlyFallback
+                  ? "Only the token utility gates shown as active above are approved."
+                  : display.state === "live"
+                    ? "The token is live and InkSentinel Pro is open for qualifying holders. Advanced Mode burns are not open."
+                    : "No token economics are active or approved."}{" "}
+            {status !== "loading" && display.state !== "unavailable"
+              && feeDisclosureSummary(config.feeDisclosure)}{" "}
             {display.state === "live"
               ? "Liquidity sits in the Hookit pool. The verified contract and affiliation are published above, and the token is scored by the same published rules as every other launch."
-              : "Liquidity ownership will be disclosed separately. If a token is ever verified and approved, its exact contract, distribution and affiliation will be published here first, and it will be scored by the same published rules as every other launch."}
+              : status === "loading" || display.state === "unavailable"
+                ? ""
+                : "Liquidity ownership will be disclosed separately. If a token is ever verified and approved, its exact contract, distribution and affiliation will be published here first, and it will be scored by the same published rules as every other launch."}
           </p>
         </div>
       </Panel>
@@ -2556,6 +2567,12 @@ export function App() {
 
               <div className="pv-launches">
                 <div className="pv-stamp">
+                  {stats?.fetchedAt ? (
+                    <span className="text-xs text-[var(--dim)]" role={stale ? "status" : undefined}>
+                      Snapshot {snapshotLabel(stats.fetchedAt)} · {snapshotAgeLabel(stats.fetchedAt)}
+                      {stale ? ` · ${ageWarning}, figures may have moved` : ""}
+                    </span>
+                  ) : null}
                   <span className="pv-stamp-right">
                     <button type="button" onClick={() => refresh.mutate()} disabled={refresh.isPending}
                       aria-label="Refresh launches from Hookit">

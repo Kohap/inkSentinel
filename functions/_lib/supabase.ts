@@ -89,6 +89,9 @@ export class Db {
       try {
         const res = await fetch(`${this.#base}${path}`, {
           ...init,
+          // The service-role key rides a custom header fetch does
+          // not strip on cross-origin redirect: never follow one.
+          redirect: "error",
           signal: AbortSignal.timeout(8_000),
           headers: { ...this.headers(), ...(init.headers ?? {}) },
         });
@@ -137,19 +140,26 @@ export class Db {
       `/rest/v1/${table}?${query}&limit=1000&offset=${offset}`,
       {}, true,
     ) as Promise<T[]>;
-    const first = await pageAt(0);
+    // Exact count on the first page: blind parallel batches fired
+    // up to 8 empty-page probes past the end of every large table
+    // (9k snapshots = a second batch of 8 empty pages), doubling
+    // DB load on the exact requests that were already slowest.
+    const firstPage = await this.selectPage<T>(
+      table, `${query}&limit=1000&offset=0`);
+    const first = firstPage.rows;
     if (first.length < 1000) return first;
+    const total = firstPage.total;
+    if (!Number.isFinite(total) || total > MAX_PAGES * 1000)
+      throw new Error("Database request failed.");
+    const offsets: number[] = [];
+    for (let o = 1000; o < total; o += 1000) offsets.push(o);
     const rows: T[] = [...first];
-    for (let base = 1000; base < MAX_PAGES * 1000; base += 8000) {
+    for (let i = 0; i < offsets.length; i += 8) {
       const pages = await Promise.all(
-        Array.from({ length: 8 }, (_, i) => pageAt(base + i * 1000)),
-      );
-      for (const page of pages) {
-        rows.push(...page);
-        if (page.length < 1000) return rows;
-      }
+        offsets.slice(i, i + 8).map((o) => pageAt(o)));
+      for (const page of pages) rows.push(...page);
     }
-    throw new Error("Database request failed.");
+    return rows;
   }
 
   async select<T = Record<string, unknown>>(
@@ -169,6 +179,7 @@ export class Db {
     for (let attempt = 1; attempt <= 2; attempt++) {
       try {
         res = await fetch(`${this.#base}/rest/v1/${table}?${query}`, {
+          redirect: "error",
           signal: AbortSignal.timeout(8_000),
           headers: { ...this.headers(), prefer: "count=exact" },
         });
@@ -271,6 +282,7 @@ export class Db {
   ): Promise<{ status: number; data: Record<string, unknown> | null }> {
     const res = await fetch(`${this.#base}/auth/v1${path}`, {
       ...init,
+      redirect: "error",
       signal: AbortSignal.timeout(8_000),
       headers: {
         apikey: this.#anonKey,
@@ -313,13 +325,13 @@ export class Db {
   }
 
   async adminCreateUser(email: string, password: string): Promise<string> {
-    const res = await fetch(`${this.#base}/auth/v1/admin/users`, {method:"POST",signal:AbortSignal.timeout(20000),headers:this.headers(),body:JSON.stringify({email,password,email_confirm:true})});
+    const res = await fetch(`${this.#base}/auth/v1/admin/users`, {method:"POST",redirect:"error",signal:AbortSignal.timeout(20000),headers:this.headers(),body:JSON.stringify({email,password,email_confirm:true})});
     const data:any=await res.json().catch(()=>null);
     if(!res.ok||!data?.id) throw new Error("Account setup failed.");
     return String(data.id);
   }
   async adminSetPassword(userId: string, password: string): Promise<void> {
-    const res = await fetch(`${this.#base}/auth/v1/admin/users/${encodeURIComponent(userId)}`, {method:"PUT",signal:AbortSignal.timeout(20000),headers:this.headers(),body:JSON.stringify({password})});
+    const res = await fetch(`${this.#base}/auth/v1/admin/users/${encodeURIComponent(userId)}`, {method:"PUT",redirect:"error",signal:AbortSignal.timeout(20000),headers:this.headers(),body:JSON.stringify({password})});
     if(!res.ok) throw new Error("Account setup failed.");
   }
   async signOut(accessToken: string): Promise<void> {
@@ -332,6 +344,7 @@ export class Db {
   async deleteUser(userId: string): Promise<void> {
     const res = await fetch(`${this.#base}/auth/v1/admin/users/${encodeURIComponent(userId)}`, {
       method: "DELETE",
+      redirect: "error",
       signal: AbortSignal.timeout(8_000),
       headers: {
         apikey: this.#serviceKey,

@@ -1081,7 +1081,11 @@ function analyzeEpisodes(points: SnapshotPoint[]): DiscontinuityEpisode[] {
     for (let k = start + 1; k <= candidateEnd; k++) {
       const p = points[k];
       if (!p) continue;
-      if (disc.direction === "drop" && p.marketCap <= priorPoint.marketCap * 0.6) {
+      // Missing market cap encodes as 0: absent evidence must not
+      // corroborate a collapse.
+      if (disc.direction === "drop" && p.coverage !== "insufficient"
+          && p.marketCap > 0 && priorPoint.marketCap > 0
+          && p.marketCap <= priorPoint.marketCap * 0.6) {
         marketConfirmed = true;
       }
     }

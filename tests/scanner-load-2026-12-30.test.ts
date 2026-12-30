@@ -63,7 +63,7 @@ describe("refreshLaunches honesty", () => {
 describe("scanner load shape", () => {
   test("radar selects run in parallel, not sequentially", () => {
     const h = read("functions/_lib/handlers.ts");
-    expect(h).toContain("const [chainEvents, checkpoint, launchRecord, recent] = await Promise.all([");
+    expect(h).toContain("const [monitor, chainEvents, checkpoint, launchRecord, recent] = await Promise.all([");
   });
 
   test("shared read headers are inflight-deduped, never TTL-cached", () => {
@@ -97,7 +97,10 @@ describe("selectAll parallel paging", () => {
         { length: Math.max(0, Math.min(1000, total - offset)) },
         (_, i) => ({ n: offset + i }),
       );
-      return jsonResponse(rows);
+      return new Response(JSON.stringify(rows), { status: 200, headers: {
+        "content-type": "application/json",
+        "content-range": `${offset}-${offset + rows.length - 1}/${total}`,
+      } });
     }) as typeof fetch;
     const db = new Db({
       SUPABASE_URL: "https://example.supabase.co",

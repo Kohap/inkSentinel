@@ -63,7 +63,7 @@ const TIMELINE_PREFS: AlertPrefs = {
 };
 
 function cleanAddress(raw: unknown): string {
-  const address = String(raw ?? "").trim().toLowerCase();
+  const address = typeof raw === "string" ? raw.trim().toLowerCase() : "";
   if (!isEvmAddress(address)) {
     throw new Error("Enter a valid EVM contract address (0x + 40 hex characters).");
   }
@@ -337,7 +337,7 @@ async function overlaysFor(
   const snapRows = await ctx.db.selectAll<Row>(
     "launch_snapshots",
     `select=address,hour_bucket,captured_at,liquidity,score,band,market_cap,volume24h,trades24h,effective_fee_bps,coverage,hooks,evolve,gated_buy,velocity_fee,name,ticker,creator&${inList("address", rows.map((r) => r.address))}`
-      + `&hour_bucket=gte.${latestBucket - 48}&order=hour_bucket.asc`,
+      + `&hour_bucket=gte.${latestBucket - 48}&order=hour_bucket.asc,address.asc`,
   );
   const byAddress = new Map<string, SnapshotPoint[]>();
   for (const r of snapRows) {
@@ -410,7 +410,12 @@ function dedupeRead<T>(ctx: Ctx, name: string, run: () => Promise<T>): Promise<T
 
 async function metaMap(ctx: Ctx): Promise<Map<string, string>> {
   return dedupeRead(ctx, "meta", async () => {
-    const rows = await ctx.db.selectAll<Row>("meta", "select=key,value");
+    // Only the keys readers consume. The meta table also holds
+    // append-only launch-admin audit snapshots; fetching the whole
+    // table put every historical copy on every board load and
+    // grew toward the selectAll ceiling (2026-12-30 reaudit).
+    const rows = await ctx.db.select<Row>("meta",
+      "select=key,value&key=in.(fetchedAt,ethUsd,scoringVersion,auditCounts)");
     return new Map(rows.map((r) => [String(r.key), String(r.value)]));
   });
 }
@@ -785,6 +790,16 @@ async function getMonitor(ctx: Ctx) {
   return value;
 }
 async function getMonitorUncached(ctx: Ctx) {
+  // Hook distribution and snapshot identity are independent of the
+  // snapshot comparison: run them concurrently instead of stacking
+  // three sequential selectAll stages (Monitor hit 11.6s live,
+  // 2026-12-30, against a 15s client timeout).
+  const launchesPromise = ctx.db.selectAll<Row>(
+    "launches", "select=hooks,evolve,gated_buy,velocity_fee&order=address.asc",
+  );
+  launchesPromise.catch(() => { /* rethrown at await below */ });
+  const snapshotPromise = snapshotMeta(ctx);
+  snapshotPromise.catch(() => { /* rethrown at await below */ });
   const latestProbe = await bucketProbe(ctx, "desc");
   const prevProbe = latestProbe ? await bucketProbe(ctx, "desc", latestProbe.bucket) : null;
   const latest = latestProbe?.bucket ?? 0;
@@ -802,7 +817,7 @@ async function getMonitorUncached(ctx: Ctx) {
   if (latest && prev && latest > prev) {
     const rows = await ctx.db.selectAll<Row>(
       "launch_snapshots",
-      `select=address,hour_bucket,captured_at,name,ticker,creator,score,band,market_cap,liquidity,volume24h,trades24h,effective_fee_bps,coverage,hooks,evolve,gated_buy,velocity_fee&hour_bucket=in.(${prev},${latest})&order=hour_bucket.asc`,
+      `select=address,hour_bucket,captured_at,name,ticker,creator,score,band,market_cap,liquidity,volume24h,trades24h,effective_fee_bps,coverage,hooks,evolve,gated_buy,velocity_fee&hour_bucket=in.(${prev},${latest})&order=hour_bucket.asc,address.asc`,
     );
     const byAddress = new Map<string, SnapshotPoint[]>();
     const prevPoints: SnapshotPoint[] = [];
@@ -836,9 +851,7 @@ async function getMonitorUncached(ctx: Ctx) {
     totalChanges = changes.length;
     changes = changes.slice(0, 100);
   }
-  const launches = await ctx.db.selectAll<Row>(
-    "launches", "select=hooks,evolve,gated_buy,velocity_fee",
-  );
+  const launches = await launchesPromise;
   const counts = new Map<string, number>();
   const reported = new Map<string, number>();
   let evolveCount = 0, gatedCount = 0, velocityCount = 0;
@@ -857,7 +870,7 @@ async function getMonitorUncached(ctx: Ctx) {
     if (l.gated_buy === true) gatedCount++;
     if (l.velocity_fee === true) velocityCount++;
   }
-  const snapshot = await snapshotMeta(ctx);
+  const snapshot = await snapshotPromise;
   return {
     snapshot,
     publication: snapshot.publication,
@@ -879,7 +892,7 @@ async function getRadar(ctx: Ctx) {
   // Radar chain signals must survive a monitor/health blip
   // (2026-12-29 launch check: getMonitor intermittently 400ed
   // and took all of Radar down). Degrade to no snapshot changes.
-  const monitor = await getMonitor(ctx).catch(async () => {
+  const monitorPromise = getMonitor(ctx).catch(async () => {
     const snapshot = await snapshotMeta(ctx).catch(() => ({
       hoursTracked: 0, lastCapturedAt: 0, launchesTracked: 0,
       retentionDays: 14,
@@ -893,7 +906,8 @@ async function getRadar(ctx: Ctx) {
   // Launch events only: MarketLaunched rows are stored for evidence
   // but never shown, and fetching them halved the launch window
   // (live: 100 rows -> 50 signals, chainEventCount read as a total).
-  const [chainEvents, checkpoint, launchRecord, recent] = await Promise.all([
+  const [monitor, chainEvents, checkpoint, launchRecord, recent] = await Promise.all([
+    monitorPromise,
     ctx.db.select<Row>("chain_events", "select=id,token,launch_id,factory_label,factory,creator,tx_hash,block_number,block_timestamp,observed_at&event_type=eq.launch&order=block_number.desc,log_index.desc&limit=100").catch(() => [] as Row[]),
     ctx.db.select<Row>("indexer_checkpoints", "select=block_number,updated_at&name=eq.hookit-launches")
       .then((rows) => rows[0] ?? null).catch(() => null),
@@ -1138,6 +1152,7 @@ async function refreshLaunches(ctx: Ctx) {
         `https://api.github.com/repos/${repo}/actions/workflows/refresh.yml/dispatches`,
         {
           method: "POST",
+          redirect: "error",
           signal: AbortSignal.timeout(15_000),
           headers: {
             authorization: `Bearer ${token}`,
@@ -1526,11 +1541,18 @@ async function privyJwks(appId: string, force = false): Promise<Row[]> {
   try {
     const res = await fetch(
       `https://auth.privy.io/api/v1/apps/${appId}/jwks.json`,
-      { signal: AbortSignal.timeout(5_000) },
+      // A redirect here would mean attacker-supplied signing keys.
+      { redirect: "error", signal: AbortSignal.timeout(5_000) },
     );
     if (!res.ok) throw new Error("Invalid sign-in.");
     data = await res.json() as Row;
-  } catch { throw new Error("Invalid sign-in."); }
+  } catch {
+    // A JWKS blip must not become a total login outage while a
+    // previously verified key set exists; signature checks still
+    // run against those keys.
+    if (hit?.keys.length) return hit.keys;
+    throw new Error("Invalid sign-in.");
+  }
   const keys = Array.isArray(data?.keys) ? data.keys as Row[] : [];
   if (!keys.length) throw new Error("Invalid sign-in.");
   jwksCache.set(appId, { keys, at: Date.now() });
@@ -1894,7 +1916,7 @@ async function getAlerts(ctx: Ctx) {
       ctx.db.selectAll<Row>(
         "launch_snapshots",
         `select=${SNAPSHOT_COLS}&${inList("address", watched)}`
-          + `&hour_bucket=gte.${sinceBucket}&order=hour_bucket.asc`,
+          + `&hour_bucket=gte.${sinceBucket}&order=hour_bucket.asc,address.asc`,
       ),
       ctx.db.selectAll<Row>(
         "launches", `select=${LAUNCH_COLS}&${inList("address", watched)}`,
@@ -2473,13 +2495,29 @@ async function getTokenLaunch(ctx: Ctx) {
  *  in the meta table (no migration). A timestamp alone authorizes
  *  nothing; gate/live transitions need evidence digests enforced by
   applyLaunchChange, and rollback never reopens burns/fallback. */
+/** Session age from the verified token's iat claim. The token was
+ *  already verified against Supabase Auth in dispatch; this only
+ *  reads its issue time so admin gate changes require a recent
+ *  sign-in, not merely a client-supplied confirmation boolean a
+ *  stolen hour-old session could also send (2026-12-30 reaudit). */
+function sessionAgeMs(ctx: Ctx): number {
+  try {
+    const payload = ctx.sessionToken?.split(".")[1] ?? "";
+    const json = atob(payload.replace(/-/g, "+").replace(/_/g, "/"));
+    const iat = Number((JSON.parse(json) as Row).iat);
+    return Number.isFinite(iat) && iat > 0
+      ? Date.now() - iat * 1000 : Infinity;
+  } catch { return Infinity; }
+}
+
 async function tokenLaunchAdmin(ctx: Ctx, args: Args) {
   const user = requireUser(ctx);
   const admins = String(ctx.env.TOKEN_ADMIN_USER_IDS ?? "").split(",")
     .map((x) => x.trim()).filter(Boolean);
   if (!admins.includes(user.id)) throw new Error("Not authorized.");
-  if (args.freshAdminConfirmation !== true)
-    throw new Error("Fresh admin confirmation required.");
+  if (args.freshAdminConfirmation !== true
+      || sessionAgeMs(ctx) > 10 * 60_000)
+    throw new Error("Fresh admin confirmation required. Sign in again, then retry within 10 minutes.");
   const current = await loadLaunchRecord(ctx);
   const adminCtx = {
     isAuthorizedAdmin: true, actorId: user.id,
@@ -2538,12 +2576,14 @@ async function checkProEligibility(ctx: Ctx, args: Args) {
 async function rpcCall(rpc: string, method: string, params: unknown[]) {
   const res = await fetch(rpc, {
     method: "POST",
+    redirect: "error",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
     signal: AbortSignal.timeout(6_500),
   });
   const body = await res.json() as { result?: unknown; error?: unknown };
-  if (!res.ok || body.error || typeof body.result !== "string")
+  if (!res.ok || body.error || typeof body.result !== "string"
+      || body.result.length > 4096)
     throw new Error("rpc");
   return body.result;
 }
@@ -2632,14 +2672,21 @@ async function linkProWallet(ctx: Ctx, args: Args) {
   const user = requireUser(ctx);
   const wallet = parseWallet(args.wallet);
   if (!wallet) throw new Error("Enter a valid EVM wallet address.");
-  const challenge = await readPref(ctx, user.id, PRO_CHALLENGE_KEY);
   // Single-use under parallel replay: the delete must return the
   // challenge row. Two concurrent links race on the same row and
-  // only the winner gets it back; the loser stops here.
+  // only the winner gets it back; the loser stops here. Verify
+  // against the consumed row itself: a challenge requested between
+  // a pre-read and the delete must not let a superseded nonce pass
+  // while consuming the new challenge (2026-12-30 reaudit).
   const consumed = await ctx.db.deleteReturning("preferences",
     `${eq("user_id", user.id)}&${eq("key", PRO_CHALLENGE_KEY)}`);
   if (consumed.length !== 1)
     throw new Error("Link request expired. Start again.");
+  let challenge: Row | null = null;
+  try {
+    const parsed = JSON.parse(String(consumed[0]!.value)) as Row;
+    challenge = parsed && typeof parsed === "object" ? parsed : null;
+  } catch { challenge = null; }
   if (!challenge || challenge.wallet !== wallet
       || typeof challenge.nonce !== "string"
       || typeof challenge.expiresAtMs !== "number"
@@ -2670,6 +2717,27 @@ async function linkProWallet(ctx: Ctx, args: Args) {
     user_id: user.id, key: PRO_WALLET_KEY,
     value: JSON.stringify({ wallet, linkedAtMs, chainId: 57073 }),
   }], "user_id,key");
+  // Close the check-then-write race without a migration: two
+  // accounts linking the same wallet concurrently both pass the
+  // holders check above. After writing, the earliest link wins
+  // (user id breaks ties); a loser removes its own link and fails,
+  // so one qualifying wallet cannot mint many Pro accounts.
+  const after = await ctx.db.select<Row>("preferences",
+    `select=user_id,value&${eq("key", PRO_WALLET_KEY)}`
+    + `&value=like.${encodeURIComponent(`*${wallet}*`)}`);
+  for (const row of after) {
+    if (String(row.user_id) === user.id) continue;
+    let held: Row | null = null;
+    try { held = JSON.parse(String(row.value)) as Row; } catch { /* ignore */ }
+    if (!held || held.wallet !== wallet) continue;
+    const theirAt = typeof held.linkedAtMs === "number" ? held.linkedAtMs : 0;
+    if (theirAt < linkedAtMs
+        || (theirAt === linkedAtMs && String(row.user_id) < user.id)) {
+      await ctx.db.delete("preferences",
+        `${eq("user_id", user.id)}&${eq("key", PRO_WALLET_KEY)}`);
+      throw new Error("That wallet is already linked to another account. Unlink it there first.");
+    }
+  }
   return getProWallet(ctx);
 }
 
@@ -2993,7 +3061,10 @@ function checkRateLimit(action: string, key: string): void {
   const now = Date.now();
   // Hard size cap: expired buckets first, then oldest-inserted, so
   // a flood of distinct IPs cannot grow the map without bound.
-  if (rateBuckets.size >= 10_000) {
+  // Sweep only when a new bucket would grow the map past the cap:
+  // scanning 10k entries on every request once saturated was a
+  // CPU amplifier under exactly the flood the cap exists for.
+  if (rateBuckets.size >= 10_000 && !rateBuckets.has(`${action}:${key}`)) {
     for (const [k, v] of rateBuckets) if (v.resetAt <= now) rateBuckets.delete(k);
     while (rateBuckets.size >= 10_000) {
       const oldest = rateBuckets.keys().next().value;

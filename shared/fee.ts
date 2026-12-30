@@ -50,8 +50,10 @@ export function feeBreakdown(input: FeeInput): FeeBreakdown {
     && input.antiSnipeActive == null;
   const temporaryActive = input.antiSnipe === true
     && input.antiSnipeActive === true;
+  // Dynamic fees move within a range: base + current extra is not
+  // a standard total, so no single total is published for them.
   const totalBps = baseBps != null && extraBps != null
-    && !temporaryUnknown && !temporaryActive
+    && !temporaryUnknown && !temporaryActive && !input.dynamicFees
     ? baseBps + extraBps : null;
 
   const parts: string[] = [];
@@ -71,7 +73,9 @@ export function feeBreakdown(input: FeeInput): FeeBreakdown {
   if (totalBps != null) {
     parts.push(`${formatFeeBps(totalBps)} standard swap fee before gas and price impact`);
   } else if (baseBps != null && extraBps != null) {
-    parts.push("no single total while the temporary charge is unresolved; gas and price impact are separate");
+    parts.push(input.dynamicFees
+      ? "no single total while the dynamic fee can move; gas and price impact are separate"
+      : "no single total while the temporary charge is unresolved; gas and price impact are separate");
   } else {
     parts.push("total unknown; gas and price impact are separate");
   }

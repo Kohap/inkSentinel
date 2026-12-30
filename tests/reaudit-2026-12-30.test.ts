@@ -137,7 +137,8 @@ describe("backend hardening", () => {
       calls++;
       return new Response(JSON.stringify(
         Array.from({ length: 1000 }, (_, i) => ({ n: i }))),
-        { status: 200, headers: { "content-type": "application/json" } });
+        { status: 200, headers: { "content-type": "application/json",
+          "content-range": "0-999/999999" } });
     }) as unknown as typeof fetch;
     try {
       await expect(db.selectAll("launches", "select=n")).rejects.toThrow();

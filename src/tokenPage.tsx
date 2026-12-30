@@ -171,7 +171,9 @@ export function TokenHero({ config, serverNow, loading, onExplore }: {
             (no additional hook tax), plus Hookit's separate 1% base fee. */}
         <p className="tp-hero-note" id={noteId}>
           {feeDisclosureSummary(config.feeDisclosure)} No paid scores.
-          {gates.copy
+          {loading
+            ? " Checking token status."
+            : gates.copy
             ? " Verify the contract below before acting."
             : feeBlocked && config.gates.publishIdentity
               ? " Fee verification is pending, so Copy CA and Buy on Hookit stay disabled."
@@ -192,15 +194,17 @@ export function TokenHero({ config, serverNow, loading, onExplore }: {
         )}
       </div>
       <div className="tp-facts-wrap" id="tokenomics">
-        <dl className="tp-facts" aria-label={config.feeDisclosure.status === "verified" ? "Verified token configuration" : "Planned token configuration"}>
+        <dl className="tp-facts" aria-label={loading ? "Token configuration" : config.feeDisclosure.status === "verified" ? "Verified token configuration" : "Planned token configuration"}>
           {PLANNED_FACTS.map(([label, get]) => (
             <div key={label}><dt>{label}</dt><dd>{get(config)}</dd></div>
           ))}
         </dl>
         <p className="tp-facts-note">
-          {config.feeDisclosure.status === "verified"
-            ? "Verified configuration, checked against launch evidence."
-            : "Planned configuration, labelled as planned until independently verified at launch."}{" "}
+          {loading
+            ? "Checking token status."
+            : config.feeDisclosure.status === "verified"
+              ? "Verified configuration, checked against launch evidence."
+              : "Planned configuration, labelled as planned until independently verified at launch."}{" "}
           {feeDisclosureLines(config.feeDisclosure)[3]}
         </p>
       </div>
@@ -208,10 +212,23 @@ export function TokenHero({ config, serverNow, loading, onExplore }: {
   );
 }
 
-export function TokenUtilitySections({ config, serverNow }: {
-  config: LaunchConfig; serverNow?: number | null;
+export function TokenUtilitySections({ config, serverNow, loading }: {
+  config: LaunchConfig; serverNow?: number | null; loading?: boolean;
 }) {
   const display = deriveLaunchDisplay(config, serverNow ?? null);
+  // Loading/unavailable must not render pre-launch "planned" tiers
+  // for a live token (2026-12-30 reaudit).
+  if (loading || display.state === "unavailable") {
+    return (
+      <section id="token-utility" aria-label="Token utility" className="tp-utility">
+        <h2>Utility</h2>
+        <p className="tp-section-sub" role="status">
+          {loading ? "Checking token status."
+            : "Token status is temporarily unavailable. Utility details return here when status does. The scanner stays free."}
+        </p>
+      </section>
+    );
+  }
   const live = display.state === "live";
   const proTag = display.gates.pro ? "Live"
     : live ? "Wallet linking live"
@@ -601,7 +618,19 @@ function ProWorkspacePanel({ unit }: { unit: string }) {
 
 export function TokenTransparency() {
   // Same backend config as hero/footer: one versioned fee disclosure.
-  const { config } = useLaunchSync();
+  const { config, serverNow, status } = useLaunchSync();
+  const display = deriveLaunchDisplay(config, serverNow);
+  if (status === "loading" || display.state === "unavailable") {
+    return (
+      <section aria-label="Transparency commitments" className="tp-transparency" id="token-transparency" tabIndex={-1}>
+        <h2>Transparency</h2>
+        <p role="status">
+          {status === "loading" ? "Checking token status."
+            : "Token status is temporarily unavailable. The verified fee disclosure returns here when status does."}
+        </p>
+      </section>
+    );
+  }
   const d = config.feeDisclosure;
   const commitments = [
     `${formatBps(d.teamAllocationBps)} ${d.status === "verified" ? "verified" : "planned"} team allocation`,

@@ -17,6 +17,19 @@ import {
 import { useLaunchSync } from "./launchSync";
 import "./tokenStatus.css";
 
+/** Clipboard with a hard timeout: a hung writeText must not leave
+ *  copy state pending forever (2026-12-30 reaudit). */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await Promise.race([
+      navigator.clipboard.writeText(text),
+      new Promise((_, reject) =>
+        window.setTimeout(() => reject(new Error("clipboard timeout")), 5_000)),
+    ]);
+    return true;
+  } catch { return false; }
+}
+
 export const TOKEN_PENDING_COPY =
   "Contract verification pending. Check back here for the official address.";
 
@@ -145,8 +158,8 @@ function TokenSheet({ onClose, onSeeUtility }: {
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const copyCa = async () => {
     if (!display.gates.copy || !config.contract) return;
-    try { await navigator.clipboard.writeText(config.contract); setCopyState("copied"); }
-    catch { setCopyState("failed"); }
+    setCopyState(await copyText(config.contract) ? "copied" : "failed");
+    window.setTimeout(() => setCopyState("idle"), 4000);
   };
   const titleId = useId();
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -230,16 +243,21 @@ function TokenSheet({ onClose, onSeeUtility }: {
         <GateActions variant="sheet" describedBy={noteId} config={config}
           display={display} copyState={copyState} onCopy={copyCa} />
         <p className="tk-note" id={noteId}>
-          {display.gates.copy
-            ? "Verify the full contract above before acting."
-            : "Copy CA and Buy on Hookit stay disabled until the exact contract, listing and fee terms are verified and approved here. Anyone selling a token claiming to be ours today is not us. Ignore any contract address in replies or DMs."}
+          {loading
+            ? "Checking token status."
+            : display.state === "unavailable"
+              ? "Token status is temporarily unavailable. Ignore any contract address in replies or DMs."
+              : display.gates.copy
+                ? "Verify the full contract above before acting."
+                : "Copy CA and Buy on Hookit stay disabled until the exact contract, listing and fee terms are verified and approved here. Anyone selling a token claiming to be ours today is not us. Ignore any contract address in replies or DMs."}
         </p>
         {copyState === "failed" && (
           <p className="tk-note" role="status">
             Copy failed. Select the contract above and copy it manually.
           </p>
         )}
-        <TokenUtilityCopy config={config} display={display} />
+        {!loading && display.state !== "unavailable" &&
+          <TokenUtilityCopy config={config} display={display} />}
         <button type="button" className="tk-see" onClick={() => onSeeUtility("token-utility")}>
           See utility
         </button>
@@ -267,7 +285,8 @@ export function TokenHeaderControl({ onSeeUtility }: {
       >
         <Coins aria-hidden size={16} />
         <span className="tk-token-label">Token</span>
-        <span className="tk-dot" aria-hidden />
+        <span className="tk-dot" aria-hidden
+          data-live={display.state === "live" && display.gates.copy ? "true" : undefined} />
         <span className="tk-sr">{status === "loading" ? "checking token status" : `status ${display.state}${display.gates.copy ? "" : ", no official contract published"}`}</span>
       </button>
       {open && (
@@ -293,8 +312,8 @@ export function TokenFooterGroup({ onSeeUtility }: {
   const noteId = useId();
   const copyCa = async () => {
     if (!display.gates.copy || !config.contract) return;
-    try { await navigator.clipboard.writeText(config.contract); setCopyState("copied"); }
-    catch { setCopyState("failed"); }
+    setCopyState(await copyText(config.contract) ? "copied" : "failed");
+    window.setTimeout(() => setCopyState("idle"), 4000);
   };
   return (
     <section className="tk-footer" aria-label={`${tokenDisplayLabel(config)} on Ink`}>
@@ -352,9 +371,13 @@ export function TokenFooterGroup({ onSeeUtility }: {
         <GateActions variant="footer" describedBy={noteId} config={config}
           display={display} copyState={copyState} onCopy={copyCa} />
         <p className="tk-note" id={noteId}>
-          {display.gates.copy
-            ? "Verify the full contract above before acting. Holding or burning never changes any score."
-            : "Disabled until the exact contract, Hookit listing and fee terms are verified and approved here. Ignore any contract address in replies or DMs."}
+          {loading
+            ? "Checking token status."
+            : display.state === "unavailable"
+              ? "Token status is temporarily unavailable. Ignore any contract address in replies or DMs."
+              : display.gates.copy
+                ? "Verify the full contract above before acting. Holding or burning never changes any score."
+                : "Disabled until the exact contract, Hookit listing and fee terms are verified and approved here. Ignore any contract address in replies or DMs."}
         </p>
         {copyState === "failed" && (
           <p className="tk-note" role="status">
