@@ -242,6 +242,7 @@ function TokenSheet({ onClose, onSeeUtility }: {
           <div><dt>Fees</dt><dd>{feeDisclosureSummary(config.feeDisclosure)}</dd></div>
         </dl>
         {!loading && !display.gates.copy && !display.awaitingIndexing &&
+          ["pending", "scheduled", "verifying", "delayed"].includes(display.state) &&
           <p className="tk-pending">{TOKEN_PENDING_COPY}</p>}
         <GateActions variant="sheet" describedBy={noteId} config={config}
           display={display} copyState={copyState} onCopy={copyCa} />
@@ -251,7 +252,7 @@ function TokenSheet({ onClose, onSeeUtility }: {
             : display.state === "unavailable"
               ? "Token status is temporarily unavailable. Ignore any contract address in replies or DMs."
               : display.gates.copy
-                ? "Verify the full contract above before acting."
+                ? "Verify the full contract above before acting. Ignore any contract address in replies or DMs."
                 : "Copy CA and Buy on Hookit stay disabled until the exact contract, listing and fee terms are verified and approved here. Anyone selling a token claiming to be ours today is not us. Ignore any contract address in replies or DMs."}
         </p>
         {copyState === "failed" && (
@@ -335,6 +336,7 @@ export function TokenFooterGroup({ onSeeUtility }: {
           </p>
         )}
         {!loading && !display.gates.copy && !display.awaitingIndexing &&
+          ["pending", "scheduled", "verifying", "delayed"].includes(display.state) &&
           <p className="tk-pending">{TOKEN_PENDING_COPY}</p>}
         <dl className="tk-facts tk-facts-footer">
           <div><dt>Network</dt><dd>Ink · 57073</dd></div>
@@ -379,7 +381,7 @@ export function TokenFooterGroup({ onSeeUtility }: {
             : display.state === "unavailable"
               ? "Token status is temporarily unavailable. Ignore any contract address in replies or DMs."
               : display.gates.copy
-                ? "Verify the full contract above before acting. Holding or burning never changes any score."
+                ? "Verify the full contract above before acting. Ignore any contract address in replies or DMs. Holding or burning never changes any score."
                 : "Disabled until the exact contract, Hookit listing and fee terms are verified and approved here. Ignore any contract address in replies or DMs."}
         </p>
         {copyState === "failed" && (

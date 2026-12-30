@@ -1238,7 +1238,6 @@ export function AlertsPage({ onOpen, onScan, onToast }: {
           </h2>
           <p className="mt-1 break-all font-mono text-xs text-[var(--dim)]">
             {intent.contract} · Ink (chain 57073)
-            {intent.eventId ? <> · event {intent.eventId}</> : null}
           </p>
           {intentLaunch.isPending && (
             <p className="mt-2 text-sm text-[var(--dim)]">Verifying this launch against the current snapshot…</p>

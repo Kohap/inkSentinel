@@ -1495,6 +1495,9 @@ export interface ReportInput {
   volume24h: number;
   trades24h: number;
   change24h: number;
+  /** Quote asset when known. HKT-quoted change24h is denominated
+   *  in HKT, so it is never printed bare beside USD figures. */
+  quoteAsset?: string;
   effectiveFeeBps: number | null;
   rail?: string;
   evolve?: boolean;
@@ -1535,7 +1538,7 @@ function esc(s: string): string {
   // links, images or code spans into a shared report.
   return s
     .replace(/\\/g, "\\\\")
-    .replace(/([|[\]`])/g, "\\$1")
+    .replace(/([|[\]`()!*_~])/g, "\\$1")
     // Raw HTML in a shared report: creator text must not become
     // markup when the Markdown is rendered somewhere unsanitized.
     .replace(/</g, "&lt;")
@@ -1551,24 +1554,39 @@ function stamp(unixSec: number): string {
 /** Frozen, shareable Markdown report built only from stored snapshot data. */
 export function buildReport(r: ReportInput): string {
   const lines: string[] = [];
+  // Address/creator are interpolated into code spans and link URLs:
+  // only a well-formed EVM address may take that path; anything else
+  // is escaped as plain text and gets no links (link injection).
+  const isAddress = (x: unknown): x is string =>
+    typeof x === "string" && /^0x[0-9a-fA-F]{40}$/.test(x);
+  const address = isAddress(r.address) ? r.address : null;
+  const creator = isAddress(r.creator) ? r.creator : null;
   lines.push(`# InkSentinel report: ${esc(r.name)} ($${esc(r.ticker)})`);
   lines.push("");
-  lines.push(`- Contract: \`${r.address}\``);
-  if (r.creator) lines.push(`- Creator: \`${r.creator}\` (${r.creatorLaunches} Hookit launch${r.creatorLaunches === 1 ? "" : "es"})`);
-  lines.push(`- Snapshot: ${stamp(r.snapshotAt)} · scoring v${r.scoringVersion}`);
-  lines.push(`- Risk index: **${r.score}/100: ${BAND_LABEL[r.band]}** (descriptive index, not a probability of loss)`);
-  lines.push(`- Assessment coverage: ${r.coverage}${r.unknowns.length ? `, not reported: ${r.unknowns.join(", ")}` : ""}`);
+  lines.push(`- Contract: \`${address ?? esc(String(r.address ?? ""))}\``);
+  if (r.creator) lines.push(`- Creator: \`${creator ?? esc(String(r.creator))}\` (${r.creatorLaunches} Hookit launch${r.creatorLaunches === 1 ? "" : "es"})`);
+  lines.push(`- Snapshot: ${stamp(r.snapshotAt)} · scoring v${esc(String(r.scoringVersion ?? ""))}`);
+  lines.push(`- Risk index: **${r.score}/100: ${BAND_LABEL[r.band] ?? esc(String(r.band ?? ""))}** (descriptive index, not a probability of loss)`);
+  lines.push(`- Assessment coverage: ${esc(String(r.coverage ?? ""))}${r.unknowns.length ? `, not reported: ${r.unknowns.map((u) => esc(String(u))).join(", ")}` : ""}`);
   lines.push("");
   lines.push("## Market (Hookit-reported)");
   lines.push("");
   lines.push(`| FDV | Liquidity | 24h volume | 24h trades | 24h change | Swap fees |`);
   lines.push(`| --- | --- | --- | --- | --- | --- |`);
   const metric = (key: string, text: string) => r.unknowns.includes(key) ? "Unknown" : text;
-  lines.push(`| ${metric("market cap", usd(r.marketCap))} | ${metric("liquidity", usd(r.liquidity))} | ${metric("24h volume", usd(r.volume24h))} | ${metric("24h trades", r.trades24h.toLocaleString("en-US"))} | ${metric("24h change", (r.change24h >= 0 ? "+" : "") + r.change24h.toFixed(1) + "%")} | ${feeBreakdown({ rail: r.rail, evolve: r.evolve, effectiveFeeBps: r.effectiveFeeBps, dynamicFees: r.dynamicFees, antiSnipe: r.antiSnipe }).shortText} |`);
+  const hktQuoted = String(r.quoteAsset ?? "").toUpperCase() === "HKT";
+  const changeCell = hktQuoted
+    ? "Not quoted (HKT quote)"
+    : (r.change24h >= 0 ? "+" : "") + r.change24h.toFixed(1) + "%";
+  lines.push(`| ${metric("market cap", usd(r.marketCap))} | ${metric("liquidity", usd(r.liquidity))} | ${metric("24h volume", usd(r.volume24h))} | ${metric("24h trades", r.trades24h.toLocaleString("en-US"))} | ${metric("24h change", changeCell)} | ${feeBreakdown({ rail: r.rail, evolve: r.evolve, effectiveFeeBps: r.effectiveFeeBps, dynamicFees: r.dynamicFees, antiSnipe: r.antiSnipe }).shortText} |`);
+  if (hktQuoted) {
+    lines.push("");
+    lines.push("Quote asset is HKT: the 24h change is denominated in HKT and is not quoted as a USD move beside the dollar figures above.");
+  }
   lines.push("");
   if (r.liquidityUnstable) {
     const basis = r.liquidityBasis;
-    lines.push(`Liquidity is unstable/unverified: Hookit most recently reported ${usd(r.reportedLiquidity ?? r.liquidity)}, which is not presented as verified fact and does not improve the score. The table, score breakdown and timeline ranges use ${usd(r.liquidity)} (the last stable verified level, or the conservative lower recent level). ${basis ? basis.ruleText : liquidityRuleText(null)}${basis ? ` Observed so far: ${basis.observedCount} of ${basis.requiredCount} captures over ${(basis.elapsedSec / 3600).toFixed(1)}h; pending: ${basis.pending.join(", ") || "none"}.` : ""} Unverified points are kept as evidence in the timeline below.`);
+    lines.push(`Liquidity is unstable/unverified: Hookit most recently reported ${usd(r.reportedLiquidity ?? r.liquidity)}, which is not presented as verified fact and does not improve the score. The table, score breakdown and timeline ranges use ${usd(r.liquidity)} (the last stable verified level, or the conservative lower recent level). ${basis ? esc(basis.ruleText) : liquidityRuleText(null)}${basis ? ` Observed so far: ${basis.observedCount} of ${basis.requiredCount} captures over ${(basis.elapsedSec / 3600).toFixed(1)}h; pending: ${basis.pending.map((x) => esc(String(x))).join(", ") || "none"}.` : ""} Unverified points are kept as evidence in the timeline below.`);
     lines.push("");
   }
   lines.push(`FDV is Hookit-reported on a launch/max-supply basis, not circulating market cap. Swap fees: ${feeBreakdown({ rail: r.rail, evolve: r.evolve, effectiveFeeBps: r.effectiveFeeBps, dynamicFees: r.dynamicFees, antiSnipe: r.antiSnipe }).text}. The scoring input is the extra component only.`);
@@ -1593,7 +1611,7 @@ export function buildReport(r: ReportInput): string {
     const verified = r.timeline.filter((p) => p.verification !== "unverified");
     const unverified = r.timeline.filter((p) => p.verification === "unverified");
     const coverageNote = (p: ReportTimelinePoint) =>
-      p.coverage ? ` (${p.coverage} coverage)` : "";
+      p.coverage ? ` (${esc(String(p.coverage))} coverage)` : "";
     lines.push("");
     lines.push("## Hourly timeline");
     lines.push("");
@@ -1631,7 +1649,9 @@ export function buildReport(r: ReportInput): string {
   lines.push("- Project description and social links are self-reported; linked accounts are not identity-verified.");
   lines.push("- Pending Evolve or DAO setting changes, and the real outcome of a sale, need separate checks.");
   lines.push("");
-  lines.push(`Links: [Hookit](https://www.hookit.fun/token/${r.address}) · [Ink explorer](https://explorer.inkonchain.com/address/${r.address})`);
+  if (address) {
+    lines.push(`Links: [Hookit](https://www.hookit.fun/token/${address}) · [Ink explorer](https://explorer.inkonchain.com/address/${address})`);
+  }
   lines.push("");
   lines.push("---");
   lines.push("InkSentinel: published weights, no paid scores. Scores describe risk signals and are not financial advice.");

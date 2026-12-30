@@ -178,11 +178,11 @@ export function TokenHero({ config, serverNow, loading, onExplore }: {
           {loading
             ? " Checking token status."
             : gates.copy
-            ? " Verify the contract below before acting."
+            ? " Verify the contract below before acting. Ignore any contract address in replies or DMs."
             : feeBlocked && config.gates.publishIdentity
-              ? " Fee verification is pending, so Copy CA and Buy on Hookit stay disabled."
+              ? " Fee verification is pending, so Copy CA and Buy on Hookit stay disabled. Ignore any contract address in replies or DMs."
               : display.state === "unavailable"
-                ? " Token status is unavailable; no action is open here."
+                ? " Token status is unavailable; no action is open here. Ignore any contract address in replies or DMs."
                 : " No official contract has been published. We’ll post the verified address here. Anyone selling a token claiming to be ours today is not us. Ignore any contract address in replies or DMs."}
           {display.awaitingIndexing &&
             " Awaiting first scanner snapshot."}
@@ -439,7 +439,7 @@ function ProWalletLink({ unit }: { unit: string }) {
   const [confirmUnlink, setConfirmUnlink] = useState(false);
   const unlink = async () => {
     setBusy(true); setError("");
-    try { setState(await api.unlinkProWallet()); }
+    try { setState(await api.unlinkProWallet()); setConfirmUnlink(false); }
     catch { setError("Unlink failed. Try again."); }
     finally { setBusy(false); }
   };
@@ -533,6 +533,8 @@ function ProWorkspacePanel({ unit }: { unit: string }) {
       if (op.kind === "preset.create") setPresetName("");
       if (op.kind === "alert.create") { setAlertName(""); setAlertContract(""); }
       if (op.kind === "list.create") setListName("");
+      if (op.kind === "list.add" && typeof op.id === "string")
+        setMember((m) => ({ ...m, [op.id as string]: "" }));
     } catch (e) { setError(e instanceof Error ? e.message : "Save failed."); }
     finally { setBusy(false); }
   };

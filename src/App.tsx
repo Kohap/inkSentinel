@@ -1698,10 +1698,17 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
               {launchStatus === "loading"
                 ? "Checking token status."
                 : launchStatusCopy(launchConfig, launchDisplay)}{" "}
-              {launchStatus !== "loading" && feeDisclosureSummary(launchConfig.feeDisclosure)}
-              {launchStatus !== "loading" && launchDisplay.state !== "unavailable"
-                && !launchDisplay.gates.copy &&
-                " Anyone selling a token claiming to be ours today is not us. Ignore any contract address in replies or DMs."}
+              {/* Fee terms only from a ready, available record: on
+                  unavailable the config is the pending placeholder,
+                  and its planned terms must not render as fact. */}
+              {launchStatus === "ready" && launchDisplay.state !== "unavailable"
+                && feeDisclosureSummary(launchConfig.feeDisclosure)}
+              {launchStatus !== "loading" && (launchDisplay.gates.copy
+                || launchDisplay.state === "unavailable"
+                || launchDisplay.state === "live"
+                || launchDisplay.state === "paused"
+                ? " Ignore any contract address in replies or DMs."
+                : " Anyone selling a token claiming to be ours today is not us. Ignore any contract address in replies or DMs.")}
             </p>
           </div>
           <button type="button" onClick={() => onNavigate("token")} className={btnOutline}>

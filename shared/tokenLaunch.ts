@@ -139,6 +139,13 @@ export function formatBps(bps: number): string {
 
 const isBps = (x: unknown): x is number =>
   Number.isSafeInteger(x) && (x as number) >= 0 && (x as number) <= 10_000;
+// Validator totality (reaudit4): untrusted JSON may carry numbers or
+// objects where strings belong; every .trim() below goes through a
+// typeof check first so validation fails closed with an error list
+// instead of throwing a TypeError.
+const isText = (x: unknown): x is string =>
+  typeof x === "string" && x.trim().length > 0;
+const isTextOrNull = (x: unknown): boolean => x === null || typeof x === "string";
 
 /**
  * Structural + arithmetic validation. Any drift from the version-1
@@ -173,9 +180,11 @@ export function feeDisclosureErrors(d: FeeDisclosure): string[] {
       splitBps.protocol !== 3_000 ||
       splitBps.creator + splitBps.hkt + splitBps.protocol !== 10_000)
     errors.push("fee-base-split-mismatch");
+  if (base && !["pending", "verified"].includes(base.creatorDestinationStatus))
+    errors.push("bad-fee-creator-destination-status");
   if (base?.creatorDestinationStatus === "pending" && base.creatorDestination !== null)
     errors.push("fee-creator-destination-invented");
-  if (base?.creatorDestinationStatus === "verified" && !base.creatorDestination?.trim())
+  if (base?.creatorDestinationStatus === "verified" && !isText(base.creatorDestination))
     errors.push("fee-creator-destination-missing");
   const total = d.totalBeforeOtherChargesBps;
   if (!total || total.buy !== 100 || total.sell !== 100 ||
@@ -206,23 +215,34 @@ export function feeDisclosureErrors(d: FeeDisclosure): string[] {
     if (temp.status === "active-verified" && temp.charges.length === 0)
       errors.push("temporary-fee-missing");
     for (const charge of temp.charges)
-      if (!charge?.label?.trim() || !["buy", "sell", "both"].includes(charge.direction) ||
+      if (!isText(charge?.label) || !["buy", "sell", "both"].includes(charge.direction) ||
           !isBps(charge.bps) || charge.bps === 0 ||
-          (charge.expiresAtUtcMs === null && !charge.expiryLabel?.trim()))
+          (charge.expiresAtUtcMs !== null &&
+            !Number.isSafeInteger(charge.expiresAtUtcMs)) ||
+          !isTextOrNull(charge.expiryLabel) ||
+          (charge.expiresAtUtcMs === null && !isText(charge.expiryLabel)))
         errors.push("temporary-fee-invalid");
   }
   if (d.creatorRevenuePossible !== true) errors.push("fee-creator-revenue-hidden");
   if (d.secondCollectionByApp !== false) errors.push("fee-second-collection");
   const v = d.verification;
   if (!v || typeof v !== "object") errors.push("bad-fee-verification");
-  else if (d.status === "verified") {
-    if (!v.evidenceDigest?.trim() || !Number.isSafeInteger(v.verifiedAtUtcMs) ||
-        !v.contract || !v.factory || !v.poolId || !v.launchTransaction ||
-        split?.status !== "not-applicable" || temp?.status === "pending-verification" ||
-        base?.creatorDestinationStatus !== "verified")
-      errors.push("fee-verified-without-evidence");
-  } else if (d.status === "mismatch" && !v.mismatchReason?.trim()) {
-    errors.push("fee-mismatch-unexplained");
+  else {
+    if (!isTextOrNull(v.evidenceDigest) || !isTextOrNull(v.contract) ||
+        !isTextOrNull(v.factory) || !isTextOrNull(v.poolId) ||
+        !isTextOrNull(v.launchTransaction) || !isTextOrNull(v.mismatchReason) ||
+        (v.verifiedAtUtcMs !== null && !Number.isSafeInteger(v.verifiedAtUtcMs)))
+      errors.push("bad-fee-verification");
+    if (d.status === "verified") {
+      if (!isText(v.evidenceDigest) || !Number.isSafeInteger(v.verifiedAtUtcMs) ||
+          !isText(v.contract) || !isText(v.factory) || !isText(v.poolId) ||
+          !isText(v.launchTransaction) ||
+          split?.status !== "not-applicable" || temp?.status === "pending-verification" ||
+          base?.creatorDestinationStatus !== "verified")
+        errors.push("fee-verified-without-evidence");
+    } else if (d.status === "mismatch" && !isText(v.mismatchReason)) {
+      errors.push("fee-mismatch-unexplained");
+    }
   }
   return [...new Set(errors)];
 }
@@ -231,9 +251,9 @@ export function feeDisclosureErrors(d: FeeDisclosure): string[] {
  *  terms and temporary fees are verified against read-only launch
  *  evidence. Hook-tax split is not applicable at a zero rate. */
 export function feeDisclosureBlocksActivation(d: FeeDisclosure): boolean {
-  return feeDisclosureErrors(d).length > 0 || d.status !== "verified" ||
-    d.split.status !== "not-applicable" ||
-    d.temporaryFees.status === "pending-verification";
+  return feeDisclosureErrors(d).length > 0 || d?.status !== "verified" ||
+    d.split?.status !== "not-applicable" ||
+    d.temporaryFees?.status === "pending-verification";
 }
 
 /** Fixture reconciliation: components sum once, per direction. */
@@ -429,15 +449,26 @@ export function launchConfigErrors(c: LaunchConfig): string[] {
   const errors: string[] = [];
   if (!c || typeof c !== "object") return ["bad-config"];
   if (!Number.isSafeInteger(c.revision) || c.revision < 1) errors.push("bad-revision");
+  if (!["pending", "scheduled", "verifying", "live", "delayed", "paused"]
+      .includes(c.state))
+    errors.push("bad-state");
+  if (!isTextOrNull(c.delayMessage) || !isTextOrNull(c.pauseMessage))
+    errors.push("bad-launch-message");
+  if (typeof c.countdownVisible !== "boolean" ||
+      typeof c.verifiedLive !== "boolean")
+    errors.push("bad-launch-flags");
   if (c.chainId !== 57073) errors.push("wrong-chain");
   if (c.launchAtUtcMs !== null &&
       (!Number.isSafeInteger(c.launchAtUtcMs) || c.launchAtUtcMs <= 0))
     errors.push("bad-launch-time");
   if (c.state === "scheduled" && c.launchAtUtcMs === null)
     errors.push("scheduled-without-date");
-  if (c.contract !== null && !ADDRESS_RE.test(c.contract))
+  if (c.contract !== null &&
+      (typeof c.contract !== "string" || !ADDRESS_RE.test(c.contract)))
     errors.push("bad-contract");
-  if (c.listingUrl !== null) {
+  if (c.listingUrl !== null && typeof c.listingUrl !== "string")
+    errors.push("bad-listing");
+  else if (c.listingUrl !== null) {
     let ok = false;
     try {
       const u = new URL(c.listingUrl);
@@ -583,7 +614,7 @@ function headerLabelFor(
     verifying: "Verifying", live: "Verified CA",
     delayed: "Delayed", paused: "Paused", unavailable: "Unavailable",
   };
-  return config.identity
+  return config.identity && typeof config.identity.name === "string"
     ? `${config.identity.name} \· ${suffix[state]}`
     : suffix[state];
 }
@@ -600,7 +631,14 @@ export function effectiveGates(
 ): EffectiveGates {
   if (!["verifying", "live", "paused"].includes(displayState))
     return { ...EFFECTIVE_GATES_OFF };
-  const feeBlocked = feeDisclosureBlocksActivation(config.feeDisclosure);
+  // Fee evidence for a different contract must never make this
+  // config copy/buy eligible (reaudit4): eligibility only, the
+  // record itself stays readable with those gates closed.
+  const feeContract = config.feeDisclosure?.verification?.contract;
+  const feeBlocked = feeDisclosureBlocksActivation(config.feeDisclosure) ||
+    (feeContract != null &&
+      (typeof feeContract !== "string" || typeof config.contract !== "string" ||
+        feeContract.toLowerCase() !== config.contract.toLowerCase()));
   const identity = config.gates.publishIdentity && config.verifiedLive &&
     !!config.contract;
   const copy = identity && !feeBlocked;
@@ -650,7 +688,7 @@ export function deriveLaunchDisplay(
     return unavailable();
   config = normalized;
   if (config.state === "paused") {
-    return base("paused", config.pauseMessage?.trim() ||
+    return base("paused", (isText(config.pauseMessage) ? config.pauseMessage.trim() : "") ||
       "Token launch paused. The scanner and saved work remain available.");
   }
   if (config.state === "live") {
@@ -659,7 +697,7 @@ export function deriveLaunchDisplay(
   if (config.state === "delayed") {
     const future = config.launchAtUtcMs !== null &&
       config.launchAtUtcMs > serverNowMs && config.countdownVisible;
-    const d = base("delayed", config.delayMessage?.trim() ||
+    const d = base("delayed", (isText(config.delayMessage) ? config.delayMessage.trim() : "") ||
       "Launch delayed. A new date will be announced here.");
     return {
       ...d, gates: { ...EFFECTIVE_GATES_OFF }, actionsEnabled: false,

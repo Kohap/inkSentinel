@@ -1106,7 +1106,7 @@ async function reportFor(ctx: Ctx, address: string) {
     reportedLiquidity: overlay.reportedLiquidity,
     liquidityUnstable: overlay.liquidityUnstable,
     volume24h: row.volume24h, trades24h: row.trades24h,
-    change24h: row.change24h, effectiveFeeBps: row.effectiveFeeBps, rail: row.rail, evolve: row.evolve, dynamicFees: row.hooks?.dynamicFees, antiSnipe: row.hooks?.antiSnipe,
+    change24h: row.change24h, quoteAsset: row.quoteAsset, effectiveFeeBps: row.effectiveFeeBps, rail: row.rail, evolve: row.evolve, dynamicFees: row.hooks?.dynamicFees, antiSnipe: row.hooks?.antiSnipe,
     creatorLaunches: row.creatorLaunches,
     scoringVersion: row.scoringVersion, snapshotAt: row.fetchedAt,
     breakdown: overlay.breakdown,
@@ -2830,6 +2830,13 @@ async function evaluateCompound(ctx: Ctx, ws: ProWorkspace): Promise<ProWorkspac
       if (rows.length < 2) continue;
       const nextRow = rows[0]!, prevRow = rows[1]!;
       if (num(nextRow.hour_bucket) !== num(prevRow.hour_bucket) + 1) continue;
+      // Freshness (reaudit4): the completing snapshot must land
+      // after the rule was created and be no older than 3h, so a
+      // new rule never fires on a pre-rule pair and a post-stall
+      // read never fires on a stale pair.
+      const nextAtMs = num(nextRow.captured_at) * 1000;
+      if (!(nextAtMs > rule.createdAtMs)) continue;
+      if (Date.now() - nextAtMs > 3 * 60 * 60_000) continue;
       const obs = (r: Row): SnapshotObs => ({
         id: `${rule.contract}:${num(r.hour_bucket)}`, contract: rule.contract,
         chain: 57073, scope: "hookit-pool", atMs: num(r.captured_at) * 1000,
@@ -3121,7 +3128,14 @@ export async function dispatch(
   let user: AuthUser | null = null;
   let sessionInvalid = rawToken != null && sessionToken == null;
   if (sessionToken) {
-    user = await db.verifyUser(sessionToken);
+    try {
+      user = await db.verifyUser(sessionToken);
+    } catch {
+      // Auth upstream failure must not 500 public actions for
+      // token-bearing clients: downgrade to guest and flag the
+      // session invalid so the client can re-authenticate.
+      user = null;
+    }
     sessionInvalid = user == null;
   }
   if (user) checkRateLimit(action, `user:${user.id}`);
