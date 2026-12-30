@@ -184,6 +184,9 @@ function TokenSheet({ onClose, onSeeUtility }: {
       if (!focusable.length) return;
       const first = focusable[0]!;
       const last = focusable[focusable.length - 1]!;
+      if (!panelRef.current.contains(document.activeElement)) {
+        e.preventDefault(); (e.shiftKey ? last : first).focus(); return;
+      }
       if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
       else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
     };

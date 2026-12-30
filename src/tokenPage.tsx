@@ -107,7 +107,11 @@ export function TokenHero({ config, serverNow, loading, onExplore }: {
   const copyCa = async () => {
     if (!gates.copy || !config.contract) return;
     try {
-      await navigator.clipboard.writeText(config.contract);
+      await Promise.race([
+        navigator.clipboard.writeText(config.contract),
+        new Promise<never>((_, reject) => window.setTimeout(
+          () => reject(new Error("copy timeout")), 5_000)),
+      ]);
       setCopyState("copied");
     } catch { setCopyState("failed"); }
     window.clearTimeout(copyTimer.current);
@@ -123,7 +127,7 @@ export function TokenHero({ config, serverNow, loading, onExplore }: {
             (nav on desktop, Token pill on phones), so repeating it in
             the hero showed the same pill twice on one screen. */}
         <p className="tp-eyebrow">{tokenDisplayLabel(config)} · Ink</p>
-        <h1>Hold for Pro.<br />Burn by choice.</h1>
+        <h1>Hold for Pro.<br />Burns not open yet.</h1>
         <p className="tp-sub">
           {display.state === "live"
             ? "Live on Ink. The utility token of InkSentinel. Scored by the same published rules as every launch."
@@ -411,14 +415,18 @@ function ProWalletLink({ unit }: { unit: string }) {
       }).ethereum;
       if (!eth) throw new Error(
         "No browser wallet found. Open this page in a wallet browser or install a wallet extension, then try again.");
-      const accounts = await eth.request({ method: "eth_requestAccounts" }) as string[];
+      const withTimeout = <T,>(p: Promise<T>, label: string) => Promise.race([
+        p, new Promise<never>((_, reject) => window.setTimeout(
+          () => reject(new Error(label)), 120_000))]);
+      const accounts = await withTimeout(
+        eth.request({ method: "eth_requestAccounts" }), "Wallet request timed out. Nothing was linked.") as string[];
       const wallet = String(accounts?.[0] ?? "").toLowerCase();
       if (!/^0x[0-9a-f]{40}$/.test(wallet))
         throw new Error("Wallet did not return an address.");
       const challenge = await api.requestProWalletChallenge({ wallet });
-      const signature = await eth.request({
+      const signature = await withTimeout(eth.request({
         method: "personal_sign", params: [challenge.message, wallet],
-      }) as string;
+      }), "Signature request timed out. Nothing was linked.") as string;
       setState(await api.linkProWallet({ wallet, signature }));
     } catch (e) {
       const msg = e instanceof Error ? e.message : "";
@@ -428,6 +436,7 @@ function ProWalletLink({ unit }: { unit: string }) {
     } finally { setBusy(false); }
   };
 
+  const [confirmUnlink, setConfirmUnlink] = useState(false);
   const unlink = async () => {
     setBusy(true); setError("");
     try { setState(await api.unlinkProWallet()); }
@@ -461,9 +470,14 @@ function ProWalletLink({ unit }: { unit: string }) {
           </p>
           <div className="tp-checker-row">
             <button type="button" className="tp-btn"
-              disabled={busy} onClick={() => void unlink()}>
-              {busy ? "Working…" : "Unlink wallet"}
+              disabled={busy}
+              onClick={() => confirmUnlink ? void unlink() : setConfirmUnlink(true)}>
+              {busy ? "Working…" : confirmUnlink ? "Confirm unlink" : "Unlink wallet"}
             </button>
+            {confirmUnlink && !busy && (
+              <button type="button" className="tp-btn"
+                onClick={() => setConfirmUnlink(false)}>Keep linked</button>
+            )}
           </div>
         </>
       ) : state === null && error ? (
@@ -510,15 +524,20 @@ function ProWorkspacePanel({ unit }: { unit: string }) {
   };
   useEffect(() => { if (signedIn) void load(); }, [signedIn]);
   const mutate = async (op: Record<string, unknown>) => {
+    if (busy) return;
     setBusy(true);
     try {
       const r = await api.mutateProWorkspace({ op });
       setData((d: any) => ({ ...d, workspace: r.workspace })); setError("");
+      // Clear create inputs so a second click cannot duplicate.
+      if (op.kind === "preset.create") setPresetName("");
+      if (op.kind === "alert.create") { setAlertName(""); setAlertContract(""); }
+      if (op.kind === "list.create") setListName("");
     } catch (e) { setError(e instanceof Error ? e.message : "Save failed."); }
     finally { setBusy(false); }
   };
   const rename = (kind: string, id: string, current: string) => {
-    const name = window.prompt("New name", current);
+    const name = window.prompt("New name", current)?.trim();
     if (name) void mutate({ kind: `${kind}.rename`, id, name });
   };
   const restore = (preset: any) => {
@@ -550,8 +569,8 @@ function ProWorkspacePanel({ unit }: { unit: string }) {
       : (
         <>
           <p role="status">
-            {status?.state === "active" && <>Pro active. Balance {status.eligibility.balance} {unit} at Ink block {status.eligibility.block}.</>}
-            {status?.state === "below" && <>Below Pro by {status.eligibility.shortfallForPro} {unit}. Your saved records stay readable and deletable.</>}
+            {status?.state === "active" && (status.eligibility ? <>Pro active. Balance {status.eligibility.balance} {unit} at Ink block {status.eligibility.block}.</> : "Pro active. Balance check unavailable right now.")}
+            {status?.state === "below" && <>Below Pro{status.eligibility ? <> by {status.eligibility.shortfallForPro} {unit}</> : ""}. Your saved records stay readable and deletable.</>}
             {status?.state === "link" && "Link your wallet above to activate Pro."}
             {status?.state === "paused" && "Pro is paused. Free tools are unaffected; saved records stay readable and deletable."}
             {status?.state === "unavailable" && "Pro check unavailable right now. Nothing was changed."}

@@ -46,7 +46,7 @@ describe("latency", () => {
     expect(handlers).not.toContain('selectAll<Row>("meta", "select=key,value")');
   });
   test("monitor and radar stages run concurrently", () => {
-    expect(handlers).toContain("const launchesPromise = ctx.db.selectAll");
+    expect(handlers).toContain("latestPoints.length"); // distribution reuses snapshot (reaudit3)
     expect(handlers).toContain("const monitorPromise = getMonitor(ctx)");
     expect(handlers).toContain("order=hour_bucket.asc,address.asc");
   });

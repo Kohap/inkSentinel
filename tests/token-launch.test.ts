@@ -237,7 +237,7 @@ describe("placement and copy", () => {
 
   test("hero, planned facts, utility, transparency per spec", () => {
     expect(page).toContain("Hold for Pro.");
-    expect(page).toContain("Burn by choice.");
+    expect(page).toContain("Burns not open yet.");
     expect(page).toContain("The planned utility token of InkSentinel. The scanner stays free.");
     for (const label of ["Initial supply", "Team allocation", "Developer pre-buy",
       "Additional hook tax", "Network", "Launch platform"]) {

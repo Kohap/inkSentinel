@@ -42,14 +42,24 @@ function SignInInner({ open, onClose, onToast }: {
     if (!privy.authenticated) { exchanged.current = false; return; }
     if (exchanged.current) return;
     exchanged.current = true;
-    privy.getAccessToken().then(async (accessToken) => {
-      if (!accessToken) return;
+    Promise.race([
+      privy.getAccessToken(),
+      new Promise<never>((_, reject) => window.setTimeout(
+        () => reject(new Error("token timeout")), 15_000)),
+    ]).then(async (accessToken) => {
+      if (!accessToken) throw new Error("no access token");
       const r = await api.privyLogin({ accessToken });
       setSessionToken(r.sessionToken);
       resetPrivate();
       onToast("Signed in.");
       onClose();
-    }).catch(() => { exchanged.current = false; setError("Privy sign-in failed. Try again."); });
+    }).catch(() => {
+      exchanged.current = false;
+      setError("Privy sign-in failed. Try again.");
+      // The chooser dialog closed before Privy opened, so the
+      // in-dialog error alone is invisible (2026-12-30 reaudit).
+      onToast("Sign-in did not complete. Tap Sign in to retry.");
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, privy.authenticated]);
 

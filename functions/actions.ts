@@ -130,6 +130,8 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
   } catch {
     return json({ error: "Expected a JSON request." }, 400);
   }
+  if (!payload || typeof payload !== "object" || Array.isArray(payload))
+    return json({ error: "Expected a JSON request." }, 400);
   const action = typeof payload.action === "string" ? payload.action : "";
   const args =
     payload.args && typeof payload.args === "object" && !Array.isArray(payload.args)

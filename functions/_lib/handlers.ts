@@ -783,7 +783,7 @@ async function getLaunch(ctx: Ctx, args: Args) {
 
 let monitorCache: { at: number; value: Promise<unknown> } | null = null;
 async function getMonitor(ctx: Ctx) {
-  if (monitorCache && Date.now() - monitorCache.at < 60_000)
+  if (monitorCache && Date.now() - monitorCache.at < 120_000)
     return monitorCache.value as ReturnType<typeof getMonitorUncached>;
   const value = getMonitorUncached(ctx).catch((e) => { monitorCache = null; throw e; });
   monitorCache = { at: Date.now(), value };
@@ -794,10 +794,11 @@ async function getMonitorUncached(ctx: Ctx) {
   // snapshot comparison: run them concurrently instead of stacking
   // three sequential selectAll stages (Monitor hit 11.6s live,
   // 2026-12-30, against a 15s client timeout).
-  const launchesPromise = ctx.db.selectAll<Row>(
-    "launches", "select=hooks,evolve,gated_buy,velocity_fee&order=address.asc",
-  );
-  launchesPromise.catch(() => { /* rethrown at await below */ });
+  // Distribution is computed from the latest snapshot bucket below
+  // when it exists; the separate full launches scan (5 pages) only
+  // runs as a fallback, since it stacked onto the 9-page snapshot
+  // comparison and pushed Monitor/Radar toward the client timeout
+  // again on 2026-12-30 (Radar 11.7s live).
   const snapshotPromise = snapshotMeta(ctx);
   snapshotPromise.catch(() => { /* rethrown at await below */ });
   const latestProbe = await bucketProbe(ctx, "desc");
@@ -809,6 +810,7 @@ async function getMonitorUncached(ctx: Ctx) {
   let comparison = { matched: 0, newInLatest: 0, missingFromLatest: 0, feeUnknown: 0, feeComparable: 0, hookComparable: 0 };
   let capturedFrom = 0;
   let capturedTo = 0;
+  let latestPoints: SnapshotPoint[] = [];
   // Compare the two most recent buckets whatever the gap: sparse
   // scheduled refresh routinely leaves multi-hour bucket gaps, and
   // requiring prev+1 silently reported "no changes" (comparedFrom/To
@@ -821,7 +823,7 @@ async function getMonitorUncached(ctx: Ctx) {
     );
     const byAddress = new Map<string, SnapshotPoint[]>();
     const prevPoints: SnapshotPoint[] = [];
-    const latestPoints: SnapshotPoint[] = [];
+    latestPoints = [];
     for (const r of rows) {
       const pt = toPoint(r);
       const list = byAddress.get(pt.address) ?? [];
@@ -851,7 +853,14 @@ async function getMonitorUncached(ctx: Ctx) {
     totalChanges = changes.length;
     changes = changes.slice(0, 100);
   }
-  const launches = await launchesPromise;
+  const launches = latestPoints.length
+    ? latestPoints.map((pt) => ({
+        hooks: pt.hooks, evolve: pt.evolve,
+        gated_buy: pt.gatedBuy, velocity_fee: pt.velocityFee,
+      }))
+    : await ctx.db.selectAll<Row>(
+        "launches", "select=hooks,evolve,gated_buy,velocity_fee&order=address.asc",
+      );
   const counts = new Map<string, number>();
   const reported = new Map<string, number>();
   let evolveCount = 0, gatedCount = 0, velocityCount = 0;
@@ -2902,6 +2911,8 @@ async function tokenAdminTransition(ctx: Ctx, args: Args) {
   const user = requireUser(ctx);
   const admins = String(ctx.env.TOKEN_ADMIN_USER_IDS ?? "").split(",").map((x) => x.trim()).filter(Boolean);
   if (!admins.includes(user.id)) throw new Error("Not authorized.");
+  if (args.freshAdminConfirmation !== true || sessionAgeMs(ctx) > 10 * 60_000)
+    throw new Error("Fresh admin confirmation required. Sign in again, then retry within 10 minutes.");
   const action = String(args.action ?? "");
   if (!["review", "approve", "suspend"].includes(action)) throw new Error("Unknown token action.");
   if (action === "approve" && !tokenUtilityEnabled(ctx.env as Record<string, unknown>))

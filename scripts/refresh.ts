@@ -89,7 +89,7 @@ async function selectAll(
   env: SupabaseEnv, table: string, query: string,
 ): Promise<Record<string, unknown>[]> {
   const rows: Record<string, unknown>[] = [];
-  for (let offset = 0; ; offset += 1000) {
+  for (let offset = 0; offset <= 50_000; offset += 1000) {
     const page = await fetchJson(
       `${env.url}/rest/v1/${table}?${query}&limit=1000&offset=${offset}`,
       { headers: restHeaders(env) },
@@ -97,6 +97,7 @@ async function selectAll(
     rows.push(...page);
     if (page.length < 1000) return rows;
   }
+  throw new Error(`selectAll ${table} exceeded 50k rows; refusing unbounded scan`);
 }
 
 function toPoint(r: Record<string, unknown>): SnapshotPoint {
@@ -241,7 +242,7 @@ async function main(): Promise<void> {
   // only lands once the count it names is true.
   const ghost = (await selectAll(
     env, "launch_snapshots",
-    `select=address&hour_bucket=eq.${payload.bucket}`,
+    `select=address&hour_bucket=eq.${payload.bucket}&order=address.asc`,
   )).map((r) => String(r.address)).filter((a) => !keep.has(a));
   for (let i = 0; i < ghost.length; i += 100) {
     const list = ghost.slice(i, i + 100).map((a) => `"${a}"`).join(",");

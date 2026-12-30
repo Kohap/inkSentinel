@@ -14,8 +14,10 @@ async function rpc<T>(method: string, params: unknown[]): Promise<T> {
       const res = await fetch(RPC, { method: "POST", signal: AbortSignal.timeout(20_000),
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
+      if (!res.ok) throw new Error(`RPC HTTP ${res.status}`);
       const data = await res.json() as { result?: T; error?: { message: string } };
       if (data.error) throw new Error(data.error.message);
+      if (data.result === undefined) throw new Error("RPC returned no result");
       return data.result as T;
     } catch (e) { if (attempt === 2) throw e; await Bun.sleep(500 * 2 ** attempt + Math.random() * 250); }
   }
@@ -79,11 +81,23 @@ async function main() {
     pool_id: e.poolId, hook: e.hook, market_count: e.marketCount, tx_hash: e.txHash, block_number: e.blockNumber,
     block_hash: e.blockHash, block_timestamp: blockTimes.get(e.blockNumber) ?? null,
     log_index: e.logIndex, source: e.source, decoder_version: e.decoderVersion }));
-  if (rows.length) {
-    const r = await fetch(`${url}/rest/v1/chain_events?on_conflict=id`, { method: "POST", headers, body: JSON.stringify(rows), signal: AbortSignal.timeout(30_000) });
+  for (let i = 0; i < rows.length; i += 200) {
+    const r = await fetch(`${url}/rest/v1/chain_events?on_conflict=id`, { method: "POST", headers, body: JSON.stringify(rows.slice(i, i + 200)), signal: AbortSignal.timeout(30_000) });
     if (!r.ok) throw new Error(`chain_events write ${r.status}`);
   }
   const block = await rpc<{ hash: string }>("eth_getBlockByNumber", ["0x" + to.toString(16), false]);
+  // Checkpoint must never regress: a backfill or slower concurrent
+  // run finishing late would otherwise rewind resume position and
+  // freshness (2026-12-30 reaudit). Events above are idempotent
+  // upserts, so skipping only the checkpoint write is safe.
+  const cur = await fetch(`${url}/rest/v1/indexer_checkpoints?select=block_number&name=eq.hookit-launches`,
+    { headers, signal: AbortSignal.timeout(15_000) });
+  if (!cur.ok) throw new Error(`checkpoint read ${cur.status}`);
+  const curRows = await cur.json() as { block_number: number }[];
+  if (curRows[0] && Number(curRows[0].block_number) >= to) {
+    console.log(`wrote ${rows.length} events, checkpoint kept at ${curRows[0].block_number} (run ended at ${to})`);
+    continue;
+  }
   const r2 = await fetch(`${url}/rest/v1/indexer_checkpoints?on_conflict=name`, { method: "POST", headers,
     signal: AbortSignal.timeout(30_000),
     body: JSON.stringify([{ name: "hookit-launches", chain_id: INK_CHAIN_ID, block_number: to, block_hash: block.hash, updated_at: new Date().toISOString() }]) });

@@ -429,11 +429,14 @@ export function CreatorPassport({ address, onClose, onOpen, onViewInScanner }: {
       if (e.key === "Escape") { onCloseRef.current(); return; }
       if (e.key !== "Tab" || !sheetRef.current) return;
       const focusable = sheetRef.current.querySelectorAll<HTMLElement>(
-        'button:not([disabled]), a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+        'button:not([disabled]), a[href]:not([tabindex="-1"]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
       );
       if (!focusable.length) return;
       const first = focusable[0]!;
       const last = focusable[focusable.length - 1]!;
+      if (!sheetRef.current.contains(document.activeElement)) {
+        e.preventDefault(); (e.shiftKey ? last : first).focus(); return;
+      }
       if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
       else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
     };
@@ -609,6 +612,7 @@ function PrefsForm({ prefs }: { prefs: Alerts["prefs"] }) {
     <form
       onSubmit={(e) => {
         e.preventDefault();
+        if (save.isPending) return;
         setSaved(false);
         const move = Number(scoreMove);
         const drop = Number(liquidityDropPct);
@@ -663,7 +667,7 @@ function PrefsForm({ prefs }: { prefs: Alerts["prefs"] }) {
         ))}
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-3">
-        <button type="submit" className={btnDark}>
+        <button type="submit" className={btnDark} disabled={save.isPending}>
           {save.isPending ? "Saving…" : "Save thresholds"}
         </button>
         {saved && <span role="status" className="text-sm text-[var(--emerald)]">Saved.</span>}
@@ -880,6 +884,9 @@ function AlertSheet({ title, onClose, children, footer }: {
       if (!focusable.length) return;
       const first = focusable[0]!;
       const last = focusable[focusable.length - 1]!;
+      if (!sheetRef.current.contains(document.activeElement)) {
+        e.preventDefault(); (e.shiftKey ? last : first).focus(); return;
+      }
       if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
       else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
     };
@@ -989,9 +996,10 @@ function RuleEditor({ target, onClose, onSaved }: {
       title={`${target.isNew ? "New alert" : "Edit alert"} · $${target.ticker}`}
       onClose={onClose}
       footer={<>
-        <button type="button" className={btnOutline} onClick={onClose}>Cancel</button>
-        <button type="button" className={btnDark}
+        <button type="button" className={btnOutline} onClick={onClose} disabled={save.isPending}>Cancel</button>
+        <button type="button" className={btnDark} disabled={save.isPending}
           onClick={() => {
+            if (save.isPending) return;
             if (summarizeRule(config).length === 0) {
               setError("Choose at least one condition.");
               return;

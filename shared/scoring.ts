@@ -451,8 +451,9 @@ export function scorePool(
       : chg < -50 ? 9 : chg < -30 ? 5 : 0;
     if (dd != null && dd < -40) volaPts += 5;
     else if (dd != null && dd < -25) volaPts += 3;
-    add("Volatility", volaPts,
-      `24h change ${chg >= 0 ? "+" : ""}${chg.toFixed(0)}%${dd != null && dd !== 0 ? `, 6h drawdown ${dd.toFixed(0)}%` : ""}.`);
+    add("Volatility", volaPts, quoteKey === "HKT"
+      ? "24h change is HKT-denominated for this pool and is not quoted as a USD move; volatility points still use the reported move."
+      : `24h change ${chg >= 0 ? "+" : ""}${chg.toFixed(0)}%${dd != null && dd !== 0 ? `, 6h drawdown ${dd.toFixed(0)}%` : ""}.`);
     if (chg > 300) flags.push("Parabolic 24h move");
     if (chg < -50) flags.push("Down over 50% in 24h");
   }

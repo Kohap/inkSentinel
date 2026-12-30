@@ -587,11 +587,14 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
       }
       if (full || e.key !== "Tab" || !sheetRef.current) return;
       const focusable = sheetRef.current.querySelectorAll<HTMLElement>(
-        'button:not([disabled]), a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+        'button:not([disabled]), a[href]:not([tabindex="-1"]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
       );
       if (focusable.length === 0) return;
       const first = focusable[0]!;
       const last = focusable[focusable.length - 1]!;
+      if (!sheetRef.current.contains(document.activeElement)) {
+        e.preventDefault(); (e.shiftKey ? last : first).focus(); return;
+      }
       if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
       else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
     };
@@ -692,8 +695,10 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
                   <button type="button" aria-label="Copy contract address"
                     className="inline-flex min-h-11 items-center gap-1 underline decoration-dotted"
                     onClick={() => {
-                      void navigator.clipboard?.writeText(launch.address)
-                        .then(() => setCopied(true)).catch(() => setCopied(false));
+                      void Promise.race([
+                        navigator.clipboard?.writeText(launch.address) ?? Promise.reject(new Error("no clipboard")),
+                        new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error("copy timeout")), 5_000)),
+                      ]).then(() => { setCopied(true); window.setTimeout(() => setCopied(false), 4_000); }).catch(() => setCopied(false));
                     }}>
                     {shortAddr(launch.address)} <Copy className="h-3 w-3" aria-hidden />
                   </button>
@@ -1187,8 +1192,10 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
                         className="inline-flex min-h-11 items-center gap-1 underline decoration-dotted"
                         aria-label="Copy contract address"
                         onClick={() => {
-                          void navigator.clipboard?.writeText(launch.address)
-                            .then(() => setCopied(true)).catch(() => setCopied(false));
+                          void Promise.race([
+                            navigator.clipboard?.writeText(launch.address) ?? Promise.reject(new Error("no clipboard")),
+                            new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error("copy timeout")), 5_000)),
+                          ]).then(() => { setCopied(true); window.setTimeout(() => setCopied(false), 4_000); }).catch(() => setCopied(false));
                         }}>
                         {launch.address} <Copy className="h-3 w-3" aria-hidden />
                       </button>
@@ -1408,6 +1415,13 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
               onClick={() => setEvidence("risk")}>Risk evidence</button>
           </div>
         </div>
+        {stats?.fetchedAt ? (
+          <p role="status" className="text-sm text-[var(--dim)]">
+            Snapshot {new Date(stats.fetchedAt * 1000).toLocaleString()}
+            {stale ? ` (${ageWarning}: data may be behind the latest launches)` : ""}
+            {error ? " Showing the last loaded data; refresh failed." : ""}
+          </p>
+        ) : null}
         <p role="status" className="pv-sr">
           {evidence === "market"
             ? "Showing FDV (price x max supply, not circulating market cap), 24h volume and 24h change."
@@ -2003,7 +2017,7 @@ function parseRoute(): RouteState {
     band: BANDS.includes(bandParam as "all" | Band) ? (bandParam as "all" | Band) : "all",
     view: viewParam === "new" || viewParam === "watchlist" ? viewParam : "all",
     sort: SORTS.includes(sortParam as Sort) ? (sortParam as Sort) : "volume",
-    pageIndex: Math.max(0, Math.min(4000, Number(params.get("page") ?? 0) || 0)),
+    pageIndex: Math.max(0, Math.min(4000, Math.floor(Number(params.get("page") ?? 0) || 0))),
     token: EVM_RE.test(tokenParam) ? tokenParam.toLowerCase() : null,
     fullAnalysis: params.get("analysis") === "full" && EVM_RE.test(tokenParam),
     section: aliasKey === "token-transparency" ? "transparency"
