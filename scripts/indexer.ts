@@ -73,8 +73,12 @@ async function main() {
   // Bounded: one read per distinct event block in this <=900 range.
   const blockTimes = new Map<number, string>();
   for (const n of [...new Set(events.map((e) => e.blockNumber))]) {
-    const b = await rpc<{ timestamp: string }>("eth_getBlockByNumber", ["0x" + n.toString(16), false]);
-    blockTimes.set(n, new Date(parseInt(b.timestamp, 16) * 1000).toISOString());
+    const b = await rpc<{ timestamp: string } | null>("eth_getBlockByNumber", ["0x" + n.toString(16), false]);
+    // Null/NaN block must not stall the checkpoint (reaudit 5):
+    // the event row keeps a null timestamp instead of throwing.
+    const ts = b ? parseInt(b.timestamp, 16) : NaN;
+    if (Number.isFinite(ts))
+      blockTimes.set(n, new Date(ts * 1000).toISOString());
   }
   const rows = events.map((e) => ({ id: e.id, chain_id: e.chainId, factory: e.factory, factory_label: e.factoryLabel,
     generation: e.generation, event_type: e.eventType, launch_id: e.launchId, token: e.token, creator: e.creator,
@@ -85,7 +89,8 @@ async function main() {
     const r = await fetch(`${url}/rest/v1/chain_events?on_conflict=id`, { method: "POST", headers, body: JSON.stringify(rows.slice(i, i + 200)), signal: AbortSignal.timeout(30_000) });
     if (!r.ok) throw new Error(`chain_events write ${r.status}`);
   }
-  const block = await rpc<{ hash: string }>("eth_getBlockByNumber", ["0x" + to.toString(16), false]);
+  const block = await rpc<{ hash: string } | null>("eth_getBlockByNumber", ["0x" + to.toString(16), false]);
+  if (!block?.hash) throw new Error(`checkpoint block ${to} unavailable`);
   // Checkpoint must never regress: a backfill or slower concurrent
   // run finishing late would otherwise rewind resume position and
   // freshness (2026-12-30 reaudit). Events above are idempotent

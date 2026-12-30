@@ -42,7 +42,18 @@ const word = (data: string, i: number) => data.replace(/^0x/, "").slice(i * 64, 
 const addr = (w: string) => "0x" + w.slice(-40).toLowerCase();
 const topicAddr = (t?: string) => t ? addr(t.replace(/^0x/, "")) : null;
 
+const HEX = /^0x[0-9a-fA-F]*$/;
 export function decodeLog(log: RawLog): ChainEvent | null {
+  // Poison-log guard (reaudit 5): malformed RPC logs return null
+  // instead of throwing, so one bad log cannot stall the indexer
+  // checkpoint forever. Shapes validated before any BigInt.
+  if (!log || typeof log.address !== "string"
+      || !Array.isArray(log.topics)
+      || typeof log.data !== "string" || !HEX.test(log.data)
+      || typeof log.transactionHash !== "string"
+      || typeof log.blockHash !== "string"
+      || log.topics.some((t) => typeof t !== "string" || !HEX.test(t)))
+    return null;
   const factory = FACTORIES.find((f) => f.address.toLowerCase() === log.address.toLowerCase());
   if (!factory) return null;
   const topic0 = (log.topics[0] ?? "").toLowerCase();
@@ -56,7 +67,10 @@ export function decodeLog(log: RawLog): ChainEvent | null {
     source: "ink-rpc" as const, decoderVersion: DECODER_VERSION, removed: Boolean(log.removed),
   };
   if (factory.generation === "v3" && topic0 === TOPIC.v3Launch)
-    return { ...base, eventType: "launch", poolId: "0x" + word(log.data, 0), hook: addr(word(log.data, 1)), marketCount: Number(BigInt("0x" + word(log.data, 3))) };
+    return { ...base, eventType: "launch", poolId: "0x" + word(log.data, 0), hook: addr(word(log.data, 1)), marketCount: (() => { const n = BigInt("0x" + word(log.data, 3));
+      // Clamp to the int column: a huge word overflowed the whole
+      // upsert chunk and stalled the checkpoint (reaudit 5).
+      return n > 1_000_000n ? null : Number(n); })() };
   if (factory.generation === "v3" && topic0 === TOPIC.v3Market)
     return { ...base, eventType: "market", token: null, creator: null, poolId: "0x" + word(log.data, 0), hook: null, marketCount: null };
   if (factory.generation === "older" && topic0 === TOPIC.olderLaunch)

@@ -96,20 +96,29 @@ export function AccountMenu({ go, onToast, onSignIn }: {
       downloadJson("inksentinel-my-data.json", r.json);
       onToast("Your data was downloaded as JSON.");
     },
-    onError: () => onToast("Export failed. Try again."),
+    onError: (e) => onToast(e instanceof Error
+      && e.message.includes("Sign in again")
+      ? e.message : "Export failed. Try again."),
   });
   const deleteData = useMutation({
     mutationFn: () => api.deleteMyData({}),
     onSuccess: () => {
       setConfirm(null);
       setOpen(false);
-      if (a?.state === "visitor") setSessionToken(null);
+      if (a?.state === "visitor") {
+        setSessionToken(null);
+        // End the Privy session too, or the next sign-in silently
+        // re-authenticates the deleted identity (reaudit 5).
+        setPrivyLogout(true);
+      }
       onToast(a?.state === "visitor"
         ? "Your account and InkSentinel data were deleted, including any linked wallet and Pro workspace."
         : "Your InkSentinel data was deleted, including any linked wallet and Pro workspace.");
       resetPrivate();
     },
-    onError: () => onToast("Delete failed. Your data is unchanged."),
+    onError: (e) => onToast(e instanceof Error
+      && e.message.includes("Sign in again")
+      ? e.message : "Delete failed. Your data is unchanged."),
   });
   const signOut = useMutation({
     mutationFn: () => api.signOut({}),
@@ -144,11 +153,24 @@ export function AccountMenu({ go, onToast, onSignIn }: {
     };
   }, [open ]);
 
+  // Privy logout renders above every branch return: it previously
+  // lived only in the signed-in branch, so the guest refetch
+  // unmounted it before logout ran and the stale flag then logged
+  // out the NEXT sign-in (reaudit 5).
+  const logoutNode = privyLogout ? (
+    <LazyBoundary label="Sign-out">
+      <Suspense fallback={null}>
+        <PrivyLogout onDone={() => setPrivyLogout(false)} />
+      </Suspense>
+    </LazyBoundary>
+  ) : null;
+
   if (!a) {
     // Loading or failed account read must never leave the header
     // without a sign-in path.
     return (
       <span className="inline-flex items-center gap-1.5">
+        {logoutNode}
         <button
           type="button"
           aria-label="Sign in"
@@ -172,6 +194,8 @@ export function AccountMenu({ go, onToast, onSignIn }: {
 
   if (a.state === "guest" || a.state === "legacy-guest") {
     return (
+      <>
+      {logoutNode}
       <button
         type="button"
         aria-label="Sign in"
@@ -181,6 +205,7 @@ export function AccountMenu({ go, onToast, onSignIn }: {
         <CircleUserRound className="h-[18px] w-[18px] shrink-0" aria-hidden />
         <span className="max-[640px]:hidden">Sign in</span>
       </button>
+      </>
     );
   }
 
@@ -200,13 +225,7 @@ export function AccountMenu({ go, onToast, onSignIn }: {
 
   return (
     <span ref={wrapRef} className="relative inline-flex">
-      {privyLogout && (
-        <LazyBoundary label="Sign-out">
-          <Suspense fallback={null}>
-            <PrivyLogout onDone={() => setPrivyLogout(false)} />
-          </Suspense>
-        </LazyBoundary>
-      )}
+      {logoutNode}
       <button
         ref={btnRef}
         type="button"

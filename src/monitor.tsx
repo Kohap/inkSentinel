@@ -14,6 +14,7 @@ import { actionFields } from "./fieldsShim";
 import type { Actions } from "./contract";
 import { api, clearAlertIntent, readAlertIntent, saveAlertIntent, type ApiResponse } from "./api";
 import { TokenLogo } from "./logo";
+import { acquireModal, isTopModal } from "./modalStack";
 import "./radar.css";
 import { ageLabel } from "../shared/age";
 import {
@@ -423,9 +424,9 @@ export function CreatorPassport({ address, onClose, onOpen, onViewInScanner }: {
   useEffect(() => {
     const opener = document.activeElement;
     closeBtn.current?.focus();
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    const releaseModal = acquireModal("creator-passport");
     const esc = (e: KeyboardEvent) => {
+      if (!isTopModal("creator-passport")) return;
       if (e.key === "Escape") { onCloseRef.current(); return; }
       if (e.key !== "Tab" || !sheetRef.current) return;
       const focusable = sheetRef.current.querySelectorAll<HTMLElement>(
@@ -443,7 +444,7 @@ export function CreatorPassport({ address, onClose, onOpen, onViewInScanner }: {
     document.addEventListener("keydown", esc);
     return () => {
       document.removeEventListener("keydown", esc);
-      document.body.style.overflow = prevOverflow;
+      releaseModal();
       if (opener instanceof HTMLElement) opener.focus();
     };
     // Mount-only: depending on onClose re-ran this on every parent render,
@@ -873,9 +874,9 @@ function AlertSheet({ title, onClose, children, footer }: {
   useEffect(() => {
     const opener = document.activeElement;
     closeBtn.current?.focus();
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    const releaseModal = acquireModal("alert-sheet");
     const esc = (e: KeyboardEvent) => {
+      if (!isTopModal("alert-sheet")) return;
       if (e.key === "Escape") { onCloseRef.current(); return; }
       if (e.key !== "Tab" || !sheetRef.current) return;
       const focusable = sheetRef.current.querySelectorAll<HTMLElement>(
@@ -893,7 +894,7 @@ function AlertSheet({ title, onClose, children, footer }: {
     document.addEventListener("keydown", esc);
     return () => {
       document.removeEventListener("keydown", esc);
-      document.body.style.overflow = prevOverflow;
+      releaseModal();
       if (opener instanceof HTMLElement) opener.focus();
     };
   }, []);

@@ -127,6 +127,15 @@ export function SignInDialog(props: {
 function LogoutInner({ onDone }: { onDone: () => void }) {
   const privy = usePrivy();
   const done = useRef(false);
+  // Ready timeout: if Privy never becomes ready, still finish so
+  // the logout flag clears instead of firing on a later sign-in.
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      if (!done.current) { done.current = true; onDone(); }
+    }, 10_000);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   useEffect(() => {
     if (!privy.ready || done.current) return;
     done.current = true;

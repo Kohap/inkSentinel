@@ -15,6 +15,7 @@ import {
 export { useLaunchSync } from "./launchSync";
 import { useLaunchSync } from "./launchSync";
 import { HeroMotion } from "./motion";
+import { safeListingUrl } from "./tokenStatus";
 import { api, getSessionToken } from "./api";
 import "./tokenPage.css";
 
@@ -152,8 +153,8 @@ export function TokenHero({ config, serverNow, loading, onExplore }: {
               <Copy aria-hidden size={15} /> Copy CA
             </button>
           )}
-          {gates.buy && config.listingUrl ? (
-            <a className="tp-btn tp-btn-buy" href={config.listingUrl}
+          {gates.buy && safeListingUrl(config.listingUrl) ? (
+            <a className="tp-btn tp-btn-buy" href={safeListingUrl(config.listingUrl)!}
               target="_blank" rel="noopener noreferrer">
               Buy on Hookit <ExternalLink aria-hidden size={14} />
             </a>
@@ -174,7 +175,7 @@ export function TokenHero({ config, serverNow, loading, onExplore }: {
             allocation planned, no developer pre-buy, 0% hook tax planned
             (no additional hook tax), plus Hookit's separate 1% base fee. */}
         <p className="tp-hero-note" id={noteId}>
-          {feeDisclosureSummary(config.feeDisclosure)} No paid scores.
+          {loading ? "" : `${feeDisclosureSummary(config.feeDisclosure)} No paid scores.`}
           {loading
             ? " Checking token status."
             : gates.copy
@@ -200,7 +201,7 @@ export function TokenHero({ config, serverNow, loading, onExplore }: {
       <div className="tp-facts-wrap" id="tokenomics">
         <dl className="tp-facts" aria-label={loading ? "Token configuration" : config.feeDisclosure.status === "verified" ? "Verified token configuration" : "Planned token configuration"}>
           {PLANNED_FACTS.map(([label, get]) => (
-            <div key={label}><dt>{label}</dt><dd>{get(config)}</dd></div>
+            <div key={label}><dt>{label}</dt><dd>{loading ? "Checking…" : get(config)}</dd></div>
           ))}
         </dl>
         <p className="tp-facts-note">

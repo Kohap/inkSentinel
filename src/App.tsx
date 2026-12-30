@@ -35,6 +35,7 @@ const TokenTransparency = lazy(() => import("./tokenPage").then((m) => ({ defaul
 import { useLaunchSync, usePublicationSync } from "./launchSync";
 import { deriveLaunchDisplay, feeDisclosureSummary, launchStatusCopy } from "../shared/tokenLaunch";
 import { AccountMenu } from "./account";
+import { acquireModal, isTopModal } from "./modalStack";
 // Privy (wallet/email auth SDK) loads only when sign-in is requested;
 // guests and session-token holders never download it. Once loaded it
 // stays mounted so the Privy modal survives the dialog closing.
@@ -563,10 +564,9 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
   useEffect(() => {
     opener.current = document.activeElement;
     closeBtn.current?.focus();
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    const releaseModal = acquireModal("launch-detail");
     return () => {
-      document.body.style.overflow = prevOverflow;
+      releaseModal();
       if (opener.current instanceof HTMLElement) opener.current.focus();
     };
   }, []);
@@ -581,6 +581,8 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
   }, [overflowOpen]);
   useEffect(() => {
     const esc = (e: KeyboardEvent) => {
+      // A stacked modal (creator passport) owns keys while on top.
+      if (!isTopModal("launch-detail")) return;
       if (e.key === "Escape") {
         if (overflowOpen) { setOverflowOpen(false); overflowBtn.current?.focus(); return; }
         requestClose(); return;
@@ -1921,7 +1923,7 @@ function CookieNotice({ onPrivacy, hidden = false }: { onPrivacy: () => void; hi
   };
   return (
     <div role="region" aria-label="Cookie notice"
-      className="toast-in fixed bottom-20 left-3 right-3 z-[55] mx-auto flex max-w-xl sm:bottom-6 sm:left-6 sm:right-auto sm:max-w-md flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border border-[var(--purple-line)] bg-[var(--surface)] px-3.5 py-2.5 shadow-[0_12px_32px_rgba(76,29,149,0.14)] sm:mx-0 sm:gap-x-4 sm:px-4 sm:py-3">
+      className="toast-in fixed bottom-20 left-3 right-3 z-40 mx-auto flex max-w-xl sm:bottom-6 sm:left-6 sm:right-auto sm:max-w-md flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border border-[var(--purple-line)] bg-[var(--surface)] px-3.5 py-2.5 shadow-[0_12px_32px_rgba(76,29,149,0.14)] sm:mx-0 sm:gap-x-4 sm:px-4 sm:py-3">
       <p className="min-w-0 flex-1 text-xs leading-relaxed text-[var(--dim)] sm:text-[13px]">
         <span className="font-semibold text-[var(--text)]">No trackers.</span>{" "}
         InkSentinel sets no advertising or analytics cookies. Your watchlist and

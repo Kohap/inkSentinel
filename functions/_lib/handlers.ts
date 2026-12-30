@@ -451,8 +451,11 @@ async function snapshotMetaUncached(ctx: Ctx) {
   const capturedAt = latest?.capturedAt ?? 0;
   const bucket = latest?.bucket ?? 0;
   const launchesTracked = await bucketCount(ctx, bucket).catch(() => 0);
+  // Only the length is used; never allocate from a DB-supplied
+  // range (one far-future hour_bucket would OOM every board read).
   const buckets = latest && oldest
-    ? Array.from({ length: Math.max(1, bucket - oldest.bucket + 1) }) : [];
+    ? { length: Math.min(24 * 31,
+        Math.max(1, bucket - oldest.bucket + 1)) } : { length: 0 };
   const fetchedAt = num(meta.get("fetchedAt"));
   return {
     hoursTracked: buckets.length,
@@ -1592,9 +1595,12 @@ export async function verifyPrivy(token: string, appId: string = PRIVY_APP_ID): 
       || !/^did:[A-Za-z0-9:._-]+$/.test(payload!.sub)) invalid();
   if (typeof payload!.exp !== "number" || !Number.isFinite(payload!.exp)
       || payload!.exp <= nowSec) invalid();
-  if (payload!.iat != null && (typeof payload!.iat !== "number"
-      || !Number.isFinite(payload!.iat) || payload!.iat > nowSec + 60
-      || payload!.exp - payload!.iat > 24 * 3600)) invalid();
+  // iat is mandatory (reaudit 5): without it a far-future exp
+  // passed unbounded, since the 24h cap only applied with iat.
+  if (typeof payload!.iat !== "number" || !Number.isFinite(payload!.iat)
+      || payload!.iat > nowSec + 60
+      || payload!.exp - payload!.iat > 24 * 3600
+      || payload!.exp - nowSec > 24 * 3600) invalid();
   if (payload!.nbf != null && (typeof payload!.nbf !== "number"
       || !Number.isFinite(payload!.nbf) || payload!.nbf > nowSec + 60)) invalid();
   const signature = b64u(sig);
@@ -1643,10 +1649,20 @@ async function privyLogin(ctx: Ctx, args: Args) {
         "SHA-256", new TextEncoder().encode(did),
       ))].map((x) => x.toString(16).padStart(2, "0")).join("");
       email = `privy+${hash.slice(0, 32)}@inksentinel.xyz`;
+      let createdUserId: string | null = null;
       try {
-        const userId = await ctx.db.adminCreateUser(email, password);
-        await ctx.db.insert("privy_identities", [{ did, user_id: userId, email }]);
+        createdUserId = await ctx.db.adminCreateUser(email, password);
+        await ctx.db.insert("privy_identities",
+          [{ did, user_id: createdUserId, email }]);
       } catch {
+        // If we created the auth user but the identity insert
+        // failed for a non-race reason, delete the orphan: left
+        // behind, it permanently locks this DID out (reaudit 5).
+        // A race winner's identity row makes the lookup below
+        // succeed; only delete when no identity row exists.
+        const winner = await lookup().catch(() => []);
+        if (createdUserId && !winner[0])
+          await ctx.db.deleteUser(createdUserId).catch(() => {});
         // Lost a first-login race (or the deterministic email was
         // pre-registered): proceed only if an identity row now
         // exists for this DID; a squatted email with no identity
@@ -2421,6 +2437,7 @@ async function deleteReport(ctx: Ctx, args: Args) {
 
 async function exportMyData(ctx: Ctx) {
   const user = requireUser(ctx);
+  requireFreshSession(ctx);
   const proWallet = await readPref(ctx, user.id, PRO_WALLET_KEY)
     .catch(() => null);
   const proWorkspace = await readWorkspace(ctx, user.id).catch(() => null);
@@ -2465,6 +2482,7 @@ async function exportMyData(ctx: Ctx) {
 
 async function deleteMyData(ctx: Ctx) {
   const user = requireUser(ctx);
+  requireFreshSession(ctx);
   // Private rows cascade from auth.users; delete the account itself.
   await ctx.db.deleteUser(user.id);
   return { deleted: true };
@@ -2514,9 +2532,21 @@ function sessionAgeMs(ctx: Ctx): number {
     const payload = ctx.sessionToken?.split(".")[1] ?? "";
     const json = atob(payload.replace(/-/g, "+").replace(/_/g, "/"));
     const iat = Number((JSON.parse(json) as Row).iat);
-    return Number.isFinite(iat) && iat > 0
-      ? Date.now() - iat * 1000 : Infinity;
+    if (!Number.isFinite(iat) || iat <= 0) return Infinity;
+    const age = Date.now() - iat * 1000;
+    // A future iat is not freshness (reaudit 5).
+    return age < -60_000 ? Infinity : Math.max(0, age);
   } catch { return Infinity; }
+}
+
+/** Sensitive account actions (export, delete, wallet link/unlink)
+ *  require a session issued within 10 minutes, same bar as admin
+ *  gate changes: a stolen older session must not exfiltrate data,
+ *  delete the account, or swap the linked Pro wallet (reaudit 5). */
+function requireFreshSession(ctx: Ctx): void {
+  if (sessionAgeMs(ctx) > 10 * 60_000)
+    throw new Error(
+      "Sign in again to confirm this action, then retry within 10 minutes.");
 }
 
 async function tokenLaunchAdmin(ctx: Ctx, args: Args) {
@@ -2537,6 +2567,22 @@ async function tokenLaunchAdmin(ctx: Ctx, args: Args) {
   let next: LaunchAdminRecord;
   if (action === "change") {
     const patch = (args.patch ?? {}) as LaunchPatch;
+    // Hard env blocks (reaudit 5): the evidence digest in a patch
+    // is self-asserted, so one compromised fresh admin session
+    // must not open burns/fallback or swap the official contract.
+    // Each needs its own owner-set env approval in Cloudflare
+    // Pages first; unset means blocked, never default-open.
+    if (patch.gates?.acceptBurns === true
+        && ctx.env.INKSENTINEL_BURNS_APPROVED !== "true")
+      throw new Error("Burns are not approved to open.");
+    if (patch.gates?.monthlyFallback === true
+        && ctx.env.INKSENTINEL_FALLBACK_APPROVED !== "true")
+      throw new Error("Monthly fallback is not approved to open.");
+    if (patch.contract !== undefined
+        && patch.contract !== current.config.contract
+        && current.config.contract !== null
+        && ctx.env.INKSENTINEL_CONTRACT_CHANGE_APPROVED !== "true")
+      throw new Error("Contract change is not approved.");
     next = applyLaunchChange(current, patch, adminCtx);
   } else if (action === "pause") {
     next = emergencyPauseLaunch(current, adminCtx,
@@ -2679,6 +2725,7 @@ async function requestProWalletChallenge(ctx: Ctx, args: Args) {
 
 async function linkProWallet(ctx: Ctx, args: Args) {
   const user = requireUser(ctx);
+  requireFreshSession(ctx);
   const wallet = parseWallet(args.wallet);
   if (!wallet) throw new Error("Enter a valid EVM wallet address.");
   // Single-use under parallel replay: the delete must return the
@@ -2771,6 +2818,7 @@ async function getProWallet(ctx: Ctx) {
 
 async function unlinkProWallet(ctx: Ctx) {
   const user = requireUser(ctx);
+  requireFreshSession(ctx);
   await ctx.db.delete("preferences",
     `${eq("user_id", user.id)}&${eq("key", PRO_WALLET_KEY)}`);
   return { linked: false, wallet: null, eligibility: null };

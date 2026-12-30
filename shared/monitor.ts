@@ -517,7 +517,10 @@ function diffResolved(
     || (prefs.scoreMove > 0 && prefs.scoreMove <= 100)
     || (prefs.liquidityDropPct > 0 && prefs.liquidityDropPct <= 100);
   // Legacy rows encode missing metrics as 0. Never report an invented collapse.
-  if (prev.coverage === "insufficient" || curr.coverage === "insufficient" || prev.coverage !== curr.coverage) {
+  // Only insufficient coverage mutes: a partial-to-complete
+  // improvement previously zeroed every pref and the genuine
+  // move was never alerted on any later diff either (reaudit 5).
+  if (prev.coverage === "insufficient" || curr.coverage === "insufficient") {
     prefs = { ...prefs, bandChange: false, scoreMove: 0, liquidityDropPct: 0 };
   }
   const base = {

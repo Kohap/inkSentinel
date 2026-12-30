@@ -55,6 +55,16 @@ export function RiskDistributionChart({ stats, band, onPick }: {
       valueLabel: `${count.toLocaleString()} · ${pct.toFixed(1)}%`,
     };
   });
+  // No stats yet is loading/unavailable, not zero launches in
+  // every band (reaudit 5); KPI tiles already guard on fetchedAt.
+  if (!stats?.fetchedAt)
+    return (
+      <div className="px-5 pb-5 pt-3">
+        <p role="status" className="text-sm text-[var(--dim)]">
+          Risk distribution loads with the board snapshot.
+        </p>
+      </div>
+    );
   const selected = data.find((d) => d.band === band);
   const toggle = (b: Band) => onPick(band === b ? "all" : b);
   return (

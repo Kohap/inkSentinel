@@ -282,11 +282,16 @@ export function scorePool(
 
   // Market cap vs liquidity mismatch (missing cap can no longer calm a score)
   let ratio: number | null = null;
-  if (mcap == null || mcap < 0 || liq == null) {
-    if (mcap == null || mcap < 0) unknowns.push("market cap");
+  // FDV 0 beside positive liquidity is unreported, not "fully
+  // backed": it previously earned the best ratio tier and
+  // complete coverage (reaudit 5). Unknown never earns credit.
+  const mcapUnknown = mcap == null || mcap < 0
+    || (mcap === 0 && (liq ?? 0) > 0);
+  if (mcapUnknown || liq == null) {
+    if (mcapUnknown) unknowns.push("market cap");
     add("FDV / liquidity", 12,
       "FDV or liquidity not reported, so the mismatch cannot be checked, no credit given.");
-    if (mcap == null || mcap < 0) flags.push("FDV not reported");
+    if (mcapUnknown) flags.push("FDV not reported");
   } else {
     ratio = liq > 0 ? mcap / liq : 999;
     const ratioPts = ratio <= 1.2 ? -2 : ratio <= 2 ? 0 : ratio <= 5 ? 6

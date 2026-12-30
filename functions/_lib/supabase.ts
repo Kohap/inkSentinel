@@ -19,6 +19,13 @@ export interface Env {
   ALERT_OUTBOX_ENABLED?: string;
   /** Pro kill switch; exact "true" pauses Pro regardless of gate. */
   INKSENTINEL_PRO_PAUSED?: string;
+  /** Owner approvals for opening burns / monthly fallback /
+   *  changing the official contract via launch admin. Exact
+   *  "true" only; unset blocks (reaudit 5, self-asserted
+   *  evidence must not open these alone). */
+  INKSENTINEL_BURNS_APPROVED?: string;
+  INKSENTINEL_FALLBACK_APPROVED?: string;
+  INKSENTINEL_CONTRACT_CHANGE_APPROVED?: string;
 }
 
 export interface AuthUser {

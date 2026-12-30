@@ -30,6 +30,19 @@ async function copyText(text: string): Promise<boolean> {
   } catch { return false; }
 }
 
+/** Buy link target must be an https Hookit URL: config is
+ *  server-controlled, but a bad record must never put a
+ *  javascript: or lookalike URL behind Buy (reaudit 5). */
+export function safeListingUrl(url: string | null): string | null {
+  if (!url) return null;
+  try {
+    const u = new URL(url);
+    return u.protocol === "https:"
+      && (u.hostname === "hookit.fun" || u.hostname === "www.hookit.fun")
+      && !u.username && !u.password ? u.toString() : null;
+  } catch { return null; }
+}
+
 export const TOKEN_PENDING_COPY =
   "Contract verification pending. Check back here for the official address.";
 
@@ -55,8 +68,9 @@ export function GateActions({ variant, describedBy, config, display, copyState, 
           <Copy aria-hidden size={16} /> Copy CA
         </button>
       )}
-      {g.buy && config.listingUrl ? (
-        <a className="tk-btn tk-btn-buy tk-btn-live" href={config.listingUrl}
+      {g.buy && safeListingUrl(config.listingUrl) ? (
+        <a className="tk-btn tk-btn-buy tk-btn-live"
+          href={safeListingUrl(config.listingUrl)!}
           target="_blank" rel="noopener noreferrer">
           Buy on Hookit
         </a>
@@ -238,8 +252,8 @@ function TokenSheet({ onClose, onSeeUtility }: {
                 ? config.contract
                 : display.state === "unavailable" ? "Status unavailable" : "Not published yet"}
           </dd></div>
-          <div><dt>Team allocation</dt><dd>{allocationCopy(config)}</dd></div>
-          <div><dt>Fees</dt><dd>{feeDisclosureSummary(config.feeDisclosure)}</dd></div>
+          <div><dt>Team allocation</dt><dd>{loading ? "Checking token status." : allocationCopy(config)}</dd></div>
+          <div><dt>Fees</dt><dd>{loading ? "Checking token status." : feeDisclosureSummary(config.feeDisclosure)}</dd></div>
         </dl>
         {!loading && !display.gates.copy && !display.awaitingIndexing &&
           ["pending", "scheduled", "verifying", "delayed"].includes(display.state) &&
@@ -351,8 +365,8 @@ export function TokenFooterGroup({ onSeeUtility }: {
                     : "Not published yet. No contract address exists to copy."}
             </dd>
           </div>
-          <div><dt>Allocation</dt><dd>{allocationCopy(config)}.{display.state === "live" ? " Liquidity sits in the Hookit pool." : " Liquidity ownership will be disclosed separately before launch."}</dd></div>
-          <div><dt>Fees</dt><dd>{feeDisclosureSummary(config.feeDisclosure)}</dd></div>
+          <div><dt>Allocation</dt><dd>{loading ? "Checking token status." : <>{allocationCopy(config)}.{display.state === "live" ? " Liquidity sits in the Hookit pool." : " Liquidity ownership will be disclosed separately before launch."}</>}</dd></div>
+          <div><dt>Fees</dt><dd>{loading ? "Checking token status." : feeDisclosureSummary(config.feeDisclosure)}</dd></div>
         </dl>
         <p className="tk-footer-links">
           <button type="button" className="tk-see tk-see-footer"
