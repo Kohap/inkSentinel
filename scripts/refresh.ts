@@ -24,7 +24,9 @@ function argValue(flag: string): string | null {
   return idx >= 0 ? (process.argv[idx + 1] ?? null) : null;
 }
 
-async function fetchJson(url: string, init: RequestInit = {}): Promise<unknown> {
+async function fetchJson(
+  url: string, init: RequestInit = {}, withTotal = false,
+): Promise<unknown> {
   // Transient upstream/database failures (network, timeout, 429, 5xx)
   // retry with backoff: one blip must not fail the whole refresh and
   // leave the board stale until the next slot. Every write through
@@ -46,7 +48,12 @@ async function fetchJson(url: string, init: RequestInit = {}): Promise<unknown> 
         lastError = error;
       } else {
         const text = await res.text();
-        return text ? JSON.parse(text) : null;
+        const body = text ? JSON.parse(text) : null;
+        if (!withTotal) return body;
+        // PostgREST exact count: Content-Range "0-999/431234".
+        const range = res.headers.get("content-range") ?? "";
+        const total = Number(range.split("/")[1]);
+        return { body, total: Number.isFinite(total) ? total : null };
       }
     } catch (error) {
       if (error instanceof Error && / answered 4\d\d:/.test(error.message)
@@ -84,20 +91,115 @@ function restHeaders(env: SupabaseEnv): Record<string, string> {
   };
 }
 
-/** Paginated PostgREST select (1000-row pages). */
-async function selectAll(
+/**
+ * Paginated PostgREST select (1000-row pages, fetched 8 at a time).
+ *
+ * The bound must fit the history read: historyQuery spans 48 dense
+ * hour buckets plus ~47 sparse anchors, and every tracked launch
+ * (~4,500 and growing) has a row per bucket, so that one select
+ * legitimately returns 400k+ rows. A 50k cap (2026-12-30 reaudit)
+ * threw on every refresh before publish and left the board stale
+ * for hours. 750k leaves headroom for board growth while still
+ * refusing a truly unbounded scan; the exact count is checked from
+ * the first page's Content-Range before the rest is fetched.
+ */
+export const MAX_SELECT_ROWS = 750_000;
+const PAGE = 1000;
+const PAGE_CONCURRENCY = 8;
+
+export async function selectAll(
   env: SupabaseEnv, table: string, query: string,
+  maxRows: number = MAX_SELECT_ROWS,
 ): Promise<Record<string, unknown>[]> {
-  const rows: Record<string, unknown>[] = [];
-  for (let offset = 0; offset <= 50_000; offset += 1000) {
-    const page = await fetchJson(
-      `${env.url}/rest/v1/${table}?${query}&limit=1000&offset=${offset}`,
-      { headers: restHeaders(env) },
-    ) as Record<string, unknown>[];
-    rows.push(...page);
-    if (page.length < 1000) return rows;
+  const pageUrl = (offset: number) =>
+    `${env.url}/rest/v1/${table}?${query}&limit=${PAGE}&offset=${offset}`;
+  // First page carries an exact count so an over-bound table fails
+  // immediately instead of after hundreds of page fetches.
+  const first = await fetchJson(pageUrl(0), {
+    headers: { ...restHeaders(env), prefer: "count=exact" },
+  }, true) as { body: Record<string, unknown>[]; total: number | null };
+  const rows = [...first.body];
+  const total = first.total;
+  // Silent-truncation guard (reaudit4): when the exact total is
+  // known, every page must carry exactly the rows its offset
+  // implies. A short first page used to return before the total
+  // was even checked, publishing from a truncated read.
+  const expectPage = (offset: number, page: Record<string, unknown>[]) => {
+    if (page.length > PAGE) {
+      throw new Error(
+        `selectAll ${table} page at offset ${offset} returned ${page.length} rows, over the ${PAGE} page size; refusing truncated scan`,
+      );
+    }
+    if (total == null) return;
+    const expected = Math.min(PAGE, total - offset);
+    if (page.length !== expected) {
+      throw new Error(
+        `selectAll ${table} page at offset ${offset} returned ${page.length} rows, expected ${expected} of ${total} total; refusing truncated scan`,
+      );
+    }
+  };
+  if (total != null && (!Number.isSafeInteger(total) || total < 0)) {
+    throw new Error(
+      `selectAll ${table} reported an invalid exact total (${total}); refusing truncated scan`,
+    );
   }
-  throw new Error(`selectAll ${table} exceeded 50k rows; refusing unbounded scan`);
+  if (total != null && total > maxRows) {
+    throw new Error(
+      `selectAll ${table} has ${total} rows, over the ${maxRows} bound; refusing unbounded scan`,
+    );
+  }
+  expectPage(0, first.body);
+  if (first.body.length < PAGE) return rows;
+  // Without a count, page until a short page, still bounded.
+  const lastOffset = total != null
+    ? Math.floor((total - 1) / PAGE) * PAGE
+    : maxRows;
+  const offsets: number[] = [];
+  for (let offset = PAGE; offset <= lastOffset; offset += PAGE) {
+    offsets.push(offset);
+  }
+  const pages = new Map<number, Record<string, unknown>[]>();
+  for (let i = 0; i < offsets.length; i += PAGE_CONCURRENCY) {
+    const batch = offsets.slice(i, i + PAGE_CONCURRENCY);
+    const fetched = await Promise.all(batch.map(async (offset) => ({
+      offset,
+      page: await fetchJson(pageUrl(offset), {
+        headers: restHeaders(env),
+      }) as Record<string, unknown>[],
+    })));
+    for (const { offset, page } of fetched) {
+      expectPage(offset, page);
+      pages.set(offset, page);
+    }
+    // Countless fallback: stop once a short page ends the table.
+    if (total == null && fetched.some(({ page }) => page.length < PAGE)) {
+      const end = Math.min(
+        ...fetched.filter(({ page }) => page.length < PAGE)
+          .map(({ offset }) => offset),
+      );
+      for (const offset of [...pages.keys()]) {
+        if (offset > end) pages.delete(offset);
+      }
+      break;
+    }
+  }
+  for (const offset of offsets) {
+    const page = pages.get(offset);
+    if (!page) break;
+    rows.push(...page);
+    if (page.length < PAGE) break;
+  }
+  if (rows.length > maxRows) {
+    throw new Error(
+      `selectAll ${table} exceeded ${maxRows} rows; refusing unbounded scan`,
+    );
+  }
+  if (total != null && rows.length !== total) {
+    throw new Error(
+      `selectAll ${table} collected ${rows.length} rows, expected ${total} total; refusing truncated scan`,
+    );
+  }
+  return rows;
 }
 
 function toPoint(r: Record<string, unknown>): SnapshotPoint {
@@ -258,7 +360,10 @@ async function main(): Promise<void> {
   console.log("published", JSON.stringify({ published: payload.summary.published, bucket: payload.bucket }));
 }
 
-main().catch((error) => {
-  console.error(error instanceof Error ? error.message : String(error));
-  process.exit(1);
-});
+// Only run when executed directly, so tests can import selectAll.
+if (import.meta.main) {
+  main().catch((error) => {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exit(1);
+  });
+}

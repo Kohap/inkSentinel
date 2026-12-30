@@ -69,7 +69,9 @@ describe("reaudit3 backend", () => {
   test("refresh ghost query is ordered and selectAll is capped", () => {
     const s = read("scripts/refresh.ts");
     expect(s).toContain("hour_bucket=eq.${payload.bucket}&order=address.asc");
-    expect(s).toContain("exceeded 50k rows");
+    // Bound must fit the 400k+ row history read; see
+    // tests/refresh-selectall.test.ts (50k cap staled the board).
+    expect(s).toContain("MAX_SELECT_ROWS = 750_000");
   });
   test("workflows pin bun, frozen lockfile only, no persisted credentials", () => {
     for (const wf of ["ci", "indexer", "refresh"]) {
