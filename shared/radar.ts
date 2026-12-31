@@ -47,12 +47,18 @@ export function decodeLog(log: RawLog): ChainEvent | null {
   // Poison-log guard (reaudit 5): malformed RPC logs return null
   // instead of throwing, so one bad log cannot stall the indexer
   // checkpoint forever. Shapes validated before any BigInt.
+  // Reaudit 9: HEX allows empty hex, so topics[1]="0x" reached
+  // BigInt and threw, stalling the checkpoint. Topics must be
+  // full 32-byte words, hashes full, numeric fields finite hex.
+  const HASH = /^0x[0-9a-fA-F]{64}$/;
   if (!log || typeof log.address !== "string"
       || !Array.isArray(log.topics)
       || typeof log.data !== "string" || !HEX.test(log.data)
-      || typeof log.transactionHash !== "string"
-      || typeof log.blockHash !== "string"
-      || log.topics.some((t) => typeof t !== "string" || !HEX.test(t)))
+      || typeof log.transactionHash !== "string" || !HASH.test(log.transactionHash)
+      || typeof log.blockHash !== "string" || !HASH.test(log.blockHash)
+      || !/^0x[0-9a-fA-F]+$/.test(log.blockNumber ?? "")
+      || !/^0x[0-9a-fA-F]+$/.test(log.logIndex ?? "")
+      || log.topics.some((t) => typeof t !== "string" || !HASH.test(t)))
     return null;
   const factory = FACTORIES.find((f) => f.address.toLowerCase() === log.address.toLowerCase());
   if (!factory) return null;

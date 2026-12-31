@@ -51,7 +51,7 @@ describe("official token truth", () => {
 describe("freeze and invisible errors", () => {
   test("wallet link load failure offers retry, workspace reloads on sign-in", () => {
     expect(tokenPage).toContain("setLoadSeq((n) => n + 1)");
-    expect(tokenPage).toContain("}, [signedIn]);");
+    expect(tokenPage).toContain("}, [signedIn, reloadKey]);");
     expect(tokenPage).toContain("!data && error");
   });
   test("saved reports and alert intent render errors with retry", () => {

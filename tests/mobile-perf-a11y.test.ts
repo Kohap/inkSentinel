@@ -70,7 +70,7 @@ describe("keyboard, focus and motion", () => {
     expect(account).toContain("closeRef.current?.focus()");
     expect(account).toContain('e.key !== "Tab"');
     expect(account).toContain("opener.focus()");
-    expect(account).toContain('document.body.style.overflow = "hidden"');
+    expect(account).toContain('acquireModal("sign-in")');
   });
 
   test("disclosure buttons do not promise menu semantics", () => {

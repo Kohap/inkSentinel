@@ -496,6 +496,7 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
   const [tab, setTab] = useState<DetailTab>("overview");
   const [noteDraft, setNoteDraft] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [pendingOpen, setPendingOpen] = useState<string | null>(null);
   const [pendingAlerts, setPendingAlerts] = useState(false);
@@ -710,11 +711,12 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
                       void Promise.race([
                         navigator.clipboard?.writeText(launch.address) ?? Promise.reject(new Error("no clipboard")),
                         new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error("copy timeout")), 5_000)),
-                      ]).then(() => { setCopied(true); window.setTimeout(() => setCopied(false), 4_000); }).catch(() => setCopied(false));
+                      ]).then(() => { setCopied(true); setCopyFailed(false); window.setTimeout(() => setCopied(false), 4_000); }).catch(() => { setCopied(false); setCopyFailed(true); });
                     }}>
                     {shortAddr(launch.address)} <Copy className="h-3 w-3" aria-hidden />
                   </button>
                   {copied && <span className="text-[var(--emerald)]">copied</span>}
+                  {copyFailed && <span role="status" className="text-[var(--red)]">Copy failed. Select the address to copy it manually.</span>}
                   <span>· Ink · {ageAtSnapshotLabel(launch.launchedAt, d?.snapshotAt ?? snapshotAt)}</span>
                   <span className="max-sm:hidden">
                     · vs {launch.quoteAsset || "unknown quote"} · {launch.rail || "unknown"} rail
@@ -807,7 +809,7 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
               <p className="text-center text-sm text-[var(--dim)]">Loading breakdown…</p>
             </div>
           )}
-          {detail.error && (
+          {detail.error && !d && (
             <div className="px-5 py-12 text-center sm:px-8">
               <OctagonAlert className="mx-auto h-6 w-6 text-[var(--red)]" aria-hidden />
               <p className="mt-3 text-sm font-medium">Could not load this launch.</p>
@@ -1207,11 +1209,12 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
                           void Promise.race([
                             navigator.clipboard?.writeText(launch.address) ?? Promise.reject(new Error("no clipboard")),
                             new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error("copy timeout")), 5_000)),
-                          ]).then(() => { setCopied(true); window.setTimeout(() => setCopied(false), 4_000); }).catch(() => setCopied(false));
+                          ]).then(() => { setCopied(true); setCopyFailed(false); window.setTimeout(() => setCopied(false), 4_000); }).catch(() => { setCopied(false); setCopyFailed(true); });
                         }}>
                         {launch.address} <Copy className="h-3 w-3" aria-hidden />
                       </button>
                       {copied && <span className="ml-2 text-[var(--emerald)]">copied</span>}
+                      {copyFailed && <span role="status" className="ml-2 text-[var(--red)]">Copy failed. Select the address to copy it manually.</span>}
                     </p>
                     {launch.creator && <p className="break-all">Creator {launch.creator}</p>}
                   </div>
@@ -1462,7 +1465,7 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
           <div className="border-t border-[var(--line)] py-10 text-center">
             <Inbox className="mx-auto h-6 w-6 text-[var(--faint)]" aria-hidden />
             <p className="mt-3 text-sm font-medium">No launch data yet.</p>
-            <p className="mt-1 text-sm text-[var(--dim)]">Open the scanner and refresh from Hookit.</p>
+            <p className="mt-1 text-sm text-[var(--dim)]">The board refreshes on a schedule, every 30 minutes. See /status for freshness.</p>
           </div>
         )}
         <div className="pv-board">
@@ -1795,7 +1798,7 @@ function TokenPage({ onScan, section }: { onScan: () => void; section?: string }
                 : display.gates.pro || display.gates.burns || display.gates.monthlyFallback
                   ? "Only the token utility gates shown as active above are approved."
                   : display.state === "live"
-                    ? "The token is live and InkSentinel Pro is open for qualifying holders. Advanced Mode burns are not open."
+                    ? "The token is live. InkSentinel Pro opens only while its gate above is active. Advanced Mode burns are not open."
                     : "No token economics are active or approved."}{" "}
             {status !== "loading" && display.state !== "unavailable"
               && feeDisclosureSummary(config.feeDisclosure)}{" "}
@@ -2094,7 +2097,9 @@ function SignInFallback({ onClose }: { onClose: () => void }) {
   const [slow, setSlow] = useState(false);
   useEffect(() => {
     const t = window.setTimeout(() => setSlow(true), 12_000);
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && isTopModal("sign-in")) onClose();
+    };
     document.addEventListener("keydown", esc);
     return () => {
       window.clearTimeout(t);
@@ -2764,7 +2769,7 @@ export function App() {
                       {route.view === "watchlist" && !route.search
                         ? "Tap the star on any launch to track it here, with private notes."
                         : data.stats.pools === 0
-                          ? "Refresh from Hookit to pull the current board."
+                          ? "The board refreshes on a schedule, every 30 minutes. See /status for freshness."
                           : "Clear the search or pick another band to widen the board."}
                     </p>
                     {(route.search || route.band !== "all" || route.view !== "all") && (

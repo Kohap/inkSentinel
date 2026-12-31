@@ -15,6 +15,7 @@ import {
   type LaunchConfig, type LaunchDisplay,
 } from "../shared/tokenLaunch";
 import { useLaunchSync } from "./launchSync";
+import { acquireModal, isTopModal } from "./modalStack";
 import "./tokenStatus.css";
 
 /** Clipboard with a hard timeout: a hung writeText must not leave
@@ -187,9 +188,9 @@ function TokenSheet({ onClose, onSeeUtility }: {
   useEffect(() => {
     const opener = document.activeElement;
     closeRef.current?.focus();
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    const releaseModal = acquireModal("token-sheet");
     const key = (e: KeyboardEvent) => {
+      if (!isTopModal("token-sheet")) return;
       if (e.key === "Escape") { onCloseRef.current(); return; }
       if (e.key !== "Tab" || !panelRef.current) return;
       const focusable = panelRef.current.querySelectorAll<HTMLElement>(
@@ -207,7 +208,7 @@ function TokenSheet({ onClose, onSeeUtility }: {
     document.addEventListener("keydown", key);
     return () => {
       document.removeEventListener("keydown", key);
-      document.body.style.overflow = prevOverflow;
+      releaseModal();
       if (opener instanceof HTMLElement) opener.focus();
     };
   }, []);

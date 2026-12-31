@@ -101,7 +101,7 @@ describe("token dialog is bounded by the viewport, not the header", () => {
     expect(token).toContain('e.key === "Escape"');
     expect(token).toContain('e.key !== "Tab"');
     expect(token).toContain("closeRef.current?.focus()");
-    expect(token).toContain('document.body.style.overflow = "hidden"');
+    expect(token).toContain('acquireModal("token-sheet")');
     expect(token).toContain("opener.focus()");
     expect(token).toContain('aria-modal="true"');
   });

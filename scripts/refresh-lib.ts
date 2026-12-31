@@ -498,6 +498,7 @@ export function assertPublishGuards(
       // again and the candidate wedges forever. Expired means
       // this run is a fresh first observation.
       observedAt: priorQuarantine
+          && nowSec - priorQuarantine.observedAt >= 0
           && nowSec - priorQuarantine.observedAt <= 12 * 3600
           && corroboratesShape(priorQuarantine, existing, next)
         ? priorQuarantine.observedAt
@@ -602,10 +603,19 @@ function cappedJson(value: unknown, fallback: unknown): unknown {
  * page (no (hour_bucket, address) index), which timed out on the
  * nano instance from 2026-12-30 16:07 UTC and stalled the board.
  */
-export function historyBuckets(bucket: number): number[] {
+export function historyBuckets(bucket: number, boardCount = 0): number[] {
+  // Reaudit 9: 95 buckets x board size hits the 750k history-read
+  // bound near 7,900 tracked launches and every refresh then
+  // fails after paying the full read. Widen the anchor stride as
+  // the board grows (dense 48h window never thins): stride 12
+  // caps near 10,400, stride 24 near 12,500, stride 48 near
+  // 14,400. Below 6,500 the bucket set is unchanged.
+  const stride = boardCount > 12_500 ? 48
+    : boardCount > 9_500 ? 24
+    : boardCount > 6_500 ? 12 : 6;
   const buckets: number[] = [];
   for (let b = bucket - 48; b < bucket; b++) buckets.push(b);
-  for (let b = bucket - 54; b >= bucket - 330; b -= 6) buckets.push(b);
+  for (let b = bucket - 54; b >= bucket - 330; b -= stride) buckets.push(b);
   return [...new Set(buckets)].sort((a, b) => a - b);
 }
 

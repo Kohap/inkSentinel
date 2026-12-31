@@ -349,7 +349,7 @@ export function HookMonitorPanel({ onOpen }: { onOpen: (address: string) => void
       </div>
       <div className="px-5 pb-5 pt-3">
         {monitor.isPending && <p className="py-3 text-sm text-[var(--dim)]">Loading hook monitor…</p>}
-        {monitor.error && (
+        {monitor.error && !m && (
           <p className="py-3 text-sm text-[var(--dim)]">
             Hook monitor could not load.{" "}
             <button type="button" className="font-medium text-[var(--purple-deep)] underline"
@@ -489,7 +489,7 @@ export function CreatorPassport({ address, onClose, onOpen, onViewInScanner }: {
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto pb-safe">
           {passport.isPending && <p className="px-5 py-10 text-center text-sm text-[var(--dim)] sm:px-8">Loading passport…</p>}
-          {passport.error && (
+          {passport.error && !(d && s) && (
             <div className="px-5 py-10 text-center sm:px-8">
               <p className="text-sm">Could not load this creator.</p>
               <button type="button" onClick={() => void passport.refetch()} className={`${btnOutline} mt-4`}>Retry</button>
@@ -742,6 +742,7 @@ function SavedReports({ onOpen, onToast }: {
     },
     onError: () => setError("Report could not be loaded. Try again."),
   });
+  const [confirmReportDelete, setConfirmReportDelete] = useState<number | null>(null);
   const remove = useMutation({
     mutationFn: (id: number) => api.deleteReport({ id }),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["reports"] }),
@@ -795,10 +796,17 @@ function SavedReports({ onOpen, onToast }: {
                 <Download className="h-4 w-4" aria-hidden /> .md
               </button>
               <button type="button" className={btnGhost}
-                aria-label={`Delete report for ${r.name}`}
+                aria-label={confirmReportDelete === r.id
+                  ? `Confirm delete report for ${r.name}` : `Delete report for ${r.name}`}
                 disabled={remove.isPending}
-                onClick={() => remove.mutate(r.id)}>
+                onClick={() => {
+                  if (confirmReportDelete !== r.id) {
+                    setConfirmReportDelete(r.id); return;
+                  }
+                  setConfirmReportDelete(null); remove.mutate(r.id);
+                }}>
                 <Trash2 className="h-4 w-4" aria-hidden />
+                {confirmReportDelete === r.id ? " Confirm" : ""}
               </button>
             </div>
           ))}
@@ -1303,7 +1311,7 @@ export function AlertsPage({ onOpen, onScan, onToast }: {
       )}
 
       {alerts.isPending && <p className="py-6 text-sm text-[var(--dim)]">Loading alerts…</p>}
-      {alerts.error && (
+      {alerts.error && !d && (
         <div className="py-6">
           <p className="text-sm">Alerts could not load. Your watchlist and rules are unchanged.</p>
           <button type="button" onClick={() => void alerts.refetch()} className={`${btnOutline} mt-3`}>

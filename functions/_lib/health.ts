@@ -164,7 +164,10 @@ export interface HealthInputs {
 }
 
 function iso(sec: number | null): string | null {
-  return sec != null && sec > 0 ? new Date(sec * 1000).toISOString() : null;
+  // Bound epoch seconds: a corrupt huge fetchedAt threw RangeError
+  // and 500ed public status (reaudit 9).
+  return sec != null && sec > 0 && sec < 4_102_444_800
+    ? new Date(sec * 1000).toISOString() : null;
 }
 
 export interface PublicStatus {

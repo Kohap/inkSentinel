@@ -141,7 +141,9 @@ export function TokenHero({ config, serverNow, loading, onExplore }: {
             (nav on desktop, Token pill on phones), so repeating it in
             the hero showed the same pill twice on one screen. */}
         <p className="tp-eyebrow">{tokenDisplayLabel(config)} · Ink</p>
-        <h1>Hold for Pro.<br />Burns not open yet.</h1>
+        <h1>{display.state === "live"
+          ? <>Hold for Pro.<br />Burns not open yet.</>
+          : <>Utility, verified first.</>}</h1>
         <p className="tp-sub">
           {display.state === "live"
             ? "Live on Ink. The utility token of InkSentinel. Scored by the same published rules as every launch."
@@ -235,6 +237,7 @@ export function TokenHero({ config, serverNow, loading, onExplore }: {
 export function TokenUtilitySections({ config, serverNow, loading }: {
   config: LaunchConfig; serverNow?: number | null; loading?: boolean;
 }) {
+  const [walletVersion, setWalletVersion] = useState(0);
   const display = deriveLaunchDisplay(config, serverNow ?? null);
   // Loading/unavailable must not render pre-launch "planned" tiers
   // for a live token (2026-12-30 reaudit).
@@ -320,8 +323,10 @@ export function TokenUtilitySections({ config, serverNow, loading }: {
         ))}
       </div>
       {live && config.contract && <ProEligibilityChecker unit={tokenUnit(config)} />}
-      {live && config.contract && <ProWalletLink key={`wallet-${sessionFingerprint()}`} unit={tokenUnit(config)} />}
-      {live && config.contract && <ProWorkspacePanel key={`ws-${sessionFingerprint()}`} unit={tokenUnit(config)} />}
+      {live && config.contract && <ProWalletLink key={`wallet-${sessionFingerprint()}`} unit={tokenUnit(config)}
+        onWalletChange={() => setWalletVersion((v) => v + 1)} />}
+      {live && config.contract && <ProWorkspacePanel key={`ws-${sessionFingerprint()}`} unit={tokenUnit(config)}
+        reloadKey={walletVersion} />}
     </section>
   );
 }
@@ -401,7 +406,7 @@ function ProEligibilityChecker({ unit }: { unit: string }) {
  *  Pro eligibility belongs to the account, not a pasted address.
  *  Signing is free, is not a transaction, and grants no spending
  *  approval. Burns stay closed; the linked balance is shown live. */
-function ProWalletLink({ unit }: { unit: string }) {
+function ProWalletLink({ unit, onWalletChange }: { unit: string; onWalletChange?: () => void }) {
   const signedIn = !!getSessionToken();
   const [state, setState] = useState<null | {
     linked: boolean; wallet: string | null;
@@ -444,6 +449,7 @@ function ProWalletLink({ unit }: { unit: string }) {
         method: "personal_sign", params: [challenge.message, wallet],
       }), "Signature request timed out. Nothing was linked.") as string;
       setState(await api.linkProWallet({ wallet, signature }));
+      onWalletChange?.();
     } catch (e) {
       const msg = e instanceof Error ? e.message : "";
       setError(/reject|denied|cancel/i.test(msg)
@@ -455,7 +461,7 @@ function ProWalletLink({ unit }: { unit: string }) {
   const [confirmUnlink, setConfirmUnlink] = useState(false);
   const unlink = async () => {
     setBusy(true); setError("");
-    try { setState(await api.unlinkProWallet()); setConfirmUnlink(false); }
+    try { setState(await api.unlinkProWallet()); setConfirmUnlink(false); onWalletChange?.(); }
     catch { setError("Unlink failed. Try again."); }
     finally { setBusy(false); }
   };
@@ -520,7 +526,7 @@ function ProWalletLink({ unit }: { unit: string }) {
 /** Pro workspace: three holder tools. Server decides state and
  *  reauthorizes every edit; this panel only renders returned state.
  *  Stored records stay readable/deletable after downgrade. */
-function ProWorkspacePanel({ unit }: { unit: string }) {
+function ProWorkspacePanel({ unit, reloadKey = 0 }: { unit: string; reloadKey?: number }) {
   const [data, setData] = useState<any>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -533,12 +539,15 @@ function ProWorkspacePanel({ unit }: { unit: string }) {
   const [scoreAtLeast, setScoreAtLeast] = useState(60);
   const [listName, setListName] = useState("");
   const [member, setMember] = useState<Record<string, string>>({});
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const signedIn = !!getSessionToken();
   const load = async () => {
     try { setData(await api.getProWorkspace()); setError(""); }
     catch (e) { setError(e instanceof Error ? e.message : "Pro workspace unavailable."); }
   };
-  useEffect(() => { if (signedIn) void load(); }, [signedIn]);
+  // Reload after wallet link/unlink too (reaudit 9): the panel
+  // otherwise kept pre-link state until a page reload.
+  useEffect(() => { if (signedIn) void load(); }, [signedIn, reloadKey]);
   const mutate = async (op: Record<string, unknown>) => {
     if (busy) return;
     setBusy(true);
@@ -599,7 +608,11 @@ function ProWorkspacePanel({ unit }: { unit: string }) {
             <li key={p.id}>{p.name} · {p.signal} · risk ≥ {p.minRisk}{" "}
               <button type="button" className="tp-btn" onClick={() => restore(p)}>Restore</button>{" "}
               {active && <button type="button" className="tp-btn" disabled={busy} onClick={() => rename("preset", p.id, p.name)}>Rename</button>}{" "}
-              <button type="button" className="tp-btn" disabled={busy} onClick={() => void mutate({ kind: "preset.delete", id: p.id })}>Delete</button>
+              <button type="button" className="tp-btn" disabled={busy} onClick={() => {
+                const key = "preset:" + p.id;
+                if (confirmDelete !== key) { setConfirmDelete(key); return; }
+                setConfirmDelete(null); void mutate({ kind: "preset.delete", id: p.id });
+              }}>{confirmDelete === "preset:" + p.id ? "Confirm delete" : "Delete"}</button>
             </li>))}</ul>
           {active && <div className="tp-checker-row">
             <input aria-label="Preset name" placeholder="Preset name" value={presetName} onChange={(e) => setPresetName(e.target.value)} />
@@ -613,7 +626,11 @@ function ProWorkspacePanel({ unit }: { unit: string }) {
           <h4>Compound alerts · In-app · hourly</h4>
           <ul>{ws.alerts.map((a: any) => (
             <li key={a.id}>{a.name} · {a.contract.slice(0, 6)}…{a.contract.slice(-4)} · liquidity drop ≥ {a.dropPct}% AND risk ≥ {a.scoreAtLeast}{" "}
-              <button type="button" className="tp-btn" disabled={busy} onClick={() => void mutate({ kind: "alert.delete", id: a.id })}>Delete</button>
+              <button type="button" className="tp-btn" disabled={busy} onClick={() => {
+                const key = "alert:" + a.id;
+                if (confirmDelete !== key) { setConfirmDelete(key); return; }
+                setConfirmDelete(null); void mutate({ kind: "alert.delete", id: a.id });
+              }}>{confirmDelete === "alert:" + a.id ? "Confirm delete" : "Delete"}</button>
             </li>))}</ul>
           {ws.events.length > 0 && <ul>{ws.events.map((e: any) => (
             <li key={e.key}>{new Date(e.atMs).toLocaleString()} · {e.evidence}</li>))}</ul>}
@@ -629,7 +646,11 @@ function ProWorkspacePanel({ unit }: { unit: string }) {
           <ul>{ws.lists.map((l: any) => (
             <li key={l.id}>{l.name} · {l.members.length} tokens{" "}
               {active && <button type="button" className="tp-btn" disabled={busy} onClick={() => rename("list", l.id, l.name)}>Rename</button>}{" "}
-              <button type="button" className="tp-btn" disabled={busy} onClick={() => void mutate({ kind: "list.delete", id: l.id })}>Delete</button>
+              <button type="button" className="tp-btn" disabled={busy} onClick={() => {
+                const key = "list:" + l.id;
+                if (confirmDelete !== key) { setConfirmDelete(key); return; }
+                setConfirmDelete(null); void mutate({ kind: "list.delete", id: l.id });
+              }}>{confirmDelete === "list:" + l.id ? "Confirm delete" : "Delete"}</button>
               <ul>{l.members.map((m: string) => (
                 <li key={m}>{m.slice(0, 6)}…{m.slice(-4)}{" "}
                   <button type="button" className="tp-btn" disabled={busy} onClick={() => void mutate({ kind: "list.remove", id: l.id, contract: m })}>Remove</button>

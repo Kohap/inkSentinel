@@ -552,14 +552,15 @@ async function watchedAddresses(ctx: Ctx): Promise<Set<string>> {
 
 async function resolveAddress(ctx: Ctx, args: Args) {
   const address = cleanAddress(args.address);
-  const rows = await ctx.db.select<Row>(
-    "launches",
-    `select=address,creator&or=(address.eq.${address},creator.eq.${address})`,
-  );
-  return {
-    contract: rows.some((r) => r.address === address),
-    creator: rows.some((r) => r.creator === address),
-  };
+  // Reaudit 9: two limit=1 existence probes. The old unbounded
+  // or-select transferred every launch by a prolific creator and
+  // could page-cap the contract row out, answering contract:false
+  // for an existing contract.
+  const [contractRows, creatorRows] = await Promise.all([
+    ctx.db.select<Row>("launches", `select=address&${eq("address", address)}&limit=1`),
+    ctx.db.select<Row>("launches", `select=address&${eq("creator", address)}&limit=1`),
+  ]);
+  return { contract: contractRows.length > 0, creator: creatorRows.length > 0 };
 }
 
 async function getBoard(ctx: Ctx, args: Args) {
@@ -1166,7 +1167,10 @@ const manualRefreshState = newManualRefreshState();
 async function proHealthState(ctx: Ctx): Promise<"operational" | "paused" | "unknown"> {
   const record = await loadLaunchRecord(ctx).catch(() => null);
   if (!record) return "unknown";
-  return record.config.gates.grantPro && !proPaused(ctx) ? "operational" : "paused";
+  // Reaudit 9: emergency pause keeps grantPro true; status must
+  // not claim Pro operational unless live and verified too.
+  return record.config.state === "live" && record.config.verifiedLive
+    && record.config.gates.grantPro && !proPaused(ctx) ? "operational" : "paused";
 }
 
 async function refreshLaunches(ctx: Ctx, args: Args) {
@@ -1954,7 +1958,7 @@ async function setWatchNote(ctx: Ctx, args: Args) {
       { note },
     );
   } else {
-    if (await countRows(ctx, "watches", "address", eq("user_id", user.id)) >= MAX_WATCH_ROWS) {
+    if (await countRows(ctx, "watches", "address", `${eq("user_id", user.id)}&watched=eq.true`) >= MAX_WATCH_ROWS) {
       throw new Error("Watchlist limit reached. Remove a launch first.");
     }
     await ctx.db.insert("watches", {
@@ -2268,7 +2272,7 @@ async function saveAlertRule(ctx: Ctx, args: Args) {
     }
   }
   if (!existing
-      && await countRows(ctx, "alert_rules", "address", eq("user_id", user.id)) >= MAX_ALERT_RULES) {
+      && await countRows(ctx, "alert_rules", "address", `${eq("user_id", user.id)}&deleted_at=is.null`) >= MAX_ALERT_RULES) {
     throw new Error("Alert rule limit reached. Delete a rule first.");
   }
   if (!existing) {

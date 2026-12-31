@@ -234,9 +234,9 @@ export async function selectAll(
  * same ascending order as the old historyQuery.
  */
 export async function selectHistory(
-  env: SupabaseEnv, bucket: number,
+  env: SupabaseEnv, bucket: number, boardCount = 0,
 ): Promise<Record<string, unknown>[]> {
-  const buckets = historyBuckets(bucket);
+  const buckets = historyBuckets(bucket, boardCount);
   const byBucket = new Map<number, Record<string, unknown>[]>();
   let next = 0;
   const worker = async () => {
@@ -389,9 +389,9 @@ async function main(): Promise<void> {
       // guard columns, read per bucket (see selectHistory): an
       // unaccepted inflated level must not become verified by
       // history-window expiry.
-      selectHistory(env, bucket),
+      selectHistory(env, bucket, feed.pools.length),
     ]);
-    validateHistoryRows(historyRows, historyBuckets(bucket));
+    validateHistoryRows(historyRows, historyBuckets(bucket, feed.pools.length));
     console.log(JSON.stringify({
       stage: "reads-done", boardRows: boardRows.length,
       historyRows: historyRows.length,
@@ -555,10 +555,13 @@ async function main(): Promise<void> {
     // Cap windows per run (reaudit 8): a poison ancient bucket
     // must not turn retention into thousands of sequential
     // deletes after publish. Remainder goes next run.
+    // Reaudit 9: iterate upward from the oldest bucket. Downward
+    // from the cutoff re-scanned the same newest 31 windows every
+    // run, so a backlog older than 31 windows never cleared.
     let windows = 0;
-    for (let hi = cutoff; hi > oldestBucket && windows < 31; hi -= 24, windows++) {
+    for (let lo = oldestBucket; lo < cutoff && windows < 31; lo += 24, windows++) {
       await fetchJson(
-        `${env.url}/rest/v1/launch_snapshots?hour_bucket=gte.${hi - 24}&hour_bucket=lt.${hi}`,
+        `${env.url}/rest/v1/launch_snapshots?hour_bucket=gte.${lo}&hour_bucket=lt.${Math.min(lo + 24, cutoff)}`,
         { method: "DELETE", headers: { ...restHeaders(env), prefer: "return=minimal" } },
       );
     }

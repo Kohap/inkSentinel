@@ -12,6 +12,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleUserRound, X } from "lucide-react";
 import { api, setSessionToken } from "./api";
 import { LazyBoundary } from "./lazyBoundary";
+import { acquireModal, isTopModal } from "./modalStack";
 import type { Navigate } from "./InkShell";
 
 function downloadJson(filename: string, text: string) {
@@ -362,9 +363,11 @@ export function DialogShell({ title, onClose, children }: {
   useEffect(() => {
     const opener = document.activeElement;
     closeRef.current?.focus();
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    // Reaudit 9: join the shared modal stack so Escape/Tab only
+    // act on the top modal and scroll-lock restore is refcounted.
+    const releaseModal = acquireModal("sign-in");
     const key = (e: KeyboardEvent) => {
+      if (!isTopModal("sign-in")) return;
       if (e.key === "Escape") { onCloseRef.current(); return; }
       if (e.key !== "Tab" || !panelRef.current) return;
       const focusable = panelRef.current.querySelectorAll<HTMLElement>(
@@ -382,7 +385,7 @@ export function DialogShell({ title, onClose, children }: {
     document.addEventListener("keydown", key);
     return () => {
       document.removeEventListener("keydown", key);
-      document.body.style.overflow = prevOverflow;
+      releaseModal();
       if (opener instanceof HTMLElement) opener.focus();
     };
   }, []);
