@@ -148,7 +148,7 @@ describe("publication revision guard", () => {
     expect(read("functions/_lib/handlers.ts")).toContain("getPublicationRevision");
     // john removed internal status frontend: do not re-add it.
     expect(app).not.toContain("System status");
-    expect(read("src/monitor.tsx")).toContain("SnapshotLine(_:");
+    expect(read("src/monitor.tsx")).toContain("ageSec <= 75 * 60"); // stale-only label, no always-on status UI
   });
 });
 

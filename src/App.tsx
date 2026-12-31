@@ -1419,7 +1419,7 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
         </div>
         {stats?.fetchedAt ? (
           <p role="status" className="text-sm text-[var(--dim)]">
-            Snapshot {new Date(stats.fetchedAt * 1000).toLocaleString()}
+            Snapshot {new Date(stats.fetchedAt * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC
             {stale ? ` (${ageWarning}: data may be behind the latest launches)` : ""}
             {error ? " Showing the last loaded data; refresh failed." : ""}
           </p>

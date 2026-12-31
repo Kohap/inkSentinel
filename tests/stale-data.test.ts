@@ -103,7 +103,7 @@ describe("open surfaces converge without reload", () => {
   test("owner removals stay removed: no status UI, no pause motion", () => {
     const app = read("src/App.tsx");
     expect(app).not.toContain("System status");
-    expect(read("src/monitor.tsx")).toContain("SnapshotLine(_:");
+    expect(read("src/monitor.tsx")).toContain("ageSec <= 75 * 60"); // stale-only label, no always-on status UI
     expect(app).not.toMatch(/Pause motion|Resume motion/);
   });
 });

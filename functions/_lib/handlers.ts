@@ -576,7 +576,12 @@ async function getBoard(ctx: Ctx, args: Args) {
   if (["lower", "caution", "high", "extreme"].includes(band)) {
     conditions.push(eq("band", band));
   }
-  if (view === "new") conditions.push(`launched_at=gt.${nowSec - 24 * 3600}`);
+  // Anchor the 24h cohort to the snapshot, not wall clock: against
+  // a stale snapshot, read-time anchoring shrinks "new" every hour
+  // with no new data arriving.
+  const snapshotFetchedAt = num(meta.get("fetchedAt"));
+  const cohortAnchor = snapshotFetchedAt > 0 ? snapshotFetchedAt : nowSec;
+  if (view === "new") conditions.push(`launched_at=gt.${cohortAnchor - 24 * 3600}`);
   let watched: Set<string> | null = null;
   if (view === "watchlist") {
     watched = await watchedPromise;
@@ -624,6 +629,18 @@ async function getBoard(ctx: Ctx, args: Args) {
   } catch {
     auditCounts = null;
   }
+  // board_stats() counts new24h against now(); recount anchored to
+  // the snapshot so the KPI and the new view describe the same cohort.
+  let anchoredNew24h = num(stats.new24h);
+  if (snapshotFetchedAt > 0) {
+    try {
+      const cohort = await ctx.db.selectPage<Row>(
+        "launches",
+        `select=address&launched_at=gt.${snapshotFetchedAt - 24 * 3600}&limit=1`,
+      );
+      if (typeof cohort.total === "number") anchoredNew24h = cohort.total;
+    } catch { /* keep RPC figure rather than failing the board */ }
+  }
   const ethUsdRaw = meta.get("ethUsd");
   const ethUsd = ethUsdRaw ? Number(ethUsdRaw) : null;
   const fetchedAt = num(meta.get("fetchedAt"));
@@ -636,7 +653,7 @@ async function getBoard(ctx: Ctx, args: Args) {
       auditCounts,
       volume24h: num(stats.volume24h),
       trades24h: num(stats.trades24h),
-      new24h: num(stats.new24h),
+      new24h: anchoredNew24h,
       ethUsd: ethUsd && Number.isFinite(ethUsd) ? ethUsd : null,
       fetchedAt,
       scoringVersion: meta.get("scoringVersion") ?? SCORING_VERSION,
@@ -1304,7 +1321,10 @@ async function getDataHealth(ctx: Ctx) {
     id: string; kind: "gap"; startedAt: number; endedAt: number;
     missingHours: number; detail: string;
   }[] = [];
-  for (let i = 1; i < buckets.length; i++) {
+  // Only the prev->latest pair is adjacent evidence; oldest->prev is
+  // a probe span, not a proven gap. History below is likewise not
+  // derivable from 3 probes, so it is reported unavailable.
+  for (let i = Math.max(1, buckets.length - 1); i < buckets.length; i++) {
     const gap = buckets[i]!.bucket - buckets[i - 1]!.bucket - 1;
     if (gap >= 1) {
       const elapsedH = ((buckets[i]!.capturedAt - buckets[i - 1]!.capturedAt) / 3600)
@@ -1389,7 +1409,8 @@ async function getDataHealth(ctx: Ctx) {
       partial: num(coverage.partial),
       insufficient: num(coverage.insufficient),
     },
-    history,
+    history: [],
+    historyUnavailable: true,
     incidents: incidents.slice(-50),
   };
 }
@@ -2335,7 +2356,7 @@ async function markAlertsRead(ctx: Ctx, args: Args) {
   // reject anything outside that charset instead of storing junk.
   const keys = Array.isArray(args.keys)
     ? [...new Set(args.keys.map((k: unknown) => String(k))
-        .filter((k: string) => /^[A-Za-z0-9:._-]{1,200}$/.test(k)))].slice(0, 500)
+        .filter((k: string) => /^[A-Za-z0-9:._|-]{1,200}$/.test(k)))].slice(0, 500)
     : [];
   if (keys.length === 0) return { marked: 0 };
   const nowSec = Math.floor(Date.now() / 1000);
@@ -2580,7 +2601,6 @@ async function tokenLaunchAdmin(ctx: Ctx, args: Args) {
       throw new Error("Monthly fallback is not approved to open.");
     if (patch.contract !== undefined
         && patch.contract !== current.config.contract
-        && current.config.contract !== null
         && ctx.env.INKSENTINEL_CONTRACT_CHANGE_APPROVED !== "true")
       throw new Error("Contract change is not approved.");
     next = applyLaunchChange(current, patch, adminCtx);

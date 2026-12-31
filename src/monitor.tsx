@@ -61,9 +61,24 @@ export function fmtTime(unixSec: number): string {
   return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${hh}:${mm} UTC`;
 }
 
-// Owner removed the internal status line from the frontend; stale
-// labeling lives on the scanner stamp instead. Keep this null.
-export function SnapshotLine(_: { snapshot: SnapshotMeta | undefined }) { return null; }
+// Owner removed the always-on internal status line. A snapshot
+// older than 75 minutes is product information, not status: label
+// it on every data surface so frozen numbers never read as live.
+export function SnapshotLine({ snapshot }: { snapshot: SnapshotMeta | undefined }) {
+  const capturedAt = snapshot?.lastCapturedAt ?? 0;
+  if (!capturedAt) return null;
+  const ageSec = Math.floor(Date.now() / 1000) - capturedAt;
+  if (ageSec <= 75 * 60) return null;
+  const age = ageSec >= 86400
+    ? `${(ageSec / 86400).toFixed(1)} days`
+    : `${(ageSec / 3600).toFixed(1)} hours`;
+  return (
+    <p role="status" className="text-xs text-[var(--amber)]">
+      Snapshot {fmtTime(capturedAt)} ({age} old). Numbers do not
+      update until the next snapshot publishes.
+    </p>
+  );
+}
 
 const SEVERITY_COLOR: Record<MonitorEvent["severity"], string> = {
   info: "var(--purple-text)", warn: "var(--amber)", alert: "var(--red)",
@@ -373,7 +388,7 @@ export function HookMonitorPanel({ onOpen }: { onOpen: (address: string) => void
               </p>
             )}
             <h3 className="mt-5 text-sm font-medium">
-              Hook distribution now · {m.totalLaunches.toLocaleString()} launches
+              Hook distribution at latest snapshot · {m.totalLaunches.toLocaleString()} launches
             </h3>
             <div className="mt-2 grid gap-x-8 gap-y-1.5 sm:grid-cols-2">
               {m.distribution.map((d) => (

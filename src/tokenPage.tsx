@@ -21,6 +21,19 @@ import "./tokenPage.css";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
+/** Non-reversible session fingerprint for React keys: an account
+ *  switch remounts private panels so the previous account's wallet
+ *  and workspace can never render for the new identity. The token
+ *  itself never enters the DOM. */
+function sessionFingerprint(): string {
+  const token = getSessionToken();
+  if (!token) return "guest";
+  let hash = 5381;
+  for (let i = 0; i < token.length; i++)
+    hash = ((hash << 5) + hash + token.charCodeAt(i)) >>> 0;
+  return hash.toString(36);
+}
+
 /** Large tabular numerals, subtle vertical digit transition, fine
  *  separators. Screen readers get the static date, not per-second noise. */
 export function LaunchCountdown({ config, serverNow, loading }: {
@@ -305,8 +318,8 @@ export function TokenUtilitySections({ config, serverNow, loading }: {
         ))}
       </div>
       {live && config.contract && <ProEligibilityChecker unit={tokenUnit(config)} />}
-      {live && config.contract && <ProWalletLink unit={tokenUnit(config)} />}
-      {live && config.contract && <ProWorkspacePanel unit={tokenUnit(config)} />}
+      {live && config.contract && <ProWalletLink key={`wallet-${sessionFingerprint()}`} unit={tokenUnit(config)} />}
+      {live && config.contract && <ProWorkspacePanel key={`ws-${sessionFingerprint()}`} unit={tokenUnit(config)} />}
     </section>
   );
 }

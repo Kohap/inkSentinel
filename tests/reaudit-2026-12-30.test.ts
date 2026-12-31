@@ -123,7 +123,7 @@ describe("backend hardening", () => {
   });
   test("rate buckets and markAlertsRead are bounded", () => {
     expect(handlers).toContain("rateBuckets.size >= 10_000");
-    expect(handlers).toContain("/^[A-Za-z0-9:._-]{1,200}$/");
+    expect(handlers).toContain("/^[A-Za-z0-9:._|-]{1,200}$/");
     expect(handlers).toContain("replace(/[%_*(),\\\\]/g");
   });
   test("selectAll has a page ceiling", async () => {

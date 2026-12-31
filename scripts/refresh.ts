@@ -290,7 +290,10 @@ async function main(): Promise<void> {
     env = supabaseEnv();
     const [boardRows, metaRows, historyRows] = await Promise.all([
       selectAll(env, "launches", "select=volume24h,trades24h,coverage&order=address.asc"),
-      selectAll(env, "meta", "select=key,value&order=key.asc"),
+      // Key-filtered: the meta table also holds growing launch-admin
+      // audit snapshots; reading it whole every run scales with them.
+      selectAll(env, "meta",
+        "select=key,value&key=in.(fetchedAt,ethUsd,scoringVersion,auditCounts)&order=key.asc"),
       // Dense 48h + sparse anchors to the retention edge, slim
       // guard columns, read per bucket (see selectHistory): an
       // unaccepted inflated level must not become verified by
@@ -401,9 +404,27 @@ async function main(): Promise<void> {
     );
   }
   await upsert("meta", Object.entries(payload.meta).map(([key, value]) => ({ key, value })), "key");
-  await fetchJson(`${env.url}/rest/v1/launch_snapshots?hour_bucket=lt.${payload.bucket - 24 * 14 + 1}`, {
-    method: "DELETE", headers: { ...restHeaders(env), prefer: "return=minimal" },
-  });
+  // Retention delete in day-wide windows: one unbounded DELETE
+  // after a stall can time out and fail a run that already
+  // published. Bounded windows keep each statement small; a
+  // failure here is logged, not fatal, because the board is live.
+  try {
+    const cutoff = payload.bucket - 24 * 14 + 1;
+    const oldest = await fetchJson(
+      `${env.url}/rest/v1/launch_snapshots?select=hour_bucket&order=hour_bucket.asc&limit=1`,
+      { headers: restHeaders(env) },
+    ) as Record<string, unknown>[];
+    const oldestBucket = Number(oldest[0]?.hour_bucket ?? cutoff);
+    for (let hi = cutoff; hi > oldestBucket; hi -= 24) {
+      await fetchJson(
+        `${env.url}/rest/v1/launch_snapshots?hour_bucket=gte.${hi - 24}&hour_bucket=lt.${hi}`,
+        { method: "DELETE", headers: { ...restHeaders(env), prefer: "return=minimal" } },
+      );
+    }
+  } catch (error) {
+    console.error("retention cleanup deferred:",
+      error instanceof Error ? error.message : String(error));
+  }
   console.log("published", JSON.stringify({ published: payload.summary.published, bucket: payload.bucket }));
 }
 

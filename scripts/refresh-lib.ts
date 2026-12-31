@@ -82,7 +82,13 @@ function validatePool(raw: unknown): PoolInput | null {
   }
   if (Array.isArray(src.markets)) pool.markets = src.markets.slice(0, 20);
   if (src.modules && typeof src.modules === "object" && !Array.isArray(src.modules)) {
-    pool.modules = src.modules;
+    // Cap serialized size: arbitrarily nested modules would recurse
+    // in canonical() on duplicate ties and crash every refresh.
+    try {
+      if (JSON.stringify(src.modules).length <= 16_384) {
+        pool.modules = src.modules;
+      }
+    } catch { /* unserializable modules are dropped, launch kept */ }
   }
   // Bonding phase is a scalar in every observed feed; an object or
   // array here is malformed evidence, dropped rather than persisted.

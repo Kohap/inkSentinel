@@ -78,9 +78,19 @@ async function flush() {
         // Never trust an API-supplied URL blindly: data:image or a
         // same-origin path only, so a poisoned response cannot make
         // the browser contact a third party.
+        // "/\evil.example" resolves cross-origin under WHATWG URL
+        // parsing, so a prefix check is not enough: parse and
+        // require same origin, reject backslashes outright.
+        const sameOriginPath = typeof url === "string"
+          && url.startsWith("/") && !url.includes("\\")
+          && (() => {
+            try {
+              return new URL(url, window.location.origin).origin
+                === window.location.origin;
+            } catch { return false; }
+          })();
         const safe = typeof url === "string"
-          && (DATA_URL_RE.test(url)
-            || (url.startsWith("/") && !url.startsWith("//")))
+          && (DATA_URL_RE.test(url) || sameOriginPath)
           ? url : null;
         cache.set(address, safe);
         if (safe) preload(safe);

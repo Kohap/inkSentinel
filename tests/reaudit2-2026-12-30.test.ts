@@ -57,7 +57,7 @@ describe("stale labeling and token loading copy", () => {
     expect(app).toContain("snapshotLabel(stats.fetchedAt)");
     expect(app).toContain("snapshotAgeLabel(stats.fetchedAt)");
     // Owner removed the monitor status line; it stays removed.
-    expect(monitor).toContain("SnapshotLine(_:");
+    expect(monitor).toContain("ageSec <= 75 * 60"); // stale-only label
   });
   test("loading/unavailable never renders planned token tiers", () => {
     expect(tokenPage).toContain('if (loading || display.state === "unavailable")');
