@@ -48,7 +48,7 @@ export function isAdmin(input: AdminGateInput): boolean {
  */
 export function requireAdminFresh(input: AdminGateInput): void {
   if (input.userId == null) {
-    throw new Error("Sign in to use admin diagnostics.");
+    throw new Error("Sign in to use this administrator action.");
   }
   if (!isAdmin(input)) throw new Error("Not authorized.");
   if (input.freshAdminConfirmation !== true
