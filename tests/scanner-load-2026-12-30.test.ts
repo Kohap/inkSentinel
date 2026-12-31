@@ -23,8 +23,10 @@ function jsonResponse(body: unknown): Response {
 }
 
 function mockDb(fetchedAt: number) {
-  globalThis.fetch = (async (input: RequestInfo | URL) => {
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
+    if (url.includes("/auth/v1/user")) return jsonResponse({ id: "admin-1", email: "" });
+    if (url.includes("/meta") && init?.method === "POST") return jsonResponse([]);
     if (url.includes("/meta?")) {
       return jsonResponse([{ key: "fetchedAt", value: String(fetchedAt) }]);
     }
@@ -32,6 +34,11 @@ function mockDb(fetchedAt: number) {
     throw new Error(`unexpected fetch ${url}`);
   }) as typeof fetch;
 }
+const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
+const adminArgs = {
+  sessionToken: `${b64({ alg: "none" })}.${b64({ iat: Math.floor(Date.now() / 1000) })}.sig`,
+  freshAdminConfirmation: true,
+};
 
 describe("refreshLaunches honesty", () => {
   test("stale data with no dispatch configured reports failed, not already-current", async () => {
@@ -40,8 +47,9 @@ describe("refreshLaunches honesty", () => {
       SUPABASE_URL: "https://example.supabase.co",
       SUPABASE_ANON_KEY: "anon-placeholder",
       SUPABASE_SERVICE_ROLE_KEY: "service-placeholder-secret",
+      TOKEN_ADMIN_USER_IDS: "admin-1",
     };
-    const r = await dispatch(env, "refreshLaunches", {},
+    const r = await dispatch(env, "refreshLaunches", adminArgs,
       { clientIp: "203.0.113.60" }) as { outcome: string; status: { running: boolean } };
     expect(r.outcome).toBe("failed");
     expect(r.status.running).toBe(false);
@@ -53,8 +61,9 @@ describe("refreshLaunches honesty", () => {
       SUPABASE_URL: "https://example.supabase.co",
       SUPABASE_ANON_KEY: "anon-placeholder",
       SUPABASE_SERVICE_ROLE_KEY: "service-placeholder-secret",
+      TOKEN_ADMIN_USER_IDS: "admin-1",
     };
-    const r = await dispatch(env, "refreshLaunches", {},
+    const r = await dispatch(env, "refreshLaunches", adminArgs,
       { clientIp: "203.0.113.61" }) as { outcome: string };
     expect(r.outcome).toBe("already-current");
   });
@@ -76,8 +85,8 @@ describe("scanner load shape", () => {
 
   test("UI distinguishes queued and stale-failed refresh", () => {
     const app = read("src/App.tsx");
-    expect(app).toContain("Refresh already running");
-    expect(app).toContain("Data is stale and refresh could not start");
+    expect(app).toContain("latest published snapshot");
+    expect(app).toContain("Refresh runs every 30 minutes");
   });
 });
 

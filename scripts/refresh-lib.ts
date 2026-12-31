@@ -20,6 +20,11 @@ export interface Feed {
   ethUsd?: number;
   rawCount: number;
   dropped: number;
+  /** Valid rows whose address repeats an earlier valid row. A few
+   *  can be legit pool overlap; a flood means pagination replay. */
+  duplicateCount: number;
+  /** Valid rows missing both liquidity and market cap evidence. */
+  missingCriticalCount: number;
 }
 
 const NUMERIC_KEYS = [
@@ -149,6 +154,55 @@ function validatePool(raw: unknown): PoolInput | null {
   return p;
 }
 
+/**
+ * Pagination completeness, from explicit feed metadata only. The
+ * observed Hookit payload is a single complete `pools` array with
+ * no page fields; if upstream ever starts paginating (total larger
+ * than the page, hasMore/next cursor present), publishing page one
+ * as the whole board would shrink/delete everything past it. That
+ * must quarantine, never publish, however stale the board is.
+ * Unknown/absent metadata is not guessed at.
+ */
+function assertFeedComplete(feed: Record<string, unknown>, poolCount: number): void {
+  for (const key of ["total", "totalCount", "count", "totalPools"]) {
+    const value = feed[key];
+    if (typeof value === "number" && Number.isFinite(value)
+        && value > poolCount) {
+      throw new Error(
+        `Hookit feed is paginated/incomplete (${poolCount} of ${value} pools); keeping the previous snapshot.`,
+      );
+    }
+  }
+  if (feed.hasMore === true || feed.has_more === true
+      || (typeof feed.nextCursor === "string" && feed.nextCursor !== "")
+      || (typeof feed.next === "string" && feed.next !== "")) {
+    throw new Error(
+      "Hookit feed reports more pages; keeping the previous snapshot.",
+    );
+  }
+  // Feed-level chronology, when a parseable epoch stamp is present:
+  // a cached/replayed response hours old, or stamped in the future,
+  // is not fresh evidence and must not replace the board.
+  const nowSec = Math.floor(Date.now() / 1000);
+  for (const key of ["generatedAt", "fetchedAt", "updatedAt", "timestamp"]) {
+    const value = feed[key];
+    if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+      continue;
+    }
+    const sec = value > 1e12 ? Math.floor(value / 1000) : value;
+    if (sec > nowSec + 600) {
+      throw new Error(
+        "Hookit feed is timestamped in the future; keeping the previous snapshot.",
+      );
+    }
+    if (sec < nowSec - 2 * 3600) {
+      throw new Error(
+        "Hookit feed timestamp is over 2h old (possible cached replay); keeping the previous snapshot.",
+      );
+    }
+  }
+}
+
 export function validateFeed(data: unknown): Feed {
   if (!data || typeof data !== "object") {
     throw new Error("Hookit feed was not an object; keeping the previous snapshot.");
@@ -162,9 +216,19 @@ export function validateFeed(data: unknown): Feed {
   if (feed.pools.length > 50_000) {
     throw new Error("Hookit feed contained too many pools; keeping the previous snapshot.");
   }
+  assertFeedComplete(data as Record<string, unknown>, feed.pools.length);
   const pools: PoolInput[] = [];
   let dropped = 0;
+  let futureLaunched = 0;
+  const nowSec = Math.floor(Date.now() / 1000);
   for (const raw of feed.pools) {
+    // Count future launch stamps before validatePool nulls them:
+    // one bad row is noise, a cohort of them means the feed clock
+    // or unit changed and chronology cannot be trusted.
+    const launchedAt = (raw as Record<string, unknown> | null)?.launchedAt;
+    if (typeof launchedAt === "number" && launchedAt > nowSec + 86_400) {
+      futureLaunched++;
+    }
     const pool = validatePool(raw);
     if (pool) pools.push(pool);
     else dropped++;
@@ -175,6 +239,36 @@ export function validateFeed(data: unknown): Feed {
   if (pools.length < feed.pools.length * 0.5) {
     throw new Error("Hookit feed failed validation for most rows; keeping the previous snapshot.");
   }
+  if (futureLaunched > Math.max(5, feed.pools.length * 0.01)) {
+    throw new Error(
+      `Hookit feed has ${futureLaunched} future-dated launches; keeping the previous snapshot.`,
+    );
+  }
+  const seen = new Set<string>();
+  let duplicateCount = 0;
+  let missingCriticalCount = 0;
+  for (const pool of pools) {
+    const address = (pool.contractAddress ?? pool.id ?? "").trim().toLowerCase();
+    if (seen.has(address)) duplicateCount++;
+    else seen.add(address);
+    if (pool.liquidity == null && pool.marketCap == null) {
+      missingCriticalCount++;
+    }
+  }
+  // Duplicate flood = pagination overlap/replay, not pool overlap.
+  if (duplicateCount > Math.max(10, pools.length * 0.05)) {
+    throw new Error(
+      `Hookit feed repeats ${duplicateCount} launch addresses; keeping the previous snapshot.`,
+    );
+  }
+  // Most rows missing both depth and value evidence means the
+  // evidence source broke; scoring that as a board of unknowns
+  // would replace good data with a coverage collapse.
+  if (missingCriticalCount > pools.length * 0.5) {
+    throw new Error(
+      "Hookit feed is missing liquidity and market cap for most launches; keeping the previous snapshot.",
+    );
+  }
   return {
     pools,
     ethUsd: typeof feed.ethUsd === "number" && Number.isFinite(feed.ethUsd)
@@ -182,6 +276,8 @@ export function validateFeed(data: unknown): Feed {
       ? feed.ethUsd : undefined,
     rawCount: feed.pools.length,
     dropped,
+    duplicateCount,
+    missingCriticalCount,
   };
 }
 
@@ -191,42 +287,283 @@ export interface ExistingBoard {
   trades24h: number;
   fetchedAt: number; // unix seconds, 0 when never published
   insufficient: number;
+  /** Aggregate reported liquidity; optional for older callers. */
+  liquidity?: number;
 }
 
-/** Publish guards: a truncated, zeroed or coverage-collapsed feed
- *  never replaces the last good snapshot. Throws with the reason. */
+export interface CandidateStats {
+  uniqueCount: number;
+  volume24h: number;
+  trades24h: number;
+  insufficient: number;
+  liquidity?: number;
+}
+
+export type QuarantineReason =
+  | "shrink" | "activity-collapse" | "coverage-collapse"
+  | "abnormal-growth" | "activity-explosion" | "liquidity-shift";
+
+/**
+ * A suspicious-but-possibly-legit candidate (mass delisting,
+ * evidence-source change, upstream reset that turns out real).
+ * Quarantine = do not publish, preserve last-known-good, persist
+ * this record, annotate the workflow run. A later run may publish
+ * only when it independently observes a consistent candidate:
+ * elapsed time alone NEVER authorizes incomplete, corrupt or
+ * inconsistent data (the reaudit6 age escapes are removed; a
+ * 72h-stale board plus one shrunk feed still quarantines).
+ */
+export interface QuarantineRecord {
+  v: 1;
+  /** First observation of this candidate against this baseline. */
+  observedAt: number;
+  existingCount: number;
+  existingFetchedAt: number;
+  candidate: CandidateStats;
+  reasons: QuarantineReason[];
+}
+
+export class PublishQuarantineError extends Error {
+  readonly record: QuarantineRecord;
+  constructor(message: string, record: QuarantineRecord) {
+    super(message);
+    this.name = "PublishQuarantineError";
+    this.record = record;
+  }
+}
+
+const QUARANTINE_REASONS = new Set<string>([
+  "shrink", "activity-collapse", "coverage-collapse",
+  "abnormal-growth", "activity-explosion", "liquidity-shift",
+]);
+
+function finiteNonNeg(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? value : null;
+}
+
+/** Strict parse of the persisted quarantine record; anything
+ *  malformed is no record (never a reason to publish). */
+export function parseQuarantineRecord(raw: string | null | undefined):
+  QuarantineRecord | null {
+  if (!raw) return null;
+  let data: unknown;
+  try { data = JSON.parse(raw); } catch { return null; }
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+  const r = data as Record<string, unknown>;
+  const c = r.candidate as Record<string, unknown> | undefined;
+  if (r.v !== 1 || !c || typeof c !== "object") return null;
+  const observedAt = finiteNonNeg(r.observedAt);
+  const existingCount = finiteNonNeg(r.existingCount);
+  const existingFetchedAt = finiteNonNeg(r.existingFetchedAt);
+  const uniqueCount = finiteNonNeg(c.uniqueCount);
+  const volume24h = finiteNonNeg(c.volume24h);
+  const trades24h = finiteNonNeg(c.trades24h);
+  const insufficient = finiteNonNeg(c.insufficient);
+  if (observedAt == null || existingCount == null
+      || existingFetchedAt == null || uniqueCount == null
+      || volume24h == null || trades24h == null || insufficient == null
+      || !Array.isArray(r.reasons) || r.reasons.length === 0
+      || r.reasons.length > 6
+      || !r.reasons.every((x) => typeof x === "string"
+        && QUARANTINE_REASONS.has(x))) {
+    return null;
+  }
+  const liquidity = finiteNonNeg(c.liquidity);
+  return {
+    v: 1, observedAt, existingCount, existingFetchedAt,
+    candidate: {
+      uniqueCount, volume24h, trades24h, insufficient,
+      ...(liquidity != null ? { liquidity } : {}),
+    },
+    reasons: r.reasons as QuarantineReason[],
+  };
+}
+
+/**
+ * Corroboration: a prior quarantined observation of a consistent
+ * candidate, against the same last-known-good baseline, separated
+ * by at least one refresh slot (>=20 min; cadence is 30) and no
+ * more than 12h old. Consistency is on the candidate's own stats,
+ * so a feed still moving (still truncating, still collapsing)
+ * re-quarantines with a fresh record instead of publishing.
+ */
+export function corroborates(
+  record: QuarantineRecord | null,
+  existing: ExistingBoard,
+  next: CandidateStats,
+  nowSec: number,
+): boolean {
+  if (!record) return false;
+  const separation = nowSec - record.observedAt;
+  if (separation < 20 * 60 || separation > 12 * 3600) return false;
+  if (record.existingCount !== existing.count
+      || record.existingFetchedAt !== existing.fetchedAt) return false;
+  const prev = record.candidate;
+  const countTol = Math.max(10, prev.uniqueCount * 0.02);
+  if (Math.abs(next.uniqueCount - prev.uniqueCount) > countTol) return false;
+  const ratio = (n: number, d: number) => (d > 0 ? n / d : 0);
+  if (Math.abs(ratio(next.insufficient, next.uniqueCount)
+      - ratio(prev.insufficient, prev.uniqueCount)) > 0.03) return false;
+  const withinFactor = (a: number, b: number, factor: number, floor: number) =>
+    a <= Math.max(b * factor, b + floor)
+    && b <= Math.max(a * factor, a + floor);
+  if (!withinFactor(next.volume24h, prev.volume24h, 2, 10_000)) return false;
+  if (!withinFactor(next.trades24h, prev.trades24h, 2, 100)) return false;
+  if (next.liquidity != null && prev.liquidity != null
+      && !withinFactor(next.liquidity, prev.liquidity, 1.5, 50_000)) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Publish guards. Hard refusals (never publish, never corroborate):
+ * a candidate under 50% of the board is a truncated feed at any
+ * age. Everything else suspicious quarantines unless a prior
+ * consistent observation corroborates it; snapshot age is not an
+ * input to any escape. Throws PublishQuarantineError for
+ * quarantine, plain Error for hard refusal.
+ */
 export function assertPublishGuards(
   existing: ExistingBoard,
-  next: { uniqueCount: number; volume24h: number; trades24h: number; insufficient: number },
+  next: CandidateStats,
   nowSec: number,
+  priorQuarantine: QuarantineRecord | null = null,
 ): void {
-  const prevAgeSec = existing.fetchedAt > 0 ? nowSec - existing.fetchedAt : Infinity;
-  // Age escapes (reaudit6): shrink/coverage guards had none, so one
-  // legit feed change (delistings, evidence source change) wedged
-  // refresh forever behind an ever-older snapshot. A snapshot a day
-  // old is worse than a shrunk-but-validated feed (validateFeed
-  // already requires most rows valid); coverage escapes at the same
-  // 6h age as the activity guard. The 50% floor still refuses a
-  // truncated feed at any age.
-  if (existing.count > 0 && next.uniqueCount < existing.count * 0.9
-      && (prevAgeSec < 24 * 3600 || next.uniqueCount < existing.count * 0.5)) {
+  if (existing.count <= 0) return;
+  if (next.uniqueCount < existing.count * 0.5) {
     throw new Error(
-      `Hookit feed shrank from ${existing.count} to ${next.uniqueCount} launches; keeping the previous snapshot.`,
+      `Hookit feed shrank from ${existing.count} to ${next.uniqueCount} launches (under the 50% truncated-feed floor); keeping the previous snapshot.`,
     );
   }
-  if (existing.count > 0 && prevAgeSec < 6 * 3600
-      && activityCollapse(
-        { volume24h: existing.volume24h, trades24h: existing.trades24h },
-        { volume24h: next.volume24h, trades24h: next.trades24h },
-      )) {
-    throw new Error(
-      "Hookit feed activity collapsed versus the previous snapshot (possible upstream reset); keeping the previous snapshot.",
+  const reasons: QuarantineReason[] = [];
+  const notes: string[] = [];
+  if (next.uniqueCount < existing.count * 0.9) {
+    reasons.push("shrink");
+    notes.push(
+      `Hookit feed shrank from ${existing.count} to ${next.uniqueCount} launches`,
     );
   }
-  if (existing.count > 0 && next.uniqueCount > 0 && prevAgeSec < 6 * 3600
+  if (activityCollapse(
+    { volume24h: existing.volume24h, trades24h: existing.trades24h },
+    { volume24h: next.volume24h, trades24h: next.trades24h },
+  )) {
+    reasons.push("activity-collapse");
+    notes.push("Hookit feed activity collapsed versus the previous snapshot (possible upstream reset)");
+  }
+  if (next.uniqueCount > 0
       && next.insufficient / next.uniqueCount
         > existing.insufficient / existing.count + 0.1) {
-    throw new Error("Critical evidence coverage fell unexpectedly. Previous snapshot retained.");
+    reasons.push("coverage-collapse");
+    notes.push("Critical evidence coverage fell unexpectedly");
+  }
+  // Abnormal growth: new launches accrue with elapsed time (about
+  // 128/day observed), so the allowance scales with the gap; a
+  // step far beyond it is scope change or pagination replay.
+  const elapsedHours = existing.fetchedAt > 0
+    ? Math.max(0, (nowSec - existing.fetchedAt) / 3600) : 0;
+  const growthAllowance = Math.max(200, existing.count * 0.1)
+    + elapsedHours * 100;
+  if (next.uniqueCount - existing.count > growthAllowance) {
+    reasons.push("abnormal-growth");
+    notes.push(
+      `Hookit feed grew from ${existing.count} to ${next.uniqueCount} launches in one step`,
+    );
+  }
+  if ((existing.volume24h >= 10_000 && next.volume24h > existing.volume24h * 10)
+      || (existing.trades24h >= 100 && next.trades24h > existing.trades24h * 20)) {
+    reasons.push("activity-explosion");
+    notes.push("Hookit feed activity exploded versus the previous snapshot (possible unit/scope change)");
+  }
+  if (existing.liquidity != null && next.liquidity != null
+      && existing.liquidity >= 100_000
+      && (next.liquidity < existing.liquidity * 0.2
+        || next.liquidity > existing.liquidity * 5)) {
+    reasons.push("liquidity-shift");
+    notes.push("Aggregate reported liquidity shifted abnormally versus the previous snapshot");
+  }
+  if (reasons.length === 0) return;
+  if (corroborates(priorQuarantine, existing, next, nowSec)) return;
+  throw new PublishQuarantineError(
+    `${notes.join("; ")}; candidate quarantined, previous snapshot retained pending a consistent re-observation.`,
+    {
+      v: 1,
+      // Keep the first observation time when the same candidate is
+      // re-quarantined against the same baseline, so the
+      // corroboration clock measures the candidate's stability,
+      // not the latest run. A changed candidate starts fresh.
+      observedAt: priorQuarantine
+          && corroboratesShape(priorQuarantine, existing, next)
+        ? priorQuarantine.observedAt
+        : nowSec,
+      existingCount: existing.count,
+      existingFetchedAt: existing.fetchedAt,
+      candidate: { ...next },
+      reasons,
+    },
+  );
+}
+
+/** Same baseline + consistent stats, ignoring separation window. */
+function corroboratesShape(
+  record: QuarantineRecord,
+  existing: ExistingBoard,
+  next: CandidateStats,
+): boolean {
+  return corroborates(
+    { ...record, observedAt: 0 }, existing, next, 20 * 60,
+  );
+}
+
+/**
+ * History-read integrity: per-bucket exact counts already prove
+ * pagination completeness (selectAll); this proves the rows
+ * themselves are consistent. Duplicate (address, bucket) pairs or
+ * out-of-window capture stamps mean the guard would judge on
+ * corrupt evidence, so the run refuses rather than publishing
+ * scores built on it. Missing buckets are normal after a stall.
+ */
+export function validateHistoryRows(
+  rows: Record<string, unknown>[],
+  buckets: number[],
+): void {
+  const allowed = new Set(buckets);
+  const seen = new Set<string>();
+  for (const row of rows) {
+    const address = String(row.address ?? "").toLowerCase();
+    const bucket = Number(row.hour_bucket);
+    const capturedAt = Number(row.captured_at);
+    if (!isEvmAddress(address) || !Number.isInteger(bucket)
+        || !allowed.has(bucket)
+        || !Number.isFinite(capturedAt)
+        || capturedAt < bucket * 3600 - 3600
+        || capturedAt > bucket * 3600 + 7200) {
+      throw new Error(
+        "Snapshot history read returned inconsistent rows; keeping the previous snapshot.",
+      );
+    }
+    const key = `${bucket}:${address}`;
+    if (seen.has(key)) {
+      throw new Error(
+        "Snapshot history read returned duplicate rows; keeping the previous snapshot.",
+      );
+    }
+    seen.add(key);
+    for (const field of ["market_cap", "liquidity", "volume24h", "trades24h"]) {
+      const value = Number(row[field] ?? 0);
+      if (!Number.isFinite(value) || value < 0) {
+        throw new Error(
+          "Snapshot history read returned invalid values; keeping the previous snapshot.",
+        );
+      }
+    }
+    if (row.coverage != null
+        && !["complete", "partial", "insufficient"].includes(String(row.coverage))) {
+      throw new Error(
+        "Snapshot history read returned invalid coverage; keeping the previous snapshot.",
+      );
+    }
   }
 }
 
@@ -294,6 +631,7 @@ export interface PublishPayload {
     insufficient: number;
     volume24h: number;
     trades24h: number;
+    liquidity: number;
   };
 }
 
@@ -475,6 +813,7 @@ export function buildPublishPayload(
       insufficient,
       volume24h: unique.reduce((s, p) => s + Math.max(0, p.volume24h ?? 0), 0),
       trades24h: unique.reduce((s, p) => s + Math.max(0, p.trades24h ?? 0), 0),
+      liquidity: unique.reduce((s, p) => s + Math.max(0, p.liquidity ?? 0), 0),
     },
   };
 }

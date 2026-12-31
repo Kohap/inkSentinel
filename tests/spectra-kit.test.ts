@@ -42,9 +42,9 @@ describe("server-only identity", () => {
       expect(isTokenSearchQuery(q)).toBe(true);
     expect(isTokenSearchQuery("SPCT")).toBe(false);
   });
-  test("no name or ticker anywhere on the public website pre-launch", () => {
+  test("no name or ticker in app surfaces; static pages carry verified identity post-launch", () => {
     for (const p of ["src/App.tsx", "src/tokenPage.tsx", "src/tokenStatus.tsx",
-      "src/InkShell.tsx", "shared/tokenLaunch.ts", "index.html",
+      "src/InkShell.tsx", "shared/tokenLaunch.ts",
       "functions/_lib/handlers.ts", "public/site.webmanifest",
       "public/robots.txt", "public/sitemap.xml"]) {
       const src = read(p);

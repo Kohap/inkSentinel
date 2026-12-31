@@ -110,4 +110,16 @@ async function main() {
   console.log(`wrote ${rows.length} events, checkpoint ${to}`);
   }
 }
-main().catch((e) => { console.error(e); process.exit(1); });
+main().catch((e) => {
+  console.error(e);
+  // Workflow annotation, same rationale as refresh: run logs need
+  // admin rights, annotations are public-API readable. Redact the
+  // service key if it ever appears; cap and escape metacharacters.
+  const message = e instanceof Error ? e.message : String(e);
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY ?? "";
+  const safe = (key ? message.split(key).join("[redacted]") : message)
+    .slice(0, 400).replace(/%/g, "%25").replace(/\r/g, "%0D")
+    .replace(/\n/g, "%0A");
+  console.log(`::error title=indexer failed::${safe}`);
+  process.exit(1);
+});

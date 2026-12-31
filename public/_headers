@@ -15,6 +15,23 @@
 /index.html
   Cache-Control: no-cache
 
+# Static Spectra page is unhashed and carries the official contract:
+# revalidate so a copy correction never sits behind a stale cache.
+/spectra
+  Cache-Control: no-cache
+
+/spectra.html
+  Cache-Control: no-cache
+
+/status
+  Cache-Control: no-cache
+
+/status.html
+  Cache-Control: no-cache
+
+/status.js
+  Cache-Control: no-cache
+
 /theme-init.js
   Cache-Control: no-cache
 

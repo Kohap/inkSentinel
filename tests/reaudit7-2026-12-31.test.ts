@@ -19,7 +19,7 @@ describe("reaudit7 refresh unstall", () => {
     expect(refresh).not.toContain("historyQuery(bucket)");
   });
   test("meta read is key-filtered, retention delete bounded", () => {
-    expect(refresh).toContain("key=in.(fetchedAt,ethUsd,scoringVersion,auditCounts)");
+    expect(refresh).toContain("key=in.(fetchedAt,ethUsd,scoringVersion,auditCounts,refreshHealth,refreshQuarantine)");
     expect(refresh).toContain("retention cleanup deferred");
   });
 });

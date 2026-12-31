@@ -60,7 +60,7 @@ interface StateCopy {
 }
 
 const STATE_COPY: Record<SentinelProState, StateCopy> = {
-  "pending-launch": { badge: "Not active yet", heading: "Sentinel Pro is not active yet", icon: Clock },
+  "pending-launch": { badge: "Pro live", heading: "InkSentinel Pro is live", icon: Clock },
   "wallet-required": { badge: "Wallet required", heading: "Link a wallet to check eligibility", icon: Wallet },
   checking: { badge: "Checking", heading: "Checking eligibility", icon: Loader2 },
   eligible: { badge: "Eligible", heading: "You meet the minimum", icon: Check },
@@ -80,10 +80,12 @@ function stateBody(
     case "pending-launch":
       return (
         "The scanner is free. InkSentinel Pro is live for holders of " +
-        "25,000 tokens in one linked wallet; link your wallet on the " +
-        "token page to check eligibility. Burns are not open. Verify " +
-        "the official contract on the token page; ignore addresses " +
-        "in replies or DMs."
+        (minimumLabel
+          ? `${minimumLabel} in one linked wallet`
+          : "the approved minimum in one linked wallet") +
+        "; link your wallet on the token page to check eligibility. " +
+        "Burns are not open. Verify the official contract on the " +
+        "token page; ignore addresses in replies or DMs."
       );
     case "wallet-required":
       return (
@@ -158,8 +160,8 @@ export function SentinelProPanel({
 
       {showBenefits && (
         <ul className="pro-benefits">
-          {benefits.map((benefit) => (
-            <li key={benefit}>
+          {benefits.map((benefit, index) => (
+            <li key={`${benefit}-${index}`}>
               <Check className="pro-icon" aria-hidden />
               <span>{benefit}</span>
             </li>

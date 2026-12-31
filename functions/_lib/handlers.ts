@@ -37,12 +37,22 @@ import { PENDING_LAUNCH_CONFIG } from "../../shared/tokenLaunch";
 import { INK_RPC, INK_RPC_SECONDARY } from "../../shared/radar";
 import { evaluateProBalance, parseWallet } from "./pro-eligibility";
 import {
-  WALLET_LINK_TTL_MS, accountIdHash, recoverPersonalSigner, walletLinkMessage,
+  WALLET_LINK_TTL_MS, accountIdHash, recoverPersonalSigner, signWalletLink,
+  verifyWalletLink, walletLinkMessage,
 } from "./wallet-link";
 import {
   PRO_FEATURES, applyProOp, compound, isDeleteOp, parseWorkspace,
   type ProOp, type ProWorkspace, type SnapshotObs,
 } from "./pro-workspace";
+import {
+  getAdminDiagnostics as healthAdminDiagnostics,
+  getPublicStatus as healthPublicStatus,
+} from "./health";
+import {
+  decideManualRefresh, manualRefreshAudit, newManualRefreshState,
+  recordManualAttempt, recordManualDispatch, requireAdminFresh,
+  validRepoSlug,
+} from "./health-refresh";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Row = Record<string, any>;
@@ -1141,41 +1151,57 @@ async function reportFor(ctx: Ctx, address: string) {
 // publishes, so gating on snapshot age alone let unauthenticated
 // callers queue unbounded GitHub Actions runs. (Isolate-local:
 // pair with a Cloudflare rate-limit rule for a hard global bound.)
-const REFRESH_DISPATCH_COOLDOWN_MS = 10 * 60_000;
-const REFRESH_STALE_MS = 10 * 60_000;
-let lastRefreshDispatchAt = 0;
-let refreshDispatchInFlight = false;
+const manualRefreshState = newManualRefreshState();
 
-async function refreshLaunches(ctx: Ctx) {
-  // The hourly GitHub Actions job owns publishing. Manual refresh
-  // optionally dispatches that workflow; otherwise it reports the
-  // current snapshot honestly instead of pretending to refresh.
+async function proHealthState(ctx: Ctx): Promise<"operational" | "paused" | "unknown"> {
+  const record = await loadLaunchRecord(ctx).catch(() => null);
+  if (!record) return "unknown";
+  return record.config.gates.grantPro && !proPaused(ctx) ? "operational" : "paused";
+}
+
+async function refreshLaunches(ctx: Ctx, args: Args) {
+  // Manual dispatch is admin-only (48h stabilization): fresh
+  // session + explicit confirmation, dedupe/cooldown, per-admin
+  // limit, audit record inserted before any dispatch (fail
+  // closed). Public users reload the last published snapshot;
+  // scheduled refresh owns publishing every 30 minutes.
+  requireAdminFresh({
+    userId: ctx.user?.id ?? null,
+    adminIdsEnv: ctx.env.TOKEN_ADMIN_USER_IDS,
+    sessionAgeMs: sessionAgeMs(ctx),
+    freshAdminConfirmation: args.freshAdminConfirmation,
+  });
+  const adminId = ctx.user!.id;
   const meta = await metaMap(ctx);
   const fetchedAt = num(meta.get("fetchedAt"));
   const stats = await boardStats(ctx);
   const token = ctx.env.GITHUB_REFRESH_TOKEN;
   const repo = ctx.env.GITHUB_REPO;
-  // Honest outcomes (2026-12-30: snapshot 50 min stale, manual
-  // refresh answered "already-current" because dispatch env was
-  // unset, so the button could never recover stale data and lied
-  // about it). already-current only when data is actually fresh.
-  const stale = Date.now() - fetchedAt * 1000 >= REFRESH_STALE_MS;
-  let outcome: "updated" | "queued" | "already-current" | "failed" =
-    stale ? "failed" : "already-current";
-  const repoOk = typeof repo === "string"
-    && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)
-    // Dot segments would let URL normalization rewrite the GitHub
-    // API path the refresh token is sent to.
-    && !repo.split("/").some((seg) => seg === "." || seg === "..");
-  if (stale && token && repoOk
-      && (refreshDispatchInFlight
-        || Date.now() - lastRefreshDispatchAt < REFRESH_DISPATCH_COOLDOWN_MS)) {
-    outcome = "queued"; // a dispatch is already in flight/cooldown
-  } else if (token && repoOk && !refreshDispatchInFlight
-      && stale
-      && Date.now() - lastRefreshDispatchAt >= REFRESH_DISPATCH_COOLDOWN_MS) {
-    refreshDispatchInFlight = true;
-    lastRefreshDispatchAt = Date.now();
+  const nowMs = Date.now();
+  const decision = decideManualRefresh({
+    state: manualRefreshState, adminId, nowMs,
+    fetchedAtSec: fetchedAt,
+    dispatchConfigured: Boolean(token) && validRepoSlug(repo),
+  });
+  let outcome: "updated" | "queued" | "already-current" | "failed";
+  let retryAfterSec: number | undefined;
+  if (decision.action === "already-current") outcome = "already-current";
+  else if (decision.action === "queued") outcome = "queued";
+  else if (decision.action === "rate-limited") {
+    outcome = "failed"; retryAfterSec = decision.retryAfterSec;
+  } else outcome = "failed"; // dispatch attempted below; updated on success
+  // Audit before dispatch, hashed admin id (meta may be publicly
+  // readable until the revoke migration runs; never store the
+  // raw internal id, token, IP or session material).
+  await ctx.db.insert("meta", { ...manualRefreshAudit({
+    adminId: accountIdHash(adminId), nowMs,
+    outcome: decision.action, fetchedAtSec: fetchedAt,
+    nonce: crypto.randomUUID(),
+  }) });
+  if (decision.action === "dispatch") {
+    recordManualAttempt(manualRefreshState, adminId, nowMs);
+    recordManualDispatch(manualRefreshState, nowMs);
+    manualRefreshState.inFlight = true;
     try {
       const res = await fetch(
         `https://api.github.com/repos/${repo}/actions/workflows/refresh.yml/dispatches`,
@@ -1196,12 +1222,13 @@ async function refreshLaunches(ctx: Ctx) {
     } catch {
       outcome = "failed";
     } finally {
-      refreshDispatchInFlight = false;
+      manualRefreshState.inFlight = false;
     }
   }
   return {
     count: num(stats.pools),
     outcome,
+    ...(retryAfterSec ? { retryAfterSec } : {}),
     fetchedAt,
     status: {
       running: outcome === "updated" || outcome === "queued",
@@ -1229,9 +1256,9 @@ async function getDataHealth(ctx: Ctx) {
   const ageSec = latest ? nowSec - latest.capturedAt : Infinity;
   const state = !latest
     ? "unavailable" as const
-    : ageSec <= 35 * 60
+    : ageSec <= 45 * 60
       ? "updated" as const
-      : ageSec <= 75 * 60
+      : ageSec <= 90 * 60
         ? "delayed" as const
         : "stale" as const;
 
@@ -2459,7 +2486,7 @@ async function deleteReport(ctx: Ctx, args: Args) {
 async function exportMyData(ctx: Ctx) {
   const user = requireUser(ctx);
   requireFreshSession(ctx);
-  const proWallet = await readPref(ctx, user.id, PRO_WALLET_KEY)
+  const proWallet = await verifiedWalletLink(ctx, user.id)
     .catch(() => null);
   const proWorkspace = await readWorkspace(ctx, user.id).catch(() => null);
   const [watches, rules, prefs, reports] = await Promise.all([
@@ -2727,6 +2754,26 @@ async function readPref(ctx: Ctx, userId: string, key: string): Promise<Row | nu
   } catch { return null; }
 }
 
+/** The account's wallet link, only if this server signed the
+ *  record (see wallet-link.ts). A preferences row written any
+ *  other way, including a direct PostgREST write if migration 007
+ *  has not run, authorizes nothing and reads as not linked. */
+async function verifiedWalletLink(
+  ctx: Ctx, userId: string,
+): Promise<{ wallet: string; linkedAtMs: number } | null> {
+  const link = await readPref(ctx, userId, PRO_WALLET_KEY);
+  const wallet = link ? parseWallet(link.wallet) : null;
+  if (!link || !wallet) return null;
+  const ok = await verifyWalletLink(
+    ctx.env.SUPABASE_SERVICE_ROLE_KEY ?? "", userId, link,
+  ).catch(() => false);
+  if (!ok) return null;
+  return {
+    wallet,
+    linkedAtMs: typeof link.linkedAtMs === "number" ? link.linkedAtMs : 0,
+  };
+}
+
 async function requestProWalletChallenge(ctx: Ctx, args: Args) {
   const user = requireUser(ctx);
   const wallet = parseWallet(args.wallet);
@@ -2782,16 +2829,23 @@ async function linkProWallet(ctx: Ctx, args: Args) {
     if (String(row.user_id) === user.id) continue;
     try {
       const held = JSON.parse(String(row.value)) as Row;
-      if (held.wallet === wallet)
+      // Only a server-signed link blocks: a forged row naming this
+      // wallet must not deny the real owner's link.
+      if (held.wallet === wallet && await verifyWalletLink(
+        ctx.env.SUPABASE_SERVICE_ROLE_KEY ?? "", String(row.user_id), held,
+      ))
         throw new Error("That wallet is already linked to another account. Unlink it there first.");
     } catch (e) {
       if (e instanceof Error && e.message.startsWith("That wallet")) throw e;
     }
   }
   const linkedAtMs = Date.now();
+  const signed = await signWalletLink(
+    ctx.env.SUPABASE_SERVICE_ROLE_KEY ?? "", user.id, wallet, linkedAtMs,
+  );
   await ctx.db.upsert("preferences", [{
     user_id: user.id, key: PRO_WALLET_KEY,
-    value: JSON.stringify({ wallet, linkedAtMs, chainId: 57073 }),
+    value: JSON.stringify(signed),
   }], "user_id,key");
   // Close the check-then-write race without a migration: two
   // accounts linking the same wallet concurrently both pass the
@@ -2806,6 +2860,9 @@ async function linkProWallet(ctx: Ctx, args: Args) {
     let held: Row | null = null;
     try { held = JSON.parse(String(row.value)) as Row; } catch { /* ignore */ }
     if (!held || held.wallet !== wallet) continue;
+    if (!await verifyWalletLink(
+      ctx.env.SUPABASE_SERVICE_ROLE_KEY ?? "", String(row.user_id), held,
+    ).catch(() => false)) continue;
     const theirAt = typeof held.linkedAtMs === "number" ? held.linkedAtMs : 0;
     if (theirAt < linkedAtMs
         || (theirAt === linkedAtMs && String(row.user_id) < user.id)) {
@@ -2819,8 +2876,8 @@ async function linkProWallet(ctx: Ctx, args: Args) {
 
 async function getProWallet(ctx: Ctx) {
   const user = requireUser(ctx);
-  const link = await readPref(ctx, user.id, PRO_WALLET_KEY);
-  const wallet = link ? parseWallet(link.wallet) : null;
+  const link = await verifiedWalletLink(ctx, user.id);
+  const wallet = link?.wallet ?? null;
   if (!wallet) return { linked: false, wallet: null, eligibility: null };
   let eligibility: unknown = null;
   let eligibilityError: string | null = null;
@@ -2869,8 +2926,8 @@ async function proStatus(ctx: Ctx) {
     wallet: null, eligibility: null };
   if (!ctx.user) return { state: "guest", features: [] as string[],
     wallet: null, eligibility: null };
-  const link = await readPref(ctx, ctx.user.id, PRO_WALLET_KEY);
-  const wallet = link ? parseWallet(link.wallet) : null;
+  const link = await verifiedWalletLink(ctx, ctx.user.id);
+  const wallet = link?.wallet ?? null;
   if (!wallet) return { state: "link", features: [] as string[],
     wallet: null, eligibility: null };
   try {
@@ -3053,7 +3110,7 @@ const HANDLERS = new Map<string, (ctx: Ctx, args: Args) => Promise<unknown>>(Obj
   resolveAddress,
   getBoard,
   getLaunch,
-  refreshLaunches: (ctx) => refreshLaunches(ctx),
+  refreshLaunches,
   toggleWatch,
   setWatchNote,
   getMonitor: (ctx) => getMonitor(ctx),
@@ -3066,6 +3123,16 @@ const HANDLERS = new Map<string, (ctx: Ctx, args: Args) => Promise<unknown>>(Obj
   testAlertRule,
   markAlertsRead,
   getDataHealth: (ctx) => getDataHealth(ctx),
+  getPublicStatus: async (ctx) => healthPublicStatus(ctx.env, await proHealthState(ctx)),
+  getAdminDiagnostics: async (ctx, args) => {
+    requireAdminFresh({
+      userId: ctx.user?.id ?? null,
+      adminIdsEnv: ctx.env.TOKEN_ADMIN_USER_IDS,
+      sessionAgeMs: sessionAgeMs(ctx),
+      freshAdminConfirmation: args.freshAdminConfirmation,
+    });
+    return healthAdminDiagnostics(ctx.env, await proHealthState(ctx));
+  },
   getPublicationRevision: (ctx) => getPublicationRevision(ctx),
   getCreator,
   reportMarkdown: async (ctx, args) => {
@@ -3129,6 +3196,8 @@ const RATE_LIMITS = new Map<string, { limit: number; windowMs: number }>([
   ["getCreator", { limit: 240, windowMs: 60_000 }],
   ["getAlerts", { limit: 240, windowMs: 60_000 }],
   ["getDataHealth", { limit: 240, windowMs: 60_000 }],
+  ["getPublicStatus", { limit: 240, windowMs: 60_000 }],
+  ["getAdminDiagnostics", { limit: 60, windowMs: 60_000 }],
   ["reportMarkdown", { limit: 240, windowMs: 60_000 }],
 ]);
 const WRITE_ACTIONS = new Set([

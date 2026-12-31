@@ -154,10 +154,10 @@ function BandPill({ band, score, compact = false }: { band: Band; score?: number
   );
 }
 
-/* Board auto-refreshes past 15 minutes and the cron runs hourly, so a
-   snapshot still showing at 35 minutes merits an early warning,
-   with ~965 new launches a day, 75 minutes was too forgiving. */
-const STALE_MINUTES = 35;
+/* Freshness bands (48h stabilization): 0-45 healthy, 45-60
+   delayed, 60-90 stale, over 90 critical. Refresh runs every
+   30 minutes, so one missed slot is delayed, not yet stale. */
+const STALE_MINUTES = 45;
 function isStale(fetchedAt: number): boolean {
   return fetchedAt > 0 && Math.floor(Date.now() / 1000) - fetchedAt > STALE_MINUTES * 60;
 }
@@ -1351,7 +1351,7 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
   const stats = data?.stats;
   const top = data?.launches[0];
   const stale = stats != null && isStale(stats.fetchedAt);
-  const ageWarning = stats && Math.floor(Date.now()/1000) - stats.fetchedAt > 75 * 60 ? "stale" : "delayed";
+  const ageWarning = stats && Math.floor(Date.now()/1000) - stats.fetchedAt > 90 * 60 ? "critical" : stats && Math.floor(Date.now()/1000) - stats.fetchedAt > 60 * 60 ? "stale" : "delayed";
   const [evidence, setEvidence] = useState<"market" | "risk">("market");
   // Sentinel Eye (Motion Kit, client/src/motion.tsx): glass eye over
   // liquid contours, damped pupil tracking, one ripple per accepted
@@ -2299,7 +2299,7 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, route.page, route.pageIndex, totalPages]);
   const stale = stats != null && isStale(stats.fetchedAt);
-  const ageWarning = stats && Math.floor(Date.now()/1000) - stats.fetchedAt > 75 * 60 ? "stale" : "delayed";
+  const ageWarning = stats && Math.floor(Date.now()/1000) - stats.fetchedAt > 90 * 60 ? "critical" : stats && Math.floor(Date.now()/1000) - stats.fetchedAt > 60 * 60 ? "stale" : "delayed";
   const boardFetchedAt = stats?.fetchedAt ?? 0;
   const prevBoardFetchedAt = useRef(0);
   useEffect(() => {
@@ -2355,14 +2355,13 @@ export function App() {
     void queryClient.invalidateQueries({ queryKey: ["data-health"] });
     void queryClient.invalidateQueries({ queryKey: ["launch"] });
   };
+  // Public refresh reloads the last published snapshot only.
+  // Manual workflow dispatch is administrator-only on the server
+  // (48h stabilization); scheduled refresh publishes every
+  // 30 minutes and /status shows freshness honestly.
   const refresh = useMutation({
-    mutationFn: () => api.refreshLaunches({}),
-    onSuccess: (r) => {
-      if (r.outcome === "updated") showToast("Refresh started. New data lands in a few minutes.");
-      else if (r.outcome === "queued") showToast("Refresh already running. New data lands in a few minutes.");
-      else if (r.outcome === "already-current") showToast("Already current: no refresh is due yet.");
-      else showToast("Data is stale and refresh could not start. Showing the last snapshot.");
-    },
+    mutationFn: async () => { invalidate(); },
+    onSuccess: () => showToast("Showing the latest published snapshot. Refresh runs every 30 minutes; see /status."),
     onError: () => showToast("Refresh failed."),
     onSettled: invalidate,
   });

@@ -7,3 +7,6 @@ https://www.inksentinel.xyz/* https://inksentinel.xyz/:splat 301
 /token /#token 302
 /privacy /#privacy 302
 /terms /#terms 302
+/ispec /spectra 301
+/spectra/ /spectra 301
+/status/ /status 301

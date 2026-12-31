@@ -165,6 +165,85 @@ export function accountIdHash(accountId: string): string {
     .map((x) => x.toString(16).padStart(2, "0")).join("");
 }
 
+// ------------------------------------------------- link record integrity
+// The link record lives in the preferences table. Until migration
+// 007 is proven run in production, a signed-in account may still
+// hold direct PostgREST insert/update/delete on its own preference
+// rows (migration 001 grant), which would let it write a
+// proWalletLink row for any whale wallet without a signature and
+// pass the Pro balance check. So the server HMACs every link it
+// creates (key derived from the service-role secret, which never
+// leaves the server) and authorization paths accept only records
+// whose MAC verifies for that account. A forged or pre-HMAC legacy
+// row fails closed: the account simply links again with a fresh
+// signature. Rotating the service-role key likewise invalidates
+// existing links (re-link, no funds or data loss). This is defense
+// in depth, not a substitute for running 007.
+export interface WalletLinkRecord {
+  wallet: string;
+  linkedAtMs: number;
+  chainId: number;
+  mac: string;
+}
+
+const hex = (bytes: Uint8Array) =>
+  [...bytes].map((x) => x.toString(16).padStart(2, "0")).join("");
+
+async function walletLinkMac(
+  secret: string, userId: string, wallet: string,
+  linkedAtMs: number, chainId: number,
+): Promise<string> {
+  const keyMaterial = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(`inksentinel pro wallet link v1\0${secret}`),
+  );
+  const key = await crypto.subtle.importKey(
+    "raw", keyMaterial, { name: "HMAC", hash: "SHA-256" }, false, ["sign"],
+  );
+  const message = `v1|${userId}|${wallet.toLowerCase()}|${linkedAtMs}|${chainId}`;
+  const sig = await crypto.subtle.sign(
+    "HMAC", key, new TextEncoder().encode(message),
+  );
+  return hex(new Uint8Array(sig));
+}
+
+export async function signWalletLink(
+  secret: string, userId: string, wallet: string,
+  linkedAtMs: number, chainId = 57073,
+): Promise<WalletLinkRecord> {
+  const normalized = wallet.toLowerCase();
+  return {
+    wallet: normalized, linkedAtMs, chainId,
+    mac: await walletLinkMac(secret, userId, normalized, linkedAtMs, chainId),
+  };
+}
+
+/** True only for a record this server signed for this account.
+ *  Any missing/malformed field, wrong account, tampered wallet or
+ *  timestamp, or empty secret fails closed. */
+export async function verifyWalletLink(
+  secret: string, userId: string, record: unknown,
+): Promise<boolean> {
+  if (!secret || !userId) return false;
+  if (!record || typeof record !== "object" || Array.isArray(record))
+    return false;
+  const r = record as Record<string, unknown>;
+  if (typeof r.wallet !== "string"
+      || !/^0x[0-9a-f]{40}$/.test(r.wallet)) return false;
+  if (typeof r.linkedAtMs !== "number" || !Number.isFinite(r.linkedAtMs)
+      || r.linkedAtMs <= 0) return false;
+  if (r.chainId !== 57073) return false;
+  if (typeof r.mac !== "string" || !/^[0-9a-f]{64}$/.test(r.mac))
+    return false;
+  const expected = await walletLinkMac(
+    secret, userId, r.wallet, r.linkedAtMs, r.chainId,
+  );
+  let diff = 0;
+  for (let i = 0; i < expected.length; i++)
+    diff |= expected.charCodeAt(i) ^ r.mac.charCodeAt(i);
+  return diff === 0;
+}
+
 export function walletLinkMessage(
   wallet: string, nonce: string, expiresAtMs: number,
   accountHash = "",

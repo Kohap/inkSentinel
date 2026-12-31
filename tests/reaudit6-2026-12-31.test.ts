@@ -14,7 +14,7 @@ const shrunk = {
   insufficient: 3,
 };
 
-describe("reaudit6 publish guard age escapes", () => {
+describe("reaudit6 publish guards, age escapes removed in stabilization", () => {
   test("shrink still refused while snapshot is fresh", () => {
     expect(() => assertPublishGuards(existing, shrunk, 1_000_600))
       .toThrow(/shrank/);
@@ -22,15 +22,15 @@ describe("reaudit6 publish guard age escapes", () => {
       existing, shrunk, 1_000_000 + 23 * 3600)).toThrow(/shrank/);
   });
 
-  test("shrink escapes after 24h stale, truncated feed never does", () => {
+  test("shrink quarantines even after 24h stale, truncated feed hard-refuses", () => {
     expect(() => assertPublishGuards(
-      existing, shrunk, 1_000_000 + 25 * 3600)).not.toThrow();
+      existing, shrunk, 1_000_000 + 25 * 3600)).toThrow(/quarantined/);
     expect(() => assertPublishGuards(existing, {
       ...shrunk, uniqueCount: 40,
     }, 1_000_000 + 72 * 3600)).toThrow(/shrank/);
   });
 
-  test("coverage collapse escapes after 6h stale", () => {
+  test("coverage collapse quarantines even after 6h stale", () => {
     const collapsed = {
       uniqueCount: 100, volume24h: 1_000_000, trades24h: 10_000,
       insufficient: 40,
@@ -38,6 +38,6 @@ describe("reaudit6 publish guard age escapes", () => {
     expect(() => assertPublishGuards(existing, collapsed, 1_000_600))
       .toThrow(/coverage/);
     expect(() => assertPublishGuards(
-      existing, collapsed, 1_000_000 + 7 * 3600)).not.toThrow();
+      existing, collapsed, 1_000_000 + 7 * 3600)).toThrow(/quarantined/);
   });
 });

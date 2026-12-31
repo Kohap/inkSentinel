@@ -78,11 +78,13 @@ describe("seo files", () => {
     expect(robots).toContain("Sitemap: https://inksentinel.xyz/sitemap.xml");
   });
 
-  test("sitemap lists the canonical root only, no hash views", () => {
+  test("sitemap lists crawlable pages only, no hash views", () => {
     const sitemap = read("public/sitemap.xml");
     expect(sitemap).toContain("<loc>https://inksentinel.xyz/</loc>");
     expect(sitemap).not.toContain("#");
-    expect(sitemap.split("<url>").length - 1).toBe(1);
+    expect(sitemap.split("<url>").length - 1).toBe(3);
+    expect(sitemap).toContain("<loc>https://inksentinel.xyz/spectra</loc>");
+    expect(sitemap).toContain("<loc>https://inksentinel.xyz/status</loc>");
   });
 
   test("manifest parses and points at a shipped icon", () => {

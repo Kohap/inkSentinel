@@ -179,7 +179,7 @@ describe("labels and dead code", () => {
   test("board labels name the basis", () => {
     expect(app).toContain("FDV (max supply)");
     expect(app).toContain("Liquidity (Hookit pool)");
-    expect(read("public/sitemap.xml")).toContain("<lastmod>2026-12-30</lastmod>");
+    expect(read("public/sitemap.xml")).toContain("<lastmod>2026-12-31</lastmod>");
   });
   test("header pill aligns with nav collapse, nav scrolls", () => {
     const css = read("src/InkShell.css");

@@ -14,7 +14,8 @@ import { readFileSync } from "node:fs";
 import { hourBucket, type SnapshotPoint } from "../shared/monitor";
 import {
   assertPublishGuards, buildPublishPayload, HISTORY_COLS, historyBuckets,
-  validateFeed, type ExistingBoard,
+  parseQuarantineRecord, PublishQuarantineError, validateFeed,
+  validateHistoryRows, type ExistingBoard, type QuarantineRecord,
 } from "./refresh-lib";
 
 const LAUNCHES_URL = "https://www.hookit.fun/api/launches";
@@ -26,25 +27,39 @@ function argValue(flag: string): string | null {
 
 async function fetchJson(
   url: string, init: RequestInit = {}, withTotal = false,
+  timeoutMs = 60_000,
 ): Promise<unknown> {
   // Transient upstream/database failures (network, timeout, 429, 5xx)
-  // retry with backoff: one blip must not fail the whole refresh and
-  // leave the board stale until the next slot. Every write through
-  // here is idempotent (merge-duplicates upsert or delete), so a
-  // retry after an ambiguous failure cannot duplicate rows.
-  // Non-transient 4xx fails immediately.
+  // retry with jittered backoff: one blip must not fail the whole
+  // refresh and leave the board stale until the next slot. Every
+  // write through here is idempotent (merge-duplicates upsert or
+  // delete), so a retry after an ambiguous failure cannot
+  // duplicate rows. Non-transient 4xx fails immediately. A 429
+  // Retry-After is honoured up to a cap so a rate-limited upstream
+  // is not hammered inside its own penalty window.
   let lastError: unknown = null;
+  let retryAfterMs = 0;
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
+      const headers = {
+        accept: "application/json", ...(init.headers ?? {}),
+      } as Record<string, string>;
       const res = await fetch(url, {
         ...init,
-        signal: AbortSignal.timeout(60_000),
-        headers: { accept: "application/json", ...(init.headers ?? {}) },
+        // The service key rides a custom header fetch does not
+        // strip on cross-origin redirect: never follow one when
+        // credentials are attached.
+        redirect: headers.authorization ? "error" : "follow",
+        signal: AbortSignal.timeout(timeoutMs),
+        headers,
       });
       if (!res.ok) {
         const body = await res.text().catch(() => "");
         const error = new Error(`${url} answered ${res.status}: ${body.slice(0, 300)}`);
         if (res.status !== 429 && res.status < 500) throw error;
+        const retryAfter = Number(res.headers.get("retry-after"));
+        retryAfterMs = Number.isFinite(retryAfter) && retryAfter > 0
+          ? Math.min(retryAfter * 1000, 30_000) : 0;
         lastError = error;
       } else {
         const text = await res.text();
@@ -64,7 +79,10 @@ async function fetchJson(
       console.error(
         `fetch attempt ${attempt} failed (${lastError instanceof Error ? lastError.message : String(lastError)}); retrying`,
       );
-      await new Promise((resolve) => setTimeout(resolve, attempt * 3000));
+      const backoff = Math.max(
+        retryAfterMs, attempt * 3000 + Math.random() * 1000,
+      );
+      await new Promise((resolve) => setTimeout(resolve, backoff));
     }
   }
   throw lastError instanceof Error ? lastError : new Error(String(lastError));
@@ -269,37 +287,111 @@ function toPoint(r: Record<string, unknown>): SnapshotPoint {
   };
 }
 
+// Run state shared with the failure handler so a failed or
+// quarantined run can still record health/quarantine in meta
+// (counts, times and reason codes only; safe if read publicly).
+interface RunState {
+  env: SupabaseEnv | null;
+  live: boolean;
+  startedMs: number;
+  lastSuccessAt: number | null;
+  consecutiveFailures: number;
+}
+const runState: RunState = {
+  env: null, live: false, startedMs: Date.now(),
+  lastSuccessAt: null, consecutiveFailures: 0,
+};
+
+function healthRecord(outcome: {
+  successAt?: number;
+  published?: number;
+  quarantined: boolean;
+}): string {
+  const nowSec = Math.floor(Date.now() / 1000);
+  return JSON.stringify({
+    lastSuccessAt: outcome.successAt ?? runState.lastSuccessAt,
+    lastAttemptAt: nowSec,
+    lastFailureAt: outcome.successAt ? null : nowSec,
+    consecutiveFailures: outcome.successAt
+      ? 0 : runState.consecutiveFailures + 1,
+    lastDurationSec: Math.round((Date.now() - runState.startedMs) / 1000),
+    lastPublished: outcome.published ?? null,
+    quarantined: outcome.quarantined,
+  });
+}
+
+/** Best-effort failure/quarantine bookkeeping. Never masks the
+ *  original error: if the database is the thing that failed, this
+ *  write fails too and the run still reports the first cause. */
+async function recordFailure(
+  quarantine: QuarantineRecord | null,
+): Promise<void> {
+  if (!runState.live || !runState.env) return;
+  const rows = [
+    { key: "refreshHealth", value: healthRecord({ quarantined: quarantine != null }) },
+    ...(quarantine
+      ? [{ key: "refreshQuarantine", value: JSON.stringify(quarantine) }]
+      : []),
+  ];
+  try {
+    await fetchJson(
+      `${runState.env.url}/rest/v1/meta?on_conflict=key`,
+      {
+        method: "POST",
+        headers: {
+          ...restHeaders(runState.env),
+          prefer: "resolution=merge-duplicates,return=minimal",
+        },
+        body: JSON.stringify(rows),
+      },
+      false, 15_000,
+    );
+  } catch (error) {
+    console.error("health record deferred:",
+      error instanceof Error ? error.message : String(error));
+  }
+}
+
 async function main(): Promise<void> {
   const dryRun = process.argv.includes("--dry-run");
   const fixture = argValue("--fixture");
+  runState.live = !dryRun && !fixture;
   const nowSec = Math.floor(Date.now() / 1000);
   const bucket = hourBucket(nowSec);
 
+  // Env first (non-fixture): a Hookit fetch failure must still be
+  // recordable in refreshHealth, which needs the database handle.
+  let env: SupabaseEnv | null = null;
+  if (!fixture) {
+    env = supabaseEnv();
+    runState.env = env;
+  }
   const raw = fixture
     ? JSON.parse(readFileSync(fixture, "utf8"))
-    : await fetchJson(LAUNCHES_URL);
+    : await fetchJson(LAUNCHES_URL, {}, false, 30_000);
   const feed = validateFeed(raw);
 
   let historyByAddress = new Map<string, SnapshotPoint[]>();
   let existing: ExistingBoard = {
     count: 0, volume24h: 0, trades24h: 0, fetchedAt: 0, insufficient: 0,
   };
-  let env: SupabaseEnv | null = null;
+  let priorQuarantine: QuarantineRecord | null = null;
 
-  if (!fixture) {
-    env = supabaseEnv();
+  if (!fixture && env) {
     const [boardRows, metaRows, historyRows] = await Promise.all([
-      selectAll(env, "launches", "select=volume24h,trades24h,coverage&order=address.asc"),
+      selectAll(env, "launches",
+        "select=volume24h,trades24h,coverage,liquidity&order=address.asc"),
       // Key-filtered: the meta table also holds growing launch-admin
       // audit snapshots; reading it whole every run scales with them.
       selectAll(env, "meta",
-        "select=key,value&key=in.(fetchedAt,ethUsd,scoringVersion,auditCounts)&order=key.asc"),
+        "select=key,value&key=in.(fetchedAt,ethUsd,scoringVersion,auditCounts,refreshHealth,refreshQuarantine)&order=key.asc"),
       // Dense 48h + sparse anchors to the retention edge, slim
       // guard columns, read per bucket (see selectHistory): an
       // unaccepted inflated level must not become verified by
       // history-window expiry.
       selectHistory(env, bucket),
     ]);
+    validateHistoryRows(historyRows, historyBuckets(bucket));
     console.log(JSON.stringify({
       stage: "reads-done", boardRows: boardRows.length,
       historyRows: historyRows.length,
@@ -312,7 +404,23 @@ async function main(): Promise<void> {
       trades24h: boardRows.reduce((s, r) => s + Number(r.trades24h ?? 0), 0),
       fetchedAt: Number(meta.get("fetchedAt") ?? 0),
       insufficient: boardRows.filter((r) => r.coverage === "insufficient").length,
+      liquidity: boardRows.reduce((s, r) => s + Number(r.liquidity ?? 0), 0),
     };
+    priorQuarantine = parseQuarantineRecord(meta.get("refreshQuarantine"));
+    try {
+      const prior = JSON.parse(meta.get("refreshHealth") ?? "{}") as
+        Record<string, unknown>;
+      runState.lastSuccessAt = typeof prior.lastSuccessAt === "number"
+        ? prior.lastSuccessAt
+        : (existing.fetchedAt > 0 ? existing.fetchedAt : null);
+      runState.consecutiveFailures =
+        typeof prior.consecutiveFailures === "number"
+          && Number.isFinite(prior.consecutiveFailures)
+          ? Math.max(0, Math.trunc(prior.consecutiveFailures)) : 0;
+    } catch {
+      runState.lastSuccessAt = existing.fetchedAt > 0
+        ? existing.fetchedAt : null;
+    }
     for (const r of historyRows) {
       const point = toPoint(r);
       const list = historyByAddress.get(point.address) ?? [];
@@ -330,12 +438,24 @@ async function main(): Promise<void> {
     : v;
   payload.launches = clean(payload.launches) as typeof payload.launches;
   payload.snapshots = clean(payload.snapshots) as typeof payload.snapshots;
+  // Suspicious candidates quarantine (PublishQuarantineError):
+  // last-known-good stays published, the record is persisted by
+  // the failure handler, and only a later consistent observation
+  // can corroborate. Snapshot age never authorizes publish.
   assertPublishGuards(existing, {
     uniqueCount: payload.summary.published,
     volume24h: payload.summary.volume24h,
     trades24h: payload.summary.trades24h,
     insufficient: payload.summary.insufficient,
-  }, nowSec);
+    liquidity: payload.summary.liquidity,
+  }, nowSec, priorQuarantine);
+  if (priorQuarantine) {
+    console.log(JSON.stringify({
+      stage: "quarantine-cleared",
+      reasons: priorQuarantine.reasons,
+      observedAt: priorQuarantine.observedAt,
+    }));
+  }
 
   console.log(JSON.stringify({
     mode: dryRun ? "dry-run" : "publish",
@@ -346,6 +466,14 @@ async function main(): Promise<void> {
 
   if (dryRun) return;
   if (!env) throw new Error("Supabase env missing for publish.");
+  // Soft deadline inside the workflow's 10-min timeout: starting
+  // a non-atomic batched publish that the runner then kills
+  // mid-way is worse than refusing and keeping last-known-good.
+  if (Date.now() - runState.startedMs > 8 * 60_000) {
+    throw new Error(
+      "Refresh exceeded its 8-minute soft deadline before publish; keeping the previous snapshot.",
+    );
+  }
   // Monotonic guard: workflow concurrency serialises GitHub runs,
   // but a manual/local run can race one. Never let an older fetch
   // overwrite (or stale-delete) a newer published snapshot.
@@ -403,6 +531,15 @@ async function main(): Promise<void> {
       { method: "DELETE", headers: { ...restHeaders(env), prefer: "return=minimal" } },
     );
   }
+  // Health + quarantine clear ride the same meta write as the
+  // publication identity, so status can never claim a success (or
+  // a cleared quarantine) for a publish that did not land.
+  payload.meta.refreshHealth = healthRecord({
+    successAt: nowSec,
+    published: payload.summary.published,
+    quarantined: false,
+  });
+  payload.meta.refreshQuarantine = "";
   await upsert("meta", Object.entries(payload.meta).map(([key, value]) => ({ key, value })), "key");
   // Retention delete in day-wide windows: one unbounded DELETE
   // after a stall can time out and fail a run that already
@@ -430,9 +567,17 @@ async function main(): Promise<void> {
 
 // Only run when executed directly, so tests can import selectAll.
 if (import.meta.main) {
-  main().catch((error) => {
+  main().catch(async (error) => {
     const message = error instanceof Error ? error.message : String(error);
     console.error(message);
+    // Persist health (and the quarantine record, when the guards
+    // refused a suspicious candidate) before exiting, so public
+    // status and admin diagnostics can show consecutive failures
+    // and quarantine state without GitHub log access. The run
+    // still exits 1: quarantine is a failed publish, honestly.
+    const quarantine = error instanceof PublishQuarantineError
+      ? error.record : null;
+    await recordFailure(quarantine);
     // Surface the failure reason as a workflow annotation: run logs
     // need admin rights, annotations are readable via the public
     // API, and a stale board with no visible cause cost hours on
@@ -442,7 +587,9 @@ if (import.meta.main) {
     const safe = (key ? message.split(key).join("[redacted]") : message)
       .slice(0, 400).replace(/%/g, "%25").replace(/\r/g, "%0D")
       .replace(/\n/g, "%0A");
-    console.log(`::error title=refresh failed::${safe}`);
+    console.log(quarantine
+      ? `::warning title=refresh quarantined::${safe}`
+      : `::error title=refresh failed::${safe}`);
     process.exit(1);
   });
 }

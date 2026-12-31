@@ -186,28 +186,36 @@ describe("abuse bounds", () => {
     expect(lastError).toContain("Too many requests");
   });
 
-  test("refreshLaunches dispatches the workflow at most once per cooldown", async () => {
+  test("refreshLaunches is admin-only and dispatches at most once per cooldown", async () => {
     let githubDispatches = 0;
     const stale = Math.floor(Date.now() / 1000) - 3600;
-    globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
+    const sessionToken = `${b64({ alg: "none" })}.${b64({ iat: Math.floor(Date.now() / 1000) })}.sig`;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.includes("api.github.com")) {
         githubDispatches++;
         return new Response(null, { status: 204 });
       }
+      if (url.includes("/auth/v1/user")) return jsonResponse({ id: "admin-1", email: "" });
+      if (url.includes("/meta") && init?.method === "POST") return jsonResponse([]);
       if (url.includes("/meta?")) {
         return jsonResponse([{ key: "fetchedAt", value: String(stale) }]);
       }
       if (url.includes("/rpc/board_stats")) return jsonResponse({ pools: 3 });
       throw new Error(`unexpected fetch ${url}`);
     }) as typeof fetch;
-    const first = await dispatch(env, "refreshLaunches", {},
+    const adminEnv = { ...env, TOKEN_ADMIN_USER_IDS: "admin-1" };
+    const args = { sessionToken, freshAdminConfirmation: true };
+    const first = await dispatch(adminEnv, "refreshLaunches", args,
       { clientIp: "203.0.113.30" }) as { outcome: string };
-    const second = await dispatch(env, "refreshLaunches", {},
+    const second = await dispatch(adminEnv, "refreshLaunches", args,
       { clientIp: "203.0.113.31" }) as { outcome: string };
     expect(first.outcome).toBe("updated");
     expect(second.outcome).toBe("queued");
     expect(githubDispatches).toBe(1);
+    await expect(dispatch(adminEnv, "refreshLaunches", {},
+      { clientIp: "203.0.113.32" })).rejects.toThrow(/Sign in/);
   });
 
   test("poisoned image_cid never reaches the thumbnail URL", async () => {

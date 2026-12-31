@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>InkSentinel system status</title>
+<meta name="description" content="Live operational status for InkSentinel: scanner snapshot freshness, last successful refresh, next expected refresh, indexer and Pro verification state.">
+<link rel="canonical" href="https://inksentinel.xyz/status">
+<meta property="og:type" content="website">
+<meta property="og:title" content="InkSentinel system status">
+<meta property="og:description" content="Scanner snapshot freshness and service state for InkSentinel.">
+<meta property="og:url" content="https://inksentinel.xyz/status">
+<meta property="og:image" content="https://inksentinel.xyz/og.png">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<style>
+body{font-family:system-ui,sans-serif;background:#0b0b10;color:#f2f0fa;margin:0;padding:2rem 1rem}
+main{max-width:44rem;margin:0 auto}
+h1{font-size:1.6rem} a{color:#b79cff}
+.card{border:1px solid #2c2c3a;border-radius:12px;padding:1rem 1.25rem;margin:1rem 0;background:#12121a}
+.state{font-size:1.25rem;font-weight:700;text-transform:capitalize}
+dl{display:grid;grid-template-columns:auto 1fr;gap:.4rem 1rem}
+dt{color:#a49fc0} dd{margin:0}
+.note{color:#a49fc0;font-size:.9rem}
+</style>
+</head>
+<body>
+<main>
+<h1>InkSentinel system status</h1>
+<p class="note">Safe operational information only. Freshness bands: 0 to 45 minutes healthy, 45 to 60 delayed, 60 to 90 stale, over 90 critical. Refresh is scheduled every 30 minutes.</p>
+<div class="card">
+<p class="state" id="state">Checking</p>
+<dl>
+<dt>Last successful snapshot</dt><dd id="last">Unknown</dd>
+<dt>Snapshot age</dt><dd id="age">Unknown</dd>
+<dt>Next expected refresh</dt><dd id="next">Unknown</dd>
+<dt>Launches tracked</dt><dd id="tracked">Unknown</dd>
+<dt>Scanner</dt><dd id="scanner">Unknown</dd>
+<dt>Hookit feed</dt><dd id="hookit">Unknown</dd>
+<dt>Database</dt><dd id="database">Unknown</dd>
+<dt>Indexer</dt><dd id="indexer">Unknown</dd>
+<dt>Pro verification</dt><dd id="pro">Unknown</dd>
+</dl>
+<p class="note" id="quarantine"></p>
+</div>
+<p><a href="/">Open InkSentinel</a> · <a href="/spectra">Spectra ($ISPEC)</a></p>
+<noscript><p class="note">Status needs JavaScript to load live values. The scanner itself shows snapshot age on the board.</p></noscript>
+</main>
+<script src="/status.js" defer></script>
+</body>
+</html>
