@@ -64,17 +64,20 @@ export function fmtTime(unixSec: number): string {
 // Owner removed the always-on internal status line. A snapshot
 // older than 75 minutes is product information, not status: label
 // it on every data surface so frozen numbers never read as live.
+// (45/60 bands stay on the board stamp and /status only; the
+// owner removed always-on status from these surfaces.)
 export function SnapshotLine({ snapshot }: { snapshot: SnapshotMeta | undefined }) {
   const capturedAt = snapshot?.lastCapturedAt ?? 0;
   if (!capturedAt) return null;
   const ageSec = Math.floor(Date.now() / 1000) - capturedAt;
   if (ageSec <= 75 * 60) return null;
+  const band = ageSec <= 90 * 60 ? "Stale" : "Critical";
   const age = ageSec >= 86400
     ? `${(ageSec / 86400).toFixed(1)} days`
     : `${(ageSec / 3600).toFixed(1)} hours`;
   return (
     <p role="status" className="text-xs text-[var(--amber)]">
-      Snapshot {fmtTime(capturedAt)} ({age} old). Numbers do not
+      {band}: snapshot {fmtTime(capturedAt)} ({age} old). Numbers do not
       update until the next snapshot publishes.
     </p>
   );
@@ -1572,7 +1575,7 @@ export function AlertsPage({ onOpen, onScan, onToast }: {
                       <select aria-label="History date range" value={historyDays}
                         onChange={(e) => setHistoryDays(Number(e.target.value))}
                         className="min-h-11 rounded-lg border border-[var(--border-strong)] bg-[var(--field)] px-3 py-2 text-sm outline-none focus:border-[var(--purple)]">
-                        <option value={1}>Today (UTC)</option>
+                        <option value={1}>Last 24 hours</option>
                         <option value={7}>7 days</option>
                         <option value={14}>14 days (retention)</option>
                       </select>

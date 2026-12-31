@@ -16,9 +16,10 @@
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ action: "getPublicStatus", args: {} }),
+    signal: AbortSignal.timeout(10000),
   }).then(function (res) { return res.json(); }).then(function (body) {
     var r = body && body.result;
-    if (!r) throw new Error("no result");
+    if (!r || !r.services) throw new Error("no result");
     set("state", r.state);
     set("last", r.lastSuccessAt);
     set("age", age(r.snapshotAgeSec));
@@ -29,9 +30,10 @@
     set("database", r.services.database.state);
     set("indexer", r.services.indexer.state);
     set("pro", r.services.pro.state);
-    set("quarantine", r.quarantined
+    var q = document.getElementById("quarantine");
+    if (q) q.textContent = r.quarantined
       ? "A suspicious refresh candidate was quarantined and not published. The last verified snapshot keeps serving."
-      : "");
+      : "No quarantined refresh candidate.";
   }).catch(function () {
     set("state", "Status unavailable");
   });

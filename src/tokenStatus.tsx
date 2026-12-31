@@ -252,8 +252,8 @@ function TokenSheet({ onClose, onSeeUtility }: {
                 ? config.contract
                 : display.state === "unavailable" ? "Status unavailable" : "Not published yet"}
           </dd></div>
-          <div><dt>Team allocation</dt><dd>{loading ? "Checking token status." : allocationCopy(config)}</dd></div>
-          <div><dt>Fees</dt><dd>{loading ? "Checking token status." : feeDisclosureSummary(config.feeDisclosure)}</dd></div>
+          <div><dt>Team allocation</dt><dd>{loading ? "Checking token status." : display.state === "unavailable" ? "Status unavailable" : allocationCopy(config)}</dd></div>
+          <div><dt>Fees</dt><dd>{loading ? "Checking token status." : display.state === "unavailable" ? "Status unavailable" : feeDisclosureSummary(config.feeDisclosure)}</dd></div>
         </dl>
         {!loading && !display.gates.copy && !display.awaitingIndexing &&
           ["pending", "scheduled", "verifying", "delayed"].includes(display.state) &&
@@ -365,8 +365,8 @@ export function TokenFooterGroup({ onSeeUtility }: {
                     : "Not published yet. No contract address exists to copy."}
             </dd>
           </div>
-          <div><dt>Allocation</dt><dd>{loading ? "Checking token status." : <>{allocationCopy(config)}.{display.state === "live" ? " Liquidity sits in the Hookit pool." : " Liquidity ownership will be disclosed separately before launch."}</>}</dd></div>
-          <div><dt>Fees</dt><dd>{loading ? "Checking token status." : feeDisclosureSummary(config.feeDisclosure)}</dd></div>
+          <div><dt>Allocation</dt><dd>{loading ? "Checking token status." : display.state === "unavailable" ? "Status unavailable" : <>{allocationCopy(config)}.{display.state === "live" ? " Liquidity sits in the Hookit pool." : " Liquidity ownership will be disclosed separately before launch."}</>}</dd></div>
+          <div><dt>Fees</dt><dd>{loading ? "Checking token status." : display.state === "unavailable" ? "Status unavailable" : feeDisclosureSummary(config.feeDisclosure)}</dd></div>
         </dl>
         <p className="tk-footer-links">
           <button type="button" className="tk-see tk-see-footer"

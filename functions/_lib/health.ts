@@ -11,6 +11,7 @@
 // and the wiring notes in the stabilization report).
 
 import { Db, type Env } from "./supabase";
+import { validRepoSlug } from "./health-refresh";
 
 export type Freshness = "healthy" | "delayed" | "stale" | "critical"
   | "unknown";
@@ -291,7 +292,11 @@ async function loadHealthInputs(
 ): Promise<HealthInputs> {
   const db = new Db(env);
   const nowSec = Math.floor(Date.now() / 1000);
-  const [metaRows, launchPage, checkpointRows] = await Promise.all([
+  let metaRows: Record<string, unknown>[];
+  let launchPage: { rows: Record<string, unknown>[]; total: number };
+  let checkpointRows: Record<string, unknown>[];
+  try {
+    [metaRows, launchPage, checkpointRows] = await Promise.all([
     db.select<Record<string, unknown>>("meta",
       "select=key,value&key=in.(fetchedAt,refreshHealth,refreshQuarantine)"),
     db.selectPage<Record<string, unknown>>(
@@ -299,7 +304,18 @@ async function loadHealthInputs(
     db.select<Record<string, unknown>>("indexer_checkpoints",
       "select=block_number,updated_at&name=eq.hookit-launches")
       .catch(() => [] as Record<string, unknown>[]),
-  ]);
+    ]);
+  } catch {
+    // Reaudit 8: the status surface must degrade to "unknown"
+    // when the database is down, not 500 in exactly the failure
+    // it exists to report.
+    return {
+      nowSec, fetchedAt: 0, launchesTracked: null,
+      health: parseRefreshHealth(null), quarantine: null,
+      indexerUpdatedAt: null, dbOk: false, proState,
+      indexerBlockNumber: null,
+    };
+  }
   const meta = new Map(
     metaRows.map((r) => [String(r.key), String(r.value)]),
   );
@@ -368,8 +384,7 @@ export async function getAdminDiagnostics(
   return buildAdminDiagnostics({
     ...inputs,
     indexerBlockNumber: inputs.indexerBlockNumber ?? null,
-    manualRefreshConfigured: Boolean(
-      env.GITHUB_REFRESH_TOKEN && env.GITHUB_REPO,
-    ),
+    manualRefreshConfigured: Boolean(env.GITHUB_REFRESH_TOKEN)
+      && validRepoSlug(env.GITHUB_REPO),
   });
 }

@@ -188,7 +188,7 @@ export function TokenHero({ config, serverNow, loading, onExplore }: {
             allocation planned, no developer pre-buy, 0% hook tax planned
             (no additional hook tax), plus Hookit's separate 1% base fee. */}
         <p className="tp-hero-note" id={noteId}>
-          {loading ? "" : `${feeDisclosureSummary(config.feeDisclosure)} No paid scores.`}
+          {loading || display.state === "unavailable" ? "" : `${feeDisclosureSummary(config.feeDisclosure)} No paid scores.`}
           {loading
             ? " Checking token status."
             : gates.copy
@@ -214,16 +214,18 @@ export function TokenHero({ config, serverNow, loading, onExplore }: {
       <div className="tp-facts-wrap" id="tokenomics">
         <dl className="tp-facts" aria-label={loading ? "Token configuration" : config.feeDisclosure.status === "verified" ? "Verified token configuration" : "Planned token configuration"}>
           {PLANNED_FACTS.map(([label, get]) => (
-            <div key={label}><dt>{label}</dt><dd>{loading ? "Checking…" : get(config)}</dd></div>
+            <div key={label}><dt>{label}</dt><dd>{loading ? "Checking…" : display.state === "unavailable" ? "Status unavailable" : get(config)}</dd></div>
           ))}
         </dl>
         <p className="tp-facts-note">
           {loading
             ? "Checking token status."
-            : config.feeDisclosure.status === "verified"
-              ? "Verified configuration, checked against launch evidence."
-              : "Planned configuration, labelled as planned until independently verified at launch."}{" "}
-          {feeDisclosureLines(config.feeDisclosure)[3]}
+            : display.state === "unavailable"
+              ? "Token status is unavailable, so configuration facts are not shown."
+              : config.feeDisclosure.status === "verified"
+                ? "Verified configuration, checked against launch evidence."
+                : "Planned configuration, labelled as planned until independently verified at launch."}{" "}
+          {display.state === "unavailable" ? "" : feeDisclosureLines(config.feeDisclosure)[3]}
         </p>
       </div>
     </section>

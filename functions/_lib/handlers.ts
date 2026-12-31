@@ -344,11 +344,18 @@ async function overlaysFor(
   const out = new Map<string, LaunchOverlay>();
   if (rows.length === 0) return out;
   const latestBucket = Math.max(...rows.map((r) => hourBucket(r.fetchedAt)));
-  const snapRows = await ctx.db.selectAll<Row>(
-    "launch_snapshots",
-    `select=address,hour_bucket,captured_at,liquidity,score,band,market_cap,volume24h,trades24h,effective_fee_bps,coverage,hooks,evolve,gated_buy,velocity_fee,name,ticker,creator&${inList("address", rows.map((r) => r.address))}`
-      + `&hour_bucket=gte.${latestBucket - 48}&order=hour_bucket.asc,address.asc`,
-  );
+  // Chunked by address batch (reaudit 8): one selectAll over a
+  // creator with >1,020 launches crossed the 50k ceiling and
+  // threw. 200 addresses x 49 buckets stays near 9.8k rows.
+  const snapRows: Row[] = [];
+  for (let i = 0; i < rows.length; i += 200) {
+    const batch = rows.slice(i, i + 200);
+    snapRows.push(...await ctx.db.selectAll<Row>(
+      "launch_snapshots",
+      `select=address,hour_bucket,captured_at,liquidity,score,band,market_cap,volume24h,trades24h,effective_fee_bps,coverage,hooks,evolve,gated_buy,velocity_fee,name,ticker,creator&${inList("address", batch.map((r) => r.address))}`
+        + `&hour_bucket=gte.${latestBucket - 48}&order=hour_bucket.asc,address.asc`,
+    ));
+  }
   const byAddress = new Map<string, SnapshotPoint[]>();
   for (const r of snapRows) {
     const point = toPoint(r);
@@ -752,18 +759,21 @@ async function getLaunch(ctx: Ctx, args: Args) {
         )
       : Promise.resolve([] as Row[]),
     row.creator
-      ? ctx.db.selectAll<Row>(
+      // Bounded siblings (reaudit 8): only 10 show plus a total,
+      // so fetch 11 narrow rows and take the exact count from
+      // the page total instead of every sibling blob.
+      ? ctx.db.selectPage<Row>(
           "launches",
-          `select=*&${eq("creator", row.creator)}`
-            + "&order=launched_at.desc,address.asc",
+          `select=${LAUNCH_COLS}&${eq("creator", row.creator)}`
+            + "&order=launched_at.desc,address.asc&limit=11",
         )
-      : Promise.resolve([] as Row[]),
+      : Promise.resolve({ rows: [] as Row[], total: 0 }),
     timelineFor(ctx, address),
   ]);
   const watchedSet = new Set(
     watchRows.filter((w) => w.watched === true).map((w) => String(w.address)),
   );
-  const siblings = siblingRows.map(mapLaunch);
+  const siblings = siblingRows.rows.map(mapLaunch);
   const timelinePoints = points; // current reading is separate; only persisted history
   const overlay = overlayLaunch(row, timelinePoints);
   const historyRows = siblings.filter((s) => s.address !== address).slice(0, 10);
@@ -790,7 +800,7 @@ async function getLaunch(ctx: Ctx, args: Args) {
         band: o?.band ?? s.band, volume24h: s.volume24h,
       };
     }),
-    creatorHistoryTotal: Math.max(0, siblings.length - 1),
+    creatorHistoryTotal: Math.max(0, siblingRows.total - 1),
     timeline: classifyTimelinePoints(timelinePoints).map(
       ({ point: pt, verification, unverifiedReason }) => ({
         at: pt.capturedAt, score: pt.score, band: pt.band,
@@ -1594,9 +1604,18 @@ function b64u(x: string): Uint8Array {
 // force an upstream fetch every time. Unknown kid forces one
 // refetch (key rotation), still bounded by the login rate limit.
 const jwksCache = new Map<string, { keys: Row[]; at: number }>();
+const jwksForcedAt = new Map<string, number>();
 async function privyJwks(appId: string, force = false): Promise<Row[]> {
   const hit = jwksCache.get(appId);
   if (!force && hit && Date.now() - hit.at < 5 * 60_000) return hit.keys;
+  // Reaudit 8: unknown-kid tokens must not force an upstream
+  // JWKS fetch per attempt. One forced refetch per minute per
+  // isolate; during cooldown the cached set decides.
+  if (force && hit?.keys.length
+      && Date.now() - (jwksForcedAt.get(appId) ?? 0) < 60_000) {
+    return hit.keys;
+  }
+  if (force) jwksForcedAt.set(appId, Date.now());
   let data: Row | null = null;
   try {
     const res = await fetch(
@@ -1985,16 +2004,27 @@ async function getAlerts(ctx: Ctx) {
 
   if (watched.length) {
     const sinceBucket = hourBucket(nowSec) - 24 * 14;
-    const [snapRows, launchRows] = await Promise.all([
-      ctx.db.selectAll<Row>(
-        "launch_snapshots",
-        `select=${SNAPSHOT_COLS}&${inList("address", watched)}`
-          + `&hour_bucket=gte.${sinceBucket}&order=hour_bucket.asc,address.asc`,
-      ),
-      ctx.db.selectAll<Row>(
-        "launches", `select=${LAUNCH_COLS}&${inList("address", watched)}`,
-      ),
-    ]);
+    // Chunked by address batch (reaudit 8): 149 watched launches
+    // with full 14-day history crossed the 50k selectAll ceiling
+    // and the alerts page 500ed. 40 x 337 buckets is ~13.5k rows
+    // per read; the watch cap is 500.
+    const snapRows: Row[] = [];
+    const launchRows: Row[] = [];
+    for (let i = 0; i < watched.length; i += 40) {
+      const batch = watched.slice(i, i + 40);
+      const [snaps, launches] = await Promise.all([
+        ctx.db.selectAll<Row>(
+          "launch_snapshots",
+          `select=${SNAPSHOT_COLS}&${inList("address", batch)}`
+            + `&hour_bucket=gte.${sinceBucket}&order=hour_bucket.asc,address.asc`,
+        ),
+        ctx.db.selectAll<Row>(
+          "launches", `select=${LAUNCH_COLS}&${inList("address", batch)}`,
+        ),
+      ]);
+      snapRows.push(...snaps);
+      launchRows.push(...launches);
+    }
     for (const r of snapRows) {
       const point = toPoint(r);
       const list = pointsByAddress.get(point.address) ?? [];
@@ -2635,6 +2665,12 @@ async function tokenLaunchAdmin(ctx: Ctx, args: Args) {
     next = emergencyPauseLaunch(current, adminCtx,
       typeof args.message === "string" ? args.message : undefined);
   } else if (action === "rollback") {
+    // Reaudit 8: rollback must not swap the official contract
+    // around the env approval the change path enforces.
+    if (current.previous
+        && current.previous.contract !== current.config.contract
+        && ctx.env.INKSENTINEL_CONTRACT_CHANGE_APPROVED !== "true")
+      throw new Error("Contract change is not approved.");
     next = rollbackLaunch(current, adminCtx);
   } else {
     throw new Error("Unknown launch action.");

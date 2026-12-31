@@ -493,7 +493,12 @@ export function assertPublishGuards(
       // re-quarantined against the same baseline, so the
       // corroboration clock measures the candidate's stability,
       // not the latest run. A changed candidate starts fresh.
+      // Reaudit 8: an expired record (>12h) must not keep its
+      // original observedAt, or corroboration can never succeed
+      // again and the candidate wedges forever. Expired means
+      // this run is a fresh first observation.
       observedAt: priorQuarantine
+          && nowSec - priorQuarantine.observedAt <= 12 * 3600
           && corroboratesShape(priorQuarantine, existing, next)
         ? priorQuarantine.observedAt
         : nowSec,

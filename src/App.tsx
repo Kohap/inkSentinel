@@ -115,6 +115,16 @@ function safeHttpUrl(raw: string): string | null {
   } catch { return null; }
 }
 
+// Reaudit 8: a button labelled X / Telegram must not point at an
+// arbitrary self-reported host. https only, exact host allowlist.
+function safeSocialUrl(raw: string, hosts: string[]): string | null {
+  const href = safeHttpUrl(raw);
+  if (!href) return null;
+  const url = new URL(href);
+  return url.protocol === "https:" && hosts.includes(url.hostname)
+    ? href : null;
+}
+
 function shortAddr(a: string): string {
   return a.length > 12 ? `${a.slice(0, 6)}…${a.slice(-4)}` : a;
 }
@@ -961,8 +971,8 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
                   <a href={`https://explorer.inkonchain.com/address/${launch.address}`} target="_blank" rel="noreferrer" className={btnOutline}>
                     Ink explorer <ExternalLink className="h-4 w-4" aria-hidden />
                   </a>
-                  {d.twitter && safeHttpUrl(d.twitter.startsWith("http") ? d.twitter : `https://x.com/${d.twitter.replace(/^@/, "")}`) && (
-                    <a href={safeHttpUrl(d.twitter.startsWith("http") ? d.twitter : `https://x.com/${d.twitter.replace(/^@/, "")}`) ?? "#"}
+                  {d.twitter && safeSocialUrl(d.twitter.startsWith("http") ? d.twitter : `https://x.com/${d.twitter.replace(/^@/, "")}`, ["x.com", "www.x.com", "twitter.com", "www.twitter.com"]) && (
+                    <a href={safeSocialUrl(d.twitter.startsWith("http") ? d.twitter : `https://x.com/${d.twitter.replace(/^@/, "")}`, ["x.com", "www.x.com", "twitter.com", "www.twitter.com"]) ?? "#"}
                       target="_blank" rel="noreferrer" className={btnOutline}>
                       X / Twitter <ExternalLink className="h-4 w-4" aria-hidden />
                     </a>
@@ -972,8 +982,8 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
                       Website <ExternalLink className="h-4 w-4" aria-hidden />
                     </a>
                   )}
-                  {d.telegram && safeHttpUrl(d.telegram) && (
-                    <a href={safeHttpUrl(d.telegram) ?? "#"} target="_blank" rel="noreferrer" className={btnOutline}>
+                  {d.telegram && safeSocialUrl(d.telegram, ["t.me", "www.t.me", "telegram.me", "www.telegram.me"]) && (
+                    <a href={safeSocialUrl(d.telegram, ["t.me", "www.t.me", "telegram.me", "www.telegram.me"]) ?? "#"} target="_blank" rel="noreferrer" className={btnOutline}>
                       Telegram <ExternalLink className="h-4 w-4" aria-hidden />
                     </a>
                   )}
@@ -1125,7 +1135,7 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
               </div>
               )}
               {tab === "overview" && (
-              <div role="tabpanel" aria-labelledby="detail-tab-overview" className="detail-panel">
+              <div className="detail-panel">
               <SheetSection title="Depth comparison">
                 <ExitEstimateView launch={launch} />
               </SheetSection>
@@ -2360,10 +2370,15 @@ export function App() {
   // (48h stabilization); scheduled refresh publishes every
   // 30 minutes and /status shows freshness honestly.
   const refresh = useMutation({
-    mutationFn: async () => { invalidate(); },
+    // Reaudit 8: await the board refetch before claiming the
+    // latest snapshot is showing; a failed refetch must say so.
+    mutationFn: async () => {
+      await queryClient.refetchQueries(
+        { queryKey: ["board"] }, { throwOnError: true });
+      invalidate();
+    },
     onSuccess: () => showToast("Showing the latest published snapshot. Refresh runs every 30 minutes; see /status."),
-    onError: () => showToast("Refresh failed."),
-    onSettled: invalidate,
+    onError: () => showToast("Refresh failed. Showing the last loaded snapshot."),
   });
   // Per-address in-flight guard: a double-tap on a star must not fire
   // two toggles computed from the same stale watched value.
@@ -2559,7 +2574,7 @@ export function App() {
           {route.page === "monitor" && (<LazyBoundary><Suspense fallback={<LazyFallback label="Loading monitor…" />}><RadarPage onOpen={openLaunch} /></Suspense></LazyBoundary>)}
           {route.page === "alerts" && (
             <LazyBoundary><Suspense fallback={<LazyFallback label="Loading alerts…" />}>
-              <AlertsPage onOpen={openLaunch} onScan={() => go("scanner")} onToast={showToast} />
+              <AlertsPage key={viewerId ?? "guest"} onOpen={openLaunch} onScan={() => go("scanner")} onToast={showToast} />
             </Suspense></LazyBoundary>
           )}
           {route.page === "notfound" && (
@@ -2597,7 +2612,7 @@ export function App() {
                   ) : null}
                   <span className="pv-stamp-right">
                     <button type="button" onClick={() => refresh.mutate()} disabled={refresh.isPending}
-                      aria-label="Refresh launches from Hookit">
+                      aria-label="Reload the latest published snapshot">
                       <RefreshCw className={`h-3.5 w-3.5 ${refresh.isPending ? "animate-spin" : ""}`} aria-hidden />
                       {refresh.isPending ? "Refreshing…" : "Refresh"}
                     </button>
@@ -2614,11 +2629,11 @@ export function App() {
                   <div className="pv-views" role="group" aria-label="Show launches">
                     <button type="button" className="pv-viewbtn" aria-pressed={route.view === "all"}
                       onClick={() => pickView("all")}>
-                      All launches {stats && <small>{stats.pools.toLocaleString()}</small>}
+                      All launches {stats?.fetchedAt ? <small>{stats.pools.toLocaleString()}</small> : null}
                     </button>
                     <button type="button" className="pv-viewbtn" aria-pressed={route.view === "new"}
                       onClick={() => pickView("new")}>
-                      New in 24h {stats && <small>{stats.new24h.toLocaleString()}</small>}
+                      New in 24h {stats?.fetchedAt ? <small>{stats.new24h.toLocaleString()}</small> : null}
                     </button>
                     {hasAccount && (
                       <button type="button" className="pv-viewbtn" aria-pressed={route.view === "watchlist"}
@@ -2720,6 +2735,11 @@ export function App() {
                     <p className="py-3 text-center text-sm text-[var(--dim)]">Loading launches…</p>
                   </div>
                 )}
+                {board.error && data && (
+                  <p role="status" className="px-4 py-3 text-sm text-[var(--amber)]">
+                    Refresh failed. Showing the last loaded snapshot.
+                  </p>
+                )}
                 {board.error && !data && (
                   <div className="px-4 py-12 text-center">
                     <OctagonAlert className="mx-auto h-6 w-6 text-[var(--red)]" aria-hidden />
@@ -2805,14 +2825,14 @@ export function App() {
                         </div>
                       ))}
                     </section>
-                    {stats && (
+                    {stats?.fetchedAt ? (
                       <p className="font-mono text-xs text-[var(--dim)]">
                         Coverage {stats.coverageCounts.complete.toLocaleString()} complete /{" "}
                         {stats.coverageCounts.partial.toLocaleString()} partial /{" "}
                         {stats.coverageCounts.insufficient.toLocaleString()} insufficient
                         {stats.ethUsd != null ? ` · ETH ${usd(stats.ethUsd)}` : ""}
                       </p>
-                    )}
+                    ) : null}
                     <div className="grid items-start gap-6 lg:grid-cols-2">
                       <Panel>
                         <PanelHeader title="Risk distribution"
@@ -2839,7 +2859,7 @@ export function App() {
                                 {BAND_LABEL[b]}
                                 <span className="font-mono text-[11px] text-[var(--faint)]">{BAND_RANGE[b]}</span>
                                 <span className="ml-auto font-mono text-xs text-[var(--faint)]">
-                                  {stats ? stats.bandCounts[b].toLocaleString() : "-"}
+                                  {stats?.fetchedAt ? stats.bandCounts[b].toLocaleString() : "-"}
                                 </span>
                               </button>
                             ))}

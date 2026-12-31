@@ -81,6 +81,12 @@ export function useLaunchSync(): LaunchSync & { serverNow: number | null } {
     };
     void pull();
     const minute = window.setInterval(() => void pull(true), 60_000);
+    // Reaudit 8: rerender every 30s in every state so the
+    // 5-minute stale-sample cutoff actually fires while pulls
+    // keep failing or the tab is offline. Without this tick a
+    // ready record kept live gates open indefinitely offline.
+    const staleTick = window.setInterval(
+      () => setTick((t) => t + 1), 30_000);
     // Tick each second only while a countdown is actually counting;
     // pending/delayed/paused/live placements must not rerender forever.
     const counting = (sync.config.state === "scheduled" || sync.config.state === "delayed")
@@ -95,6 +101,7 @@ export function useLaunchSync(): LaunchSync & { serverNow: number | null } {
     return () => {
       alive = false;
       window.clearInterval(minute);
+      window.clearInterval(staleTick);
       if (second !== undefined) window.clearInterval(second);
       document.removeEventListener("visibilitychange", wake);
       window.removeEventListener("focus", wake);

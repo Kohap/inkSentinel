@@ -552,7 +552,11 @@ async function main(): Promise<void> {
       { headers: restHeaders(env) },
     ) as Record<string, unknown>[];
     const oldestBucket = Number(oldest[0]?.hour_bucket ?? cutoff);
-    for (let hi = cutoff; hi > oldestBucket; hi -= 24) {
+    // Cap windows per run (reaudit 8): a poison ancient bucket
+    // must not turn retention into thousands of sequential
+    // deletes after publish. Remainder goes next run.
+    let windows = 0;
+    for (let hi = cutoff; hi > oldestBucket && windows < 31; hi -= 24, windows++) {
       await fetchJson(
         `${env.url}/rest/v1/launch_snapshots?hour_bucket=gte.${hi - 24}&hour_bucket=lt.${hi}`,
         { method: "DELETE", headers: { ...restHeaders(env), prefer: "return=minimal" } },
