@@ -194,12 +194,20 @@ export function assertPublishGuards(
   next: { uniqueCount: number; volume24h: number; trades24h: number; insufficient: number },
   nowSec: number,
 ): void {
-  if (existing.count > 0 && next.uniqueCount < existing.count * 0.9) {
+  const prevAgeSec = existing.fetchedAt > 0 ? nowSec - existing.fetchedAt : Infinity;
+  // Age escapes (reaudit6): shrink/coverage guards had none, so one
+  // legit feed change (delistings, evidence source change) wedged
+  // refresh forever behind an ever-older snapshot. A snapshot a day
+  // old is worse than a shrunk-but-validated feed (validateFeed
+  // already requires most rows valid); coverage escapes at the same
+  // 6h age as the activity guard. The 50% floor still refuses a
+  // truncated feed at any age.
+  if (existing.count > 0 && next.uniqueCount < existing.count * 0.9
+      && (prevAgeSec < 24 * 3600 || next.uniqueCount < existing.count * 0.5)) {
     throw new Error(
       `Hookit feed shrank from ${existing.count} to ${next.uniqueCount} launches; keeping the previous snapshot.`,
     );
   }
-  const prevAgeSec = existing.fetchedAt > 0 ? nowSec - existing.fetchedAt : Infinity;
   if (existing.count > 0 && prevAgeSec < 6 * 3600
       && activityCollapse(
         { volume24h: existing.volume24h, trades24h: existing.trades24h },
@@ -209,7 +217,7 @@ export function assertPublishGuards(
       "Hookit feed activity collapsed versus the previous snapshot (possible upstream reset); keeping the previous snapshot.",
     );
   }
-  if (existing.count > 0 && next.uniqueCount > 0
+  if (existing.count > 0 && next.uniqueCount > 0 && prevAgeSec < 6 * 3600
       && next.insufficient / next.uniqueCount
         > existing.insufficient / existing.count + 0.1) {
     throw new Error("Critical evidence coverage fell unexpectedly. Previous snapshot retained.");
@@ -237,6 +245,25 @@ function cappedJson(value: unknown, fallback: unknown): unknown {
  * guard actually judges (liquidity/market/activity/coverage), so
  * the wider window costs less than the old select=* 48h fetch.
  */
+/**
+ * The exact bucket set historyQuery covers, ascending: 48 dense
+ * buckets before `bucket`, plus anchors every 6 buckets from
+ * bucket-54 back to bucket-330. Refresh reads these one bucket at
+ * a time (see selectHistory in refresh.ts): a single or-filtered
+ * select over all of them re-sorts ~400k rows for every 1000-row
+ * page (no (hour_bucket, address) index), which timed out on the
+ * nano instance from 2026-12-30 16:07 UTC and stalled the board.
+ */
+export function historyBuckets(bucket: number): number[] {
+  const buckets: number[] = [];
+  for (let b = bucket - 48; b < bucket; b++) buckets.push(b);
+  for (let b = bucket - 54; b >= bucket - 330; b -= 6) buckets.push(b);
+  return [...new Set(buckets)].sort((a, b) => a - b);
+}
+
+export const HISTORY_COLS =
+  "address,hour_bucket,captured_at,market_cap,liquidity,volume24h,trades24h,coverage";
+
 export function historyQuery(bucket: number): string {
   const anchors: number[] = [];
   for (let b = bucket - 54; b >= bucket - 330; b -= 6) anchors.push(b);

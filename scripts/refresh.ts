@@ -13,8 +13,8 @@
 import { readFileSync } from "node:fs";
 import { hourBucket, type SnapshotPoint } from "../shared/monitor";
 import {
-  assertPublishGuards, buildPublishPayload, historyQuery, validateFeed,
-  type ExistingBoard,
+  assertPublishGuards, buildPublishPayload, HISTORY_COLS, historyBuckets,
+  validateFeed, type ExistingBoard,
 } from "./refresh-lib";
 
 const LAUNCHES_URL = "https://www.hookit.fun/api/launches";
@@ -202,6 +202,47 @@ export async function selectAll(
   return rows;
 }
 
+/**
+ * History read, one hour bucket at a time. The previous single
+ * or-filtered select spanned ~95 buckets / 400k+ rows; with only a
+ * (hour_bucket) index and order by hour_bucket,address, Postgres
+ * re-sorted the whole matched set for every 1000-row page, and
+ * 8-way parallel pages multiplied that on a nano instance. It
+ * worked until the table grew, then every run from 2026-12-30
+ * 16:07 UTC failed before publish and the board stalled ~3.5h
+ * (dispatch was fine; the step itself failed). Per bucket, each
+ * page query filters one bucket via the bucket index and sorts
+ * only that bucket's ~5k rows. Same bucket set, same columns,
+ * same ascending order as the old historyQuery.
+ */
+export async function selectHistory(
+  env: SupabaseEnv, bucket: number,
+): Promise<Record<string, unknown>[]> {
+  const buckets = historyBuckets(bucket);
+  const byBucket = new Map<number, Record<string, unknown>[]>();
+  let next = 0;
+  const worker = async () => {
+    while (next < buckets.length) {
+      const b = buckets[next++]!;
+      byBucket.set(b, await selectAll(
+        env, "launch_snapshots",
+        `select=${HISTORY_COLS}&hour_bucket=eq.${b}&order=address.asc`,
+        100_000,
+      ));
+    }
+  };
+  // 4 buckets in flight; pages within a bucket already fan out.
+  await Promise.all(Array.from({ length: 4 }, worker));
+  const rows: Record<string, unknown>[] = [];
+  for (const b of buckets) rows.push(...(byBucket.get(b) ?? []));
+  if (rows.length > MAX_SELECT_ROWS) {
+    throw new Error(
+      `selectHistory collected ${rows.length} rows, over the ${MAX_SELECT_ROWS} bound; refusing unbounded scan`,
+    );
+  }
+  return rows;
+}
+
 function toPoint(r: Record<string, unknown>): SnapshotPoint {
   return {
     address: String(r.address),
@@ -251,10 +292,16 @@ async function main(): Promise<void> {
       selectAll(env, "launches", "select=volume24h,trades24h,coverage&order=address.asc"),
       selectAll(env, "meta", "select=key,value&order=key.asc"),
       // Dense 48h + sparse anchors to the retention edge, slim
-      // guard columns (see historyQuery): an unaccepted inflated
-      // level must not become verified by history-window expiry.
-      selectAll(env, "launch_snapshots", historyQuery(bucket)),
+      // guard columns, read per bucket (see selectHistory): an
+      // unaccepted inflated level must not become verified by
+      // history-window expiry.
+      selectHistory(env, bucket),
     ]);
+    console.log(JSON.stringify({
+      stage: "reads-done", boardRows: boardRows.length,
+      historyRows: historyRows.length,
+      elapsedSec: Math.floor(Date.now() / 1000) - nowSec,
+    }));
     const meta = new Map(metaRows.map((r) => [String(r.key), String(r.value)]));
     existing = {
       count: boardRows.length,
@@ -363,7 +410,18 @@ async function main(): Promise<void> {
 // Only run when executed directly, so tests can import selectAll.
 if (import.meta.main) {
   main().catch((error) => {
-    console.error(error instanceof Error ? error.message : String(error));
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(message);
+    // Surface the failure reason as a workflow annotation: run logs
+    // need admin rights, annotations are readable via the public
+    // API, and a stale board with no visible cause cost hours on
+    // 2026-12-30. Strip the service key if it ever appears, cap
+    // length, and escape workflow-command metacharacters.
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY ?? "";
+    const safe = (key ? message.split(key).join("[redacted]") : message)
+      .slice(0, 400).replace(/%/g, "%25").replace(/\r/g, "%0D")
+      .replace(/\n/g, "%0A");
+    console.log(`::error title=refresh failed::${safe}`);
     process.exit(1);
   });
 }
