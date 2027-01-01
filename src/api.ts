@@ -61,6 +61,7 @@ async function callAction(
     if (signal.aborted) onAbort();
     else signal.addEventListener("abort", onAbort, { once: true });
   }
+  let data: { result?: unknown; error?: string } | null;
   try {
     res = await fetch("./actions", {
       method: "POST",
@@ -71,6 +72,16 @@ async function callAction(
         args: token ? { ...args, sessionToken: token } : args,
       }),
     });
+    // The timeout covers the body read too (reaudit 12): clearing
+    // the timer when headers arrived let a stalled body hang the
+    // action forever, past the ceiling this exists to enforce.
+    data = await res.json().catch((err: unknown) => {
+      if (err instanceof DOMException
+        && (err.name === "TimeoutError" || err.name === "AbortError")) {
+        throw err;
+      }
+      return null;
+    }) as { result?: unknown; error?: string } | null;
   } catch (err) {
     if (err instanceof DOMException
       && (err.name === "TimeoutError" || err.name === "AbortError")) {
@@ -81,9 +92,6 @@ async function callAction(
     window.clearTimeout(timer);
     signal?.removeEventListener("abort", onAbort);
   }
-  const data = (await res.json().catch(() => null)) as
-    | { result?: unknown; error?: string }
-    | null;
   if (!res.ok || !data || typeof data !== "object" || "error" in data) {
     throw new Error(
       data && typeof data.error === "string" && data.error

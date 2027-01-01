@@ -83,7 +83,9 @@ describe("backend hardening", () => {
   });
   test("wallet link verifies consumed challenge and resolves races", () => {
     expect(handlers).toContain("JSON.parse(String(consumed[0]!.value))");
-    expect(handlers).toContain("theirAt < linkedAtMs");
+    // Reaudit 12: first writer wins; any other verified holder
+    // after the write removes this link (no timestamp race).
+    expect(handlers).toContain("ANY other verified holder");
   });
   test("secret-bearing fetches refuse redirects", () => {
     const supabase = read("functions/_lib/supabase.ts");

@@ -1606,7 +1606,15 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
         </div>
         <Panel>
           <PanelHeader title={top ? `Reported settings: $${top.ticker}` : "Reported settings"}
-            description={top ? `${top.name} · ${shortAddr(top.address)} · as reported in the latest snapshot.` : "Launch data unavailable."} />
+            description={top ? `${top.name} · ${shortAddr(top.address)} · as reported in the latest snapshot.`
+              : loading ? "Loading launch data…"
+              : error ? "Launch data unavailable."
+              : "No launch data yet."} />
+          {!top && loading ? (
+            <p role="status" className="px-5 pb-5 pt-3 text-sm text-[var(--dim)]">
+              Loading reported settings…
+            </p>
+          ) : (
           <div className="flex flex-wrap gap-2 px-5 pb-5 pt-3">
             {HOOK_LABELS.map(([key, label]) => {
               const on = Boolean(top?.hooks[key]);
@@ -1621,6 +1629,7 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
               );
             })}
           </div>
+          )}
           {top && (
             <p className="border-t border-[var(--border)] px-5 py-4 text-sm text-[var(--dim)]">
               {HOOK_LABELS.filter(([key]) => top.hooks[key]).length} reported modules on

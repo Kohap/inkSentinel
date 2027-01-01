@@ -17,7 +17,7 @@ export interface Env {
   TOKEN_ADMIN_USER_IDS?: string;
   /** Alert outbox host switch; only exact "true" enables. Default OFF. */
   ALERT_OUTBOX_ENABLED?: string;
-  /** Pro kill switch; exact "true" pauses Pro regardless of gate. */
+  /** Pro kill switch; "true" (any case, trimmed) pauses Pro. */
   INKSENTINEL_PRO_PAUSED?: string;
   /** Owner approvals for opening burns / monthly fallback /
    *  changing the official contract via launch admin. Exact
@@ -154,18 +154,34 @@ export class Db {
     const firstPage = await this.selectPage<T>(
       table, `${query}&limit=1000&offset=0`);
     const first = firstPage.rows;
-    if (first.length < 1000) return first;
     const total = firstPage.total;
-    if (!Number.isFinite(total) || total > MAX_PAGES * 1000)
+    // Truncation validation (reaudit 12, mirroring the refresh
+    // job's expectPage): a short first page beside a larger exact
+    // total, a short later page, or a collected count that does
+    // not match the total is a truncated scan, never a result.
+    if (!Number.isInteger(total) || total < 0
+        || total > MAX_PAGES * 1000)
       throw new Error("Database request failed.");
+    if (first.length < 1000) {
+      if (first.length !== total)
+        throw new Error("Database request failed.");
+      return first;
+    }
     const offsets: number[] = [];
     for (let o = 1000; o < total; o += 1000) offsets.push(o);
     const rows: T[] = [...first];
     for (let i = 0; i < offsets.length; i += 8) {
-      const pages = await Promise.all(
-        offsets.slice(i, i + 8).map((o) => pageAt(o)));
-      for (const page of pages) rows.push(...page);
+      const batch = offsets.slice(i, i + 8);
+      const pages = await Promise.all(batch.map((o) => pageAt(o)));
+      pages.forEach((page, j) => {
+        const expected = Math.min(1000, total - batch[j]!);
+        if (!Array.isArray(page) || page.length !== expected)
+          throw new Error("Database request failed.");
+        rows.push(...page);
+      });
     }
+    if (rows.length !== total)
+      throw new Error("Database request failed.");
     return rows;
   }
 
@@ -199,9 +215,17 @@ export class Db {
     if (!res?.ok || !Array.isArray(data)) {
       throw new Error("Database request failed.");
     }
+    // count=exact was requested, so a missing or malformed
+    // Content-Range total means the count is unknown. Falling
+    // back to the page length silently truncated every caller
+    // that trusted the total (reaudit 12); fail instead.
     const range = res.headers.get("content-range") ?? "";
-    const total = Number(range.split("/")[1] ?? data.length);
-    return { rows: data, total: Number.isFinite(total) ? total : data.length };
+    const totalText = range.split("/")[1] ?? "";
+    const total = /^\d+$/.test(totalText) ? Number(totalText) : NaN;
+    if (!Number.isInteger(total) || total < data.length) {
+      throw new Error("Database request failed.");
+    }
+    return { rows: data, total };
   }
 
   async insert<T = Record<string, unknown>>(
@@ -260,20 +284,24 @@ export class Db {
   async rpc<T = unknown>(fn: string, args: Record<string, unknown> = {}): Promise<T> {
     const readRpc = fn === "board_stats" || fn === "health_summary";
     if (readRpc) {
-      const hit = readRpcCache.get(fn);
-      if (hit && Date.now() - hit.at < 30_000) return hit.value as T;
-    }
-    if (readRpc) {
-      const pending = readRpcInflight.get(fn);
-      if (pending) return pending as Promise<T>;
+      // Key by origin, function and arguments, and clone in and
+      // out: callers mutate returned stats, and a shared cached
+      // object let one request corrupt the next (reaudit 12).
+      const key = `${this.#base}:${fn}:${JSON.stringify(args)}`;
+      const hit = readRpcCache.get(key);
+      if (hit && Date.now() - hit.at < 30_000)
+        return structuredClone(hit.value) as T;
+      const pending = readRpcInflight.get(key);
+      if (pending)
+        return pending.then((v) => structuredClone(v)) as Promise<T>;
       const promise = this.request(`/rest/v1/rpc/${fn}`, {
         method: "POST", body: JSON.stringify(args),
       }, true).then((value) => {
-        readRpcCache.set(fn, { at: Date.now(), value });
+        readRpcCache.set(key, { at: Date.now(), value: structuredClone(value) });
         return value;
-      }).finally(() => readRpcInflight.delete(fn));
-      readRpcInflight.set(fn, promise);
-      return promise as Promise<T>;
+      }).finally(() => readRpcInflight.delete(key));
+      readRpcInflight.set(key, promise);
+      return promise.then((v) => structuredClone(v)) as Promise<T>;
     }
     return await this.request(`/rest/v1/rpc/${fn}`, {
       method: "POST", body: JSON.stringify(args),

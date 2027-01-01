@@ -529,6 +529,11 @@ function ProWorkspacePanel({ unit, reloadKey = 0 }: { unit: string; reloadKey?: 
   const [data, setData] = useState<any>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(false);
+  // Load generation (reaudit 12): a slow load that started before
+  // a mutation must not land afterwards and overwrite the
+  // mutation result with pre-edit workspace state.
+  const loadSeq = useRef(0);
   const [presetName, setPresetName] = useState("");
   const [signal, setSignal] = useState("warnings");
   const [minRisk, setMinRisk] = useState(60);
@@ -541,14 +546,26 @@ function ProWorkspacePanel({ unit, reloadKey = 0 }: { unit: string; reloadKey?: 
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const signedIn = !!getSessionToken();
   const load = async () => {
-    try { setData(await api.getProWorkspace()); setError(""); }
-    catch (e) { setError(e instanceof Error ? e.message : "Pro workspace unavailable."); }
+    const seq = ++loadSeq.current;
+    setLoading(true);
+    try {
+      const next = await api.getProWorkspace();
+      if (seq !== loadSeq.current) return; // superseded by a mutation or newer load
+      setData(next); setError("");
+    } catch (e) {
+      if (seq !== loadSeq.current) return;
+      setError(e instanceof Error ? e.message : "Pro workspace unavailable.");
+    } finally {
+      if (seq === loadSeq.current) setLoading(false);
+    }
   };
   // Reload after wallet link/unlink too (reaudit 9): the panel
   // otherwise kept pre-link state until a page reload.
   useEffect(() => { if (signedIn) void load(); }, [signedIn, reloadKey]);
   const mutate = async (op: Record<string, unknown>) => {
-    if (busy) return;
+    if (busy || loading) return;
+    // Invalidate any in-flight load before editing.
+    loadSeq.current++;
     setBusy(true);
     try {
       const r = await api.mutateProWorkspace({ op });
@@ -606,8 +623,8 @@ function ProWorkspacePanel({ unit, reloadKey = 0 }: { unit: string; reloadKey?: 
           <ul>{ws.presets.map((p: any) => (
             <li key={p.id}>{p.name} · {p.signal} · risk ≥ {p.minRisk}{" "}
               <button type="button" className="tp-btn" onClick={() => restore(p)}>Restore</button>{" "}
-              {active && <button type="button" className="tp-btn" disabled={busy} onClick={() => rename("preset", p.id, p.name)}>Rename</button>}{" "}
-              <button type="button" className="tp-btn" disabled={busy} onClick={() => {
+              {active && <button type="button" className="tp-btn" disabled={busy || loading} onClick={() => rename("preset", p.id, p.name)}>Rename</button>}{" "}
+              <button type="button" className="tp-btn" disabled={busy || loading} onClick={() => {
                 const key = "preset:" + p.id;
                 if (confirmDelete !== key) { setConfirmDelete(key); return; }
                 setConfirmDelete(null); void mutate({ kind: "preset.delete", id: p.id });
@@ -619,13 +636,13 @@ function ProWorkspacePanel({ unit, reloadKey = 0 }: { unit: string; reloadKey?: 
               {["all", "launches", "warnings", "critical", "reduced"].map((x) => <option key={x} value={x}>{x}</option>)}
             </select>
             <input aria-label="Minimum risk" type="number" min={0} max={100} value={minRisk} onChange={(e) => setMinRisk(Number(e.target.value))} />
-            <button type="button" className="tp-btn tp-btn-primary" disabled={busy}
+            <button type="button" className="tp-btn tp-btn-primary" disabled={busy || loading}
               onClick={() => void mutate({ kind: "preset.create", name: presetName, signal, minRisk })}>Save preset</button>
           </div>}
           <h4>Compound alerts · In-app · hourly</h4>
           <ul>{ws.alerts.map((a: any) => (
             <li key={a.id}>{a.name} · {a.contract.slice(0, 6)}…{a.contract.slice(-4)} · liquidity drop ≥ {a.dropPct}% AND risk ≥ {a.scoreAtLeast}{" "}
-              <button type="button" className="tp-btn" disabled={busy} onClick={() => {
+              <button type="button" className="tp-btn" disabled={busy || loading} onClick={() => {
                 const key = "alert:" + a.id;
                 if (confirmDelete !== key) { setConfirmDelete(key); return; }
                 setConfirmDelete(null); void mutate({ kind: "alert.delete", id: a.id });
@@ -638,32 +655,32 @@ function ProWorkspacePanel({ unit, reloadKey = 0 }: { unit: string; reloadKey?: 
             <input aria-label="Contract" placeholder="0x contract" value={alertContract} onChange={(e) => setAlertContract(e.target.value)} />
             <input aria-label="Liquidity drop percent" type="number" min={1} max={100} value={dropPct} onChange={(e) => setDropPct(Number(e.target.value))} />
             <input aria-label="Risk floor" type="number" min={0} max={100} value={scoreAtLeast} onChange={(e) => setScoreAtLeast(Number(e.target.value))} />
-            <button type="button" className="tp-btn tp-btn-primary" disabled={busy}
+            <button type="button" className="tp-btn tp-btn-primary" disabled={busy || loading}
               onClick={() => void mutate({ kind: "alert.create", name: alertName, contract: alertContract, dropPct, scoreAtLeast })}>Save alert</button>
           </div>}
           <h4>Extra watchlists</h4>
           <ul>{ws.lists.map((l: any) => (
             <li key={l.id}>{l.name} · {l.members.length} tokens{" "}
-              {active && <button type="button" className="tp-btn" disabled={busy} onClick={() => rename("list", l.id, l.name)}>Rename</button>}{" "}
-              <button type="button" className="tp-btn" disabled={busy} onClick={() => {
+              {active && <button type="button" className="tp-btn" disabled={busy || loading} onClick={() => rename("list", l.id, l.name)}>Rename</button>}{" "}
+              <button type="button" className="tp-btn" disabled={busy || loading} onClick={() => {
                 const key = "list:" + l.id;
                 if (confirmDelete !== key) { setConfirmDelete(key); return; }
                 setConfirmDelete(null); void mutate({ kind: "list.delete", id: l.id });
               }}>{confirmDelete === "list:" + l.id ? "Confirm delete" : "Delete"}</button>
               <ul>{l.members.map((m: string) => (
                 <li key={m}>{m.slice(0, 6)}…{m.slice(-4)}{" "}
-                  <button type="button" className="tp-btn" disabled={busy} onClick={() => void mutate({ kind: "list.remove", id: l.id, contract: m })}>Remove</button>
+                  <button type="button" className="tp-btn" disabled={busy || loading} onClick={() => void mutate({ kind: "list.remove", id: l.id, contract: m })}>Remove</button>
                 </li>))}</ul>
               {active && <span className="tp-checker-row">
                 <input aria-label={`Add contract to ${l.name}`} placeholder="0x contract"
                   value={member[l.id] ?? ""} onChange={(e) => setMember({ ...member, [l.id]: e.target.value })} />
-                <button type="button" className="tp-btn" disabled={busy}
+                <button type="button" className="tp-btn" disabled={busy || loading}
                   onClick={() => void mutate({ kind: "list.add", id: l.id, contract: member[l.id] ?? "" })}>Add</button>
               </span>}
             </li>))}</ul>
           {active && <div className="tp-checker-row">
             <input aria-label="Watchlist name" placeholder="Watchlist name" value={listName} onChange={(e) => setListName(e.target.value)} />
-            <button type="button" className="tp-btn tp-btn-primary" disabled={busy}
+            <button type="button" className="tp-btn tp-btn-primary" disabled={busy || loading}
               onClick={() => void mutate({ kind: "list.create", name: listName })}>Create list</button>
           </div>}
         </>

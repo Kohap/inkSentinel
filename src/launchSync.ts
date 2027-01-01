@@ -155,6 +155,10 @@ export function acceptPublicationRevision(
   // own interval happened to refetch.
   const prevFetched = Number.isFinite(prev.fetchedAt) ? prev.fetchedAt! : 0;
   const nextFetched = Number.isFinite(next.fetchedAt) ? next.fetchedAt! : 0;
+  // Older same-capture response (reaudit 12): a different revision
+  // string does not make a stale fetchedAt newer. Without this, an
+  // out-of-order reply could roll the board back to pre-meta stats.
+  if (nextFetched < prevFetched) return false;
   if (nextFetched > prevFetched) return true;
   if (nextFetched >= prevFetched && next.scoringVersion && prev.scoringVersion
       && next.scoringVersion !== prev.scoringVersion) return true;
@@ -166,6 +170,14 @@ let knownRevision: PublicationRevision | null = null;
 let revisionSeq = 0;
 let revisionInflight: Promise<void> | null = null;
 let lastRevisionCheckMs = 0;
+// Callers that arrive while a check is in flight (reaudit 12):
+// returning the shared promise dropped their loaded/onChange, so
+// a surface that mounted mid-check could stay on the old board.
+// Every caller subscribes and is evaluated against the response.
+let revisionSubscribers: {
+  onChange: (next: PublicationRevision) => void;
+  loaded: PublicationRevision | null;
+}[] = [];
 
 export function checkPublicationRevision(
   onChange: (next: PublicationRevision) => void,
@@ -173,10 +185,14 @@ export function checkPublicationRevision(
   loaded: PublicationRevision | null = null,
 ): Promise<void> {
   const now = Date.now();
-  if (revisionInflight) return revisionInflight;
+  if (revisionInflight) {
+    revisionSubscribers.push({ onChange, loaded });
+    return revisionInflight;
+  }
   if (!force && now - lastRevisionCheckMs < 10_000) return Promise.resolve();
   lastRevisionCheckMs = now;
   const seq = ++revisionSeq;
+  revisionSubscribers = [{ onChange, loaded }];
   revisionInflight = api.getPublicationRevision()
     .then((res) => {
       if (seq !== revisionSeq) return; // superseded check: ignore
@@ -192,12 +208,17 @@ export function checkPublicationRevision(
       // actually loaded; that also retries on later polls while a
       // surface is still behind (e.g. its refetch failed), instead
       // of treating the recorded revision as converged.
-      const behindLoaded = loaded != null
-        && acceptPublicationRevision(loaded, next);
-      if (behindLoaded || (!first && accepted)) onChange(next);
+      for (const { onChange, loaded } of revisionSubscribers) {
+        const behindLoaded = loaded != null
+          && acceptPublicationRevision(loaded, next);
+        if (behindLoaded || (!first && accepted)) onChange(next);
+      }
     })
     .catch(() => { /* keep last good publication; next check retries */ })
-    .finally(() => { revisionInflight = null; });
+    .finally(() => {
+      revisionInflight = null;
+      revisionSubscribers = [];
+    });
   return revisionInflight;
 }
 

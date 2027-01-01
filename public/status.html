@@ -12,15 +12,20 @@
 <meta property="og:url" content="https://inksentinel.xyz/status">
 <meta property="og:image" content="https://inksentinel.xyz/og.png">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
+<meta name="color-scheme" content="light dark">
+<script src="/theme-init.js"></script>
 <style>
-body{font-family:system-ui,sans-serif;background:#0b0b10;color:#f2f0fa;margin:0;padding:2rem 1rem}
+:root{--bg:#ffffff;--fg:#171221;--card:#f7f5fc;--border:#ddd5f2;--dim:#5c5570;--link:#5b00ff}
+:root[data-theme="dark"]{--bg:#0b0b10;--fg:#f2f0fa;--card:#12121a;--border:#2c2c3a;--dim:#a49fc0;--link:#b79cff}
+@media (prefers-color-scheme: dark){:root:not([data-theme]){--bg:#0b0b10;--fg:#f2f0fa;--card:#12121a;--border:#2c2c3a;--dim:#a49fc0;--link:#b79cff}}
+body{font-family:system-ui,sans-serif;background:var(--bg);color:var(--fg);margin:0;padding:2rem 1rem}
 main{max-width:44rem;margin:0 auto}
-h1{font-size:1.6rem} a{color:#b79cff}
-.card{border:1px solid #2c2c3a;border-radius:12px;padding:1rem 1.25rem;margin:1rem 0;background:#12121a}
+h1{font-size:1.6rem} a{color:var(--link)}
+.card{border:1px solid var(--border);border-radius:12px;padding:1rem 1.25rem;margin:1rem 0;background:var(--card)}
 .state{font-size:1.25rem;font-weight:700;text-transform:capitalize}
 dl{display:grid;grid-template-columns:auto 1fr;gap:.4rem 1rem}
-dt{color:#a49fc0} dd{margin:0}
-.note{color:#a49fc0;font-size:.9rem}
+dt{color:var(--dim)} dd{margin:0}
+.note{color:var(--dim);font-size:.9rem}
 </style>
 </head>
 <body>

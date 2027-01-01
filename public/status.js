@@ -1,6 +1,7 @@
 // Public status page loader. Renders only the safe fields the
 // getPublicStatus action returns; textContent everywhere, no HTML
-// injection surface.
+// injection surface. Polls every 60 seconds while visible
+// (reaudit 12) so an open status tab cannot show hour-old state.
 (function () {
   function set(id, value) {
     var el = document.getElementById(id);
@@ -13,6 +14,19 @@
     if (sec < 3600) return Math.floor(sec / 60) + " minutes";
     return Math.floor(sec / 3600) + " h " + Math.floor((sec % 3600) / 60) + " min";
   }
+  function fmtTime(iso) {
+    if (!iso) return "Unknown";
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return "Unknown";
+    try {
+      return d.toLocaleString(undefined, {
+        dateStyle: "medium", timeStyle: "medium",
+      });
+    } catch (e) {
+      return d.toLocaleString();
+    }
+  }
+  function load() {
   // AbortSignal.timeout is missing on older Safari; fall back to
   // AbortController + setTimeout so the page never sticks on
   // "Checking" (reaudit 9).
@@ -33,9 +47,9 @@
     var r = body && body.result;
     if (!r || !r.services) throw new Error("no result");
     set("state", r.state);
-    set("last", r.lastSuccessAt);
+    set("last", fmtTime(r.lastSuccessAt));
     set("age", age(r.snapshotAgeSec));
-    set("next", r.nextExpectedRefreshAt);
+    set("next", fmtTime(r.nextExpectedRefreshAt));
     set("tracked", r.launchesTracked);
     var svc = function (k) { return (r.services[k] || {}).state; };
     set("scanner", svc("scanner"));
@@ -50,5 +64,13 @@
       : "No quarantined refresh candidate.";
   }).catch(function () {
     set("state", "Status unavailable");
+  });
+  }
+  load();
+  setInterval(function () {
+    if (!document.hidden) load();
+  }, 60000);
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden) load();
   });
 })();

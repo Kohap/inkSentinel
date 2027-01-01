@@ -47,6 +47,7 @@ import {
 import {
   getAdminDiagnostics as healthAdminDiagnostics,
   getPublicStatus as healthPublicStatus,
+  parseRefreshHealth,
 } from "./health";
 import {
   decideManualRefresh, manualRefreshAudit, newManualRefreshState,
@@ -1277,7 +1278,6 @@ async function getDataHealth(ctx: Ctx) {
   const buckets = await Promise.all([...new Map(probeList.map(b=>[b.bucket,b])).values()]
     .sort((a,b)=>a.bucket-b.bucket)
     .map(async (b) => ({ ...b, count: await bucketCount(ctx, b.bucket).catch(() => 0) })));
-  const health: Row = { launchesTracked: buckets[buckets.length-1]?.count ?? 0, coverage: {} };
   const latest = buckets[buckets.length - 1];
   const prev = buckets[buckets.length - 2];
   const nowSec = Math.floor(Date.now() / 1000);
@@ -1294,13 +1294,17 @@ async function getDataHealth(ctx: Ctx) {
 
   let comparison = { matched: 0, newInLatest: 0, missingFromLatest: 0, feeUnknown: 0, feeComparable: 0, hookComparable: 0 };
   let comparedFrom = 0, comparedTo = 0;
+  // Coverage counts for the latest bucket, counted from the same
+  // rows the comparison already fetches. Null (unknown) when no
+  // comparison ran, never fabricated zeros (reaudit 12).
+  let coverageCounts: { complete: number; partial: number; insufficient: number } | null = null;
   // Compare the two most recent buckets whatever the gap, as
   // getMonitor does: requiring prev+1 reported zero matched after
   // any missed refresh, exactly when coverage honesty matters.
   if (latest && prev && latest.bucket > prev.bucket) {
     const rows = await ctx.db.selectAll<Row>(
       "launch_snapshots",
-      `select=address,hour_bucket,captured_at,effective_fee_bps`
+      `select=address,hour_bucket,captured_at,effective_fee_bps,coverage`
         + `&hour_bucket=in.(${prev.bucket},${latest.bucket})`,
     );
     const prevMap = new Map<string, Row>();
@@ -1331,6 +1335,12 @@ async function getDataHealth(ctx: Ctx) {
       feeComparable: matched - feeUnknown,
       hookComparable: matched,
     };
+    coverageCounts = { complete: 0, partial: 0, insufficient: 0 };
+    for (const row of latestMap.values()) {
+      if (row.coverage === "complete") coverageCounts.complete++;
+      else if (row.coverage === "partial") coverageCounts.partial++;
+      else if (row.coverage === "insufficient") coverageCounts.insufficient++;
+    }
   }
 
   let audit: Row = {};
@@ -1339,40 +1349,9 @@ async function getDataHealth(ctx: Ctx) {
   } catch {
     audit = {};
   }
-  const coverage = (health.coverage ?? {}) as Row;
-
-  // 30-day history from retained buckets; no record where none exist.
-  const byDate = new Map<string, number>();
-  for (const b of buckets) {
-    const date = new Date(b.bucket * 3600 * 1000).toISOString().slice(0, 10);
-    byDate.set(date, (byDate.get(date) ?? 0) + 1);
-  }
-  const history: {
-    date: string; partial: boolean; snapshots: number; expected: number;
-    states: Record<"feed" | "ingestion" | "scoring" | "monitor" | "alerts",
-      "none" | "operational" | "delayed" | "outage">;
-  }[] = [];
-  for (let d = 29; d >= 0; d--) {
-    const date = new Date((nowSec - d * 86400) * 1000).toISOString().slice(0, 10);
-    const snapshots = byDate.get(date) ?? 0;
-    const expected = d === 0
-      ? Math.max(1, Math.floor((nowSec % 86400) / 3600) + 1)
-      : 24;
-    const dayState = snapshots === 0
-      ? "none" as const
-      : snapshots >= expected - 1
-        ? "operational" as const
-        : snapshots >= Math.ceil(expected / 2)
-          ? "delayed" as const
-          : "outage" as const;
-    history.push({
-      date, partial: d === 0, snapshots, expected,
-      states: {
-        feed: dayState, ingestion: dayState, scoring: dayState,
-        monitor: dayState, alerts: dayState,
-      },
-    });
-  }
+  // The 30-day history build that used to sit here was discarded
+  // (history is reported unavailable below, since 3 probes cannot
+  // prove 30 days of states); removed in reaudit 12.
 
   const incidents: {
     id: string; kind: "gap"; startedAt: number; endedAt: number;
@@ -1420,25 +1399,45 @@ async function getDataHealth(ctx: Ctx) {
     heartbeats: heartbeatStates,
   });
   const overall = derived.overall;
+  // Honest attempt fields from the refresh job's own health
+  // record (reaudit 12). No error text and no running flag are
+  // stored anywhere, so those read null (unknown), not ""/false.
+  const refreshHealthRows = await ctx.db.select<Row>("meta",
+    `select=value&${eq("key", "refreshHealth")}`).catch(() => [] as Row[]);
+  const refreshHealth = parseRefreshHealth(
+    refreshHealthRows[0] ? String(refreshHealthRows[0].value) : null);
+  const lastAttemptAt = refreshHealth.lastAttemptAt ?? fetchedAt;
+  const lastAttemptFailed = refreshHealth.lastAttemptAt == null
+    ? null
+    : refreshHealth.lastFailureAt != null
+      && (refreshHealth.lastSuccessAt == null
+        || refreshHealth.lastFailureAt > refreshHealth.lastSuccessAt);
+  // Span of retained hourly buckets, same basis as snapshotMeta;
+  // buckets.length counted only the (at most 3) probes.
+  const hoursTracked = latest && buckets[0]
+    ? Math.min(24 * 31, Math.max(1, latest.bucket - buckets[0].bucket + 1))
+    : 0;
   return {
     state,
     source: "Hookit public launches API",
     lastCapturedAt: latest?.capturedAt ?? 0,
     fetchedAt,
-    attemptedAt: fetchedAt ? new Date(fetchedAt * 1000).toISOString() : "",
-    lastError: "",
-    launchesTracked: num(health.launchesTracked),
-    hoursTracked: buckets.length,
+    attemptedAt: lastAttemptAt
+      ? new Date(lastAttemptAt * 1000).toISOString() : "",
+    lastError: null,
+    launchesTracked: latest?.count ?? 0,
+    hoursTracked,
     retentionDays: 14,
     scoringVersion: meta.get("scoringVersion") ?? SCORING_VERSION,
     overall,
     evaluatedAt: nowSec,
     chainId: 57073,
-    cadenceHours: 1,
+    // Refresh runs every 30 minutes (:07/:37 UTC).
+    cadenceHours: 0.5,
     firstSnapshotAt: buckets[0]?.capturedAt ?? 0,
-    lastAttemptAt: fetchedAt,
-    lastAttemptFailed: false,
-    running: false,
+    lastAttemptAt,
+    lastAttemptFailed,
+    running: null,
     continuity: derived.continuity,
     publication: {
       revision: latest
@@ -1462,9 +1461,9 @@ async function getDataHealth(ctx: Ctx) {
       duplicates: audit.duplicates == null ? null : num(audit.duplicates),
       conflicts: audit.conflicts == null ? null : num(audit.conflicts),
       published: audit.published == null ? null : num(audit.published),
-      complete: num(coverage.complete),
-      partial: num(coverage.partial),
-      insufficient: num(coverage.insufficient),
+      complete: coverageCounts?.complete ?? null,
+      partial: coverageCounts?.partial ?? null,
+      insufficient: coverageCounts?.insufficient ?? null,
     },
     history: [],
     historyUnavailable: true,
@@ -1561,6 +1560,9 @@ async function getTokenLogos(ctx: Ctx, args: Args) {
       if (hit.url) logoCacheBytes -= hit.url.length;
       logoCache.delete(cid);
     }
+    // Budget pre-check (reaudit 12): never spend an upstream
+    // fetch on a logo the response budget cannot carry.
+    if (budget <= 0) return { address, url: null };
     try {
       const res = await fetch(thumbUrl(cid), {
         signal: AbortSignal.timeout(6_000),
@@ -1596,6 +1598,12 @@ async function getTokenLogos(ctx: Ctx, args: Args) {
   };
   const logos: { address: string; url: string | null }[] = [];
   for (let i = 0; i < addresses.length; i += 10) {
+    if (budget <= 0) {
+      // Budget exhausted: remaining launches keep their monogram
+      // this round instead of fetching logos we cannot return.
+      for (const address of addresses.slice(i)) logos.push({ address, url: null });
+      break;
+    }
     logos.push(...await Promise.all(addresses.slice(i, i + 10).map(fetchLogo)));
   }
   return { logos };
@@ -2791,7 +2799,19 @@ async function fetchProEligibility(ctx: Ctx, wallet: string) {
 /** Separate server-side Pro kill switch (kit): env pause overrides
  *  the grantPro gate instantly on redeploy; default follows gate. */
 function proPaused(ctx: Ctx): boolean {
-  return String((ctx.env as Record<string, unknown>).INKSENTINEL_PRO_PAUSED ?? "") === "true";
+  // Fail closed on operator typos: "True" or " true " in the
+  // Cloudflare env must still pause Pro (reaudit 12).
+  return String((ctx.env as Record<string, unknown>).INKSENTINEL_PRO_PAUSED ?? "")
+    .trim().toLowerCase() === "true";
+}
+
+/** HMAC key for wallet-link records, or null when the configured
+ *  secret is empty or implausibly short. Call sites fail closed
+ *  on null instead of signing/verifying with an empty string,
+ *  which anyone could reproduce (reaudit 12). */
+function walletLinkSecret(ctx: Ctx): string | null {
+  const secret = ctx.env.SUPABASE_SERVICE_ROLE_KEY ?? "";
+  return secret.trim().length >= 16 ? secret : null;
 }
 
 // ------------------------------------------- pro wallet linking (phase 2)
@@ -2822,9 +2842,10 @@ async function verifiedWalletLink(
 ): Promise<{ wallet: string; linkedAtMs: number } | null> {
   const link = await readPref(ctx, userId, PRO_WALLET_KEY);
   const wallet = link ? parseWallet(link.wallet) : null;
-  if (!link || !wallet) return null;
+  const secret = walletLinkSecret(ctx);
+  if (!link || !wallet || !secret) return null;
   const ok = await verifyWalletLink(
-    ctx.env.SUPABASE_SERVICE_ROLE_KEY ?? "", userId, link,
+    secret, userId, link,
   ).catch(() => false);
   if (!ok) return null;
   return {
@@ -2854,6 +2875,11 @@ async function linkProWallet(ctx: Ctx, args: Args) {
   requireFreshSession(ctx);
   const wallet = parseWallet(args.wallet);
   if (!wallet) throw new Error("Enter a valid EVM wallet address.");
+  // Checked before the single-use challenge is consumed, so a
+  // misconfigured secret does not burn the user's link request.
+  const secret = walletLinkSecret(ctx);
+  if (!secret)
+    throw new Error("Wallet linking is unavailable right now. Nothing was linked.");
   // Single-use under parallel replay: the delete must return the
   // challenge row. Two concurrent links race on the same row and
   // only the winner gets it back; the loser stops here. Verify
@@ -2891,7 +2917,7 @@ async function linkProWallet(ctx: Ctx, args: Args) {
       // Only a server-signed link blocks: a forged row naming this
       // wallet must not deny the real owner's link.
       if (held.wallet === wallet && await verifyWalletLink(
-        ctx.env.SUPABASE_SERVICE_ROLE_KEY ?? "", String(row.user_id), held,
+        secret, String(row.user_id), held,
       ))
         throw new Error("That wallet is already linked to another account. Unlink it there first.");
     } catch (e) {
@@ -2900,7 +2926,7 @@ async function linkProWallet(ctx: Ctx, args: Args) {
   }
   const linkedAtMs = Date.now();
   const signed = await signWalletLink(
-    ctx.env.SUPABASE_SERVICE_ROLE_KEY ?? "", user.id, wallet, linkedAtMs,
+    secret, user.id, wallet, linkedAtMs,
   );
   await ctx.db.upsert("preferences", [{
     user_id: user.id, key: PRO_WALLET_KEY,
@@ -2908,9 +2934,13 @@ async function linkProWallet(ctx: Ctx, args: Args) {
   }], "user_id,key");
   // Close the check-then-write race without a migration: two
   // accounts linking the same wallet concurrently both pass the
-  // holders check above. After writing, the earliest link wins
-  // (user id breaks ties); a loser removes its own link and fails,
-  // so one qualifying wallet cannot mint many Pro accounts.
+  // holders check above. After writing, first writer wins: if
+  // ANY other verified holder of this wallet exists, this link
+  // is removed and the attempt fails, so one qualifying wallet
+  // cannot mint many Pro accounts (reaudit 12; the previous
+  // earliest-timestamp rule let a later writer displace the
+  // account that linked first whenever clocks or write order
+  // disagreed with linkedAtMs).
   const after = await ctx.db.select<Row>("preferences",
     `select=user_id,value&${eq("key", PRO_WALLET_KEY)}`
     + `&value=like.${encodeURIComponent(`*${wallet}*`)}`);
@@ -2920,15 +2950,11 @@ async function linkProWallet(ctx: Ctx, args: Args) {
     try { held = JSON.parse(String(row.value)) as Row; } catch { /* ignore */ }
     if (!held || held.wallet !== wallet) continue;
     if (!await verifyWalletLink(
-      ctx.env.SUPABASE_SERVICE_ROLE_KEY ?? "", String(row.user_id), held,
+      secret, String(row.user_id), held,
     ).catch(() => false)) continue;
-    const theirAt = typeof held.linkedAtMs === "number" ? held.linkedAtMs : 0;
-    if (theirAt < linkedAtMs
-        || (theirAt === linkedAtMs && String(row.user_id) < user.id)) {
-      await ctx.db.delete("preferences",
-        `${eq("user_id", user.id)}&${eq("key", PRO_WALLET_KEY)}`);
-      throw new Error("That wallet is already linked to another account. Unlink it there first.");
-    }
+    await ctx.db.delete("preferences",
+      `${eq("user_id", user.id)}&${eq("key", PRO_WALLET_KEY)}`);
+    throw new Error("That wallet is already linked to another account. Unlink it there first.");
   }
   return getProWallet(ctx);
 }

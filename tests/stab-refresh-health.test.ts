@@ -214,8 +214,10 @@ describe("freshness classification and next slot", () => {
     const at = (h: number, m: number, s = 0) =>
       Date.UTC(2026, 11, 31, h, m, s) / 1000;
     expect(nextExpectedRefresh(at(7, 6))).toBe(at(7, 7));
-    expect(nextExpectedRefresh(at(7, 7))).toBe(at(7, 37));
-    expect(nextExpectedRefresh(at(7, 37))).toBe(at(8, 7));
+    // Reaudit 12: inside a slot window the current slot is the
+    // expected publish, not the following one.
+    expect(nextExpectedRefresh(at(7, 7))).toBe(at(7, 7));
+    expect(nextExpectedRefresh(at(7, 37))).toBe(at(7, 37));
     expect(nextExpectedRefresh(at(23, 59))).toBe(
       Date.UTC(2027, 0, 1, 0, 7) / 1000);
   });

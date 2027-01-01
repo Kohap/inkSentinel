@@ -51,7 +51,10 @@ export function requireAdminFresh(input: AdminGateInput): void {
     throw new Error("Sign in to use this administrator action.");
   }
   if (!isAdmin(input)) throw new Error("Not authorized.");
+  // A negative age beyond clock skew means the token claims to be
+  // issued in the future; that is not a fresh session (reaudit 12).
   if (input.freshAdminConfirmation !== true
+      || input.sessionAgeMs < -60_000
       || !(input.sessionAgeMs <= ADMIN_FRESH_SESSION_MS)) {
     throw new Error(
       "Fresh admin confirmation required. Sign in again, then retry within 10 minutes.",

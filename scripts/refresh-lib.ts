@@ -439,7 +439,17 @@ export function assertPublishGuards(
   nowSec: number,
   priorQuarantine: QuarantineRecord | null = null,
 ): void {
-  if (existing.count <= 0) return;
+  // Only a truly empty board (never published) skips the guards.
+  // An empty count beside a recent fetchedAt is contradictory
+  // evidence (board wiped or count read failed): publishing over
+  // it could replace a live board with a truncated candidate, so
+  // refuse hard until the existing state reads consistently.
+  if (existing.count <= 0 && existing.fetchedAt <= 0) return;
+  if (existing.count <= 0) {
+    throw new Error(
+      "Existing board reads empty beside a recorded publish time; keeping the previous snapshot until the board state is consistent.",
+    );
+  }
   if (next.uniqueCount < existing.count * 0.5) {
     throw new Error(
       `Hookit feed shrank from ${existing.count} to ${next.uniqueCount} launches (under the 50% truncated-feed floor); keeping the previous snapshot.`,

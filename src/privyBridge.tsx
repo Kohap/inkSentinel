@@ -66,10 +66,19 @@ function SignInInner({ open, onClose, onToast }: {
   if (!open) return null;
 
   const startPrivy = (loginMethods: ("wallet" | "email")[]) => {
+    // Buttons stay disabled until Privy is ready (reaudit 12):
+    // login() before ready could no-op after the chooser had
+    // already closed, leaving no dialog and no error. Open Privy
+    // first, close the chooser only once it accepted, and keep
+    // the error surface here if it throws.
+    if (!privy.ready) return;
+    try {
+      privy.login({ loginMethods, walletChainType: "ethereum-only" });
+    } catch {
+      setError("Sign-in could not start. Try again.");
+      return;
+    }
     onClose();
-    window.setTimeout(() => privy.login({
-      loginMethods, walletChainType: "ethereum-only",
-    }), 50);
   };
 
   return (
@@ -82,17 +91,21 @@ function SignInInner({ open, onClose, onToast }: {
       <div className="mt-4 grid gap-2">
         <button
           type="button"
-          className="min-h-11 w-full rounded-full bg-[var(--solid-bg)] px-5 text-sm font-medium text-[var(--solid-fg)]"
+          disabled={!privy.ready}
+          aria-busy={!privy.ready || undefined}
+          className="min-h-11 w-full rounded-full bg-[var(--solid-bg)] px-5 text-sm font-medium text-[var(--solid-fg)] disabled:opacity-60"
           onClick={() => startPrivy(["wallet"])}
         >
-          Sign in with wallet
+          {privy.ready ? "Sign in with wallet" : "Loading sign-in…"}
         </button>
         <button
           type="button"
-          className="min-h-11 w-full rounded-full border border-[var(--border)] px-5 text-sm font-medium"
+          disabled={!privy.ready}
+          aria-busy={!privy.ready || undefined}
+          className="min-h-11 w-full rounded-full border border-[var(--border)] px-5 text-sm font-medium disabled:opacity-60"
           onClick={() => startPrivy(["email"])}
         >
-          Email me a code
+          {privy.ready ? "Email me a code" : "Loading sign-in…"}
         </button>
       </div>
       {error && (

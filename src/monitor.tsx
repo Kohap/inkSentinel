@@ -893,23 +893,33 @@ function GroupedEventList({ events, onEvidence, empty }: {
 
 /** Right-side sheet (full-height on mobile) with focus trap, Escape and
  *  focus return, shared by evidence, rule editor, test and delete. */
-function AlertSheet({ title, onClose, children, footer }: {
+function AlertSheet({ title, onClose, children, footer, busy = false }: {
   title: string;
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
+  /** While a save/delete is pending the sheet cannot close and
+   *  its fields lock, so the result always lands somewhere
+   *  visible instead of on an unmounted editor (reaudit 12). */
+  busy?: boolean;
 }) {
   const closeBtn = useRef<HTMLButtonElement>(null);
   const sheetRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+  const locked = busy;
   useEffect(() => {
     const opener = document.activeElement;
     closeBtn.current?.focus();
     const releaseModal = acquireModal("alert-sheet");
     const esc = (e: KeyboardEvent) => {
       if (!isTopModal("alert-sheet")) return;
-      if (e.key === "Escape") { onCloseRef.current(); return; }
+      if (e.key === "Escape") {
+        if (!busyRef.current) onCloseRef.current();
+        return;
+      }
       if (e.key !== "Tab" || !sheetRef.current) return;
       const focusable = sheetRef.current.querySelectorAll<HTMLElement>(
         'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea, [tabindex]:not([tabindex="-1"])',
@@ -932,23 +942,27 @@ function AlertSheet({ title, onClose, children, footer }: {
   }, []);
   return (
     <div className="fixed inset-0 z-50" role="dialog" aria-modal="true" aria-label={title}>
-      <button type="button" aria-hidden tabIndex={-1} onClick={onClose}
+      <button type="button" aria-hidden tabIndex={-1} disabled={locked}
+        onClick={() => { if (!locked) onClose(); }}
         className="detail-backdrop absolute inset-0 h-full w-full cursor-default" />
       <div ref={sheetRef}
         className="detail-sheet absolute bottom-0 right-0 flex h-full max-h-[100dvh] w-full flex-col overflow-hidden border-l border-[var(--border)] bg-[var(--surface)] shadow-[-24px_0_48px_rgba(13,13,16,0.12)] sm:w-[min(560px,92vw)]">
         <div className="flex items-start justify-between gap-3 border-b border-[var(--border)] px-5 pb-4 pt-safe-or-4 sm:px-6 sm:py-5">
           <h2 className="min-w-0 text-lg font-semibold tracking-tight">{title}</h2>
-          <button ref={closeBtn} type="button" onClick={onClose}
-            aria-label={`Close ${title}`} className={`${btnGhost} min-h-11 shrink-0 px-2.5`}>
+          <button ref={closeBtn} type="button" disabled={locked}
+            onClick={() => { if (!locked) onClose(); }}
+            aria-label={`Close ${title}`} className={`${btnGhost} min-h-11 shrink-0 px-2.5 disabled:opacity-50`}>
             <X className="h-4 w-4" aria-hidden />
           </button>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-6">{children}</div>
-        {footer && (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] px-5 py-3 pb-safe sm:px-6">
-            {footer}
-          </div>
-        )}
+        <fieldset disabled={locked} className="contents">
+          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-6">{children}</div>
+          {footer && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] px-5 py-3 pb-safe sm:px-6">
+              {footer}
+            </div>
+          )}
+        </fieldset>
       </div>
     </div>
   );
@@ -1028,6 +1042,7 @@ function RuleEditor({ target, onClose, onSaved }: {
     <AlertSheet
       title={`${target.isNew ? "New alert" : "Edit alert"} · $${target.ticker}`}
       onClose={onClose}
+      busy={save.isPending}
       footer={<>
         <button type="button" className={btnOutline} onClick={onClose} disabled={save.isPending}>Cancel</button>
         <button type="button" className={btnDark} disabled={save.isPending}
@@ -1748,6 +1763,7 @@ export function AlertsPage({ onOpen, onScan, onToast }: {
 
       {deleteTarget && (
         <AlertSheet title="Delete rule?" onClose={() => setDeleteTarget(null)}
+          busy={deleteRule.isPending}
           footer={<>
             <button type="button" className={btnOutline} onClick={() => setDeleteTarget(null)}>
               Cancel
@@ -1809,8 +1825,8 @@ export function AlertsPage({ onOpen, onScan, onToast }: {
                 </h3>
                 {testRule.data.delayed && (
                   <p className="text-sm leading-relaxed text-[var(--amber)]">
-                    Monitoring update pending: data is over two
-                    hours old, so newer changes may be missing.
+                    Monitoring update pending: data is over 45
+                    minutes old, so newer changes may be missing.
                   </p>
                 )}
                 {testRule.data.state === "held" && (

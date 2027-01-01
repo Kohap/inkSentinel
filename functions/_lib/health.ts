@@ -52,15 +52,34 @@ export function classifyFreshness(
   return "critical";
 }
 
-/** Next scheduled refresh slot (:07/:37 UTC) strictly after now. */
-export function nextExpectedRefresh(nowSec: number): number {
+/** How long a refresh slot counts as in progress after its
+ *  scheduled start (cron delay plus publish time). */
+export const REFRESH_SLOT_WINDOW_SEC = 15 * 60;
+
+/**
+ * The slot whose publish is expected next (:07/:37 UTC). Inside a
+ * slot window, before that slot has published, the current slot
+ * is the expected one: jumping straight to the following slot
+ * hid an in-progress (or just-missed) refresh for up to 30
+ * minutes (reaudit 12). Once the window passes, or a success at
+ * or after the slot start is recorded, the next slot is due.
+ */
+export function nextExpectedRefresh(
+  nowSec: number,
+  lastSuccessAtSec: number | null = null,
+): number {
   const d = new Date(nowSec * 1000);
   const hourStart = Date.UTC(
     d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), d.getUTCHours(),
   ) / 1000;
-  for (const minute of [7, 37]) {
-    const slot = hourStart + minute * 60;
-    if (slot > nowSec) return slot;
+  const slots = [hourStart - 3600 + 37 * 60, hourStart + 7 * 60,
+    hourStart + 37 * 60, hourStart + 3600 + 7 * 60];
+  for (const slot of slots) {
+    if (nowSec < slot) return slot;
+    if (nowSec < slot + REFRESH_SLOT_WINDOW_SEC
+        && (lastSuccessAtSec == null || lastSuccessAtSec < slot)) {
+      return slot;
+    }
   }
   return hourStart + 3600 + 7 * 60;
 }
@@ -212,7 +231,10 @@ export function buildPublicStatus(input: HealthInputs): PublicStatus {
     evaluatedAt: iso(input.nowSec)!,
     lastSuccessAt: iso(input.fetchedAt > 0 ? input.fetchedAt : null),
     snapshotAgeSec: ageSec != null && ageSec >= 0 ? ageSec : null,
-    nextExpectedRefreshAt: iso(nextExpectedRefresh(input.nowSec))!,
+    nextExpectedRefreshAt: iso(nextExpectedRefresh(
+      input.nowSec,
+      input.fetchedAt > 0 ? input.fetchedAt : null,
+    ))!,
     launchesTracked: input.launchesTracked,
     quarantined,
     services: {
@@ -298,6 +320,7 @@ async function loadHealthInputs(
   let metaRows: Record<string, unknown>[];
   let launchPage: { rows: Record<string, unknown>[]; total: number };
   let checkpointRows: Record<string, unknown>[];
+  let checkpointOk = true;
   try {
     [metaRows, launchPage, checkpointRows] = await Promise.all([
     db.select<Record<string, unknown>>("meta",
@@ -306,7 +329,12 @@ async function loadHealthInputs(
       "launches", "select=address&limit=1"),
     db.select<Record<string, unknown>>("indexer_checkpoints",
       "select=block_number,updated_at&name=eq.hookit-launches")
-      .catch(() => [] as Record<string, unknown>[]),
+      .catch(() => {
+        // A failed checkpoint read is a database failure, not an
+        // empty result: dbOk must not stay true (reaudit 12).
+        checkpointOk = false;
+        return [] as Record<string, unknown>[];
+      }),
     ]);
   } catch {
     // Reaudit 8: the status surface must degrade to "unknown"
@@ -336,7 +364,7 @@ async function loadHealthInputs(
     indexerUpdatedAt: indexerUpdatedAt != null
         && Number.isFinite(indexerUpdatedAt)
       ? indexerUpdatedAt : null,
-    dbOk: true,
+    dbOk: checkpointOk,
     proState,
     indexerBlockNumber: checkpoint
       ? nonNegOrNull(Number(checkpoint.block_number)) : null,
