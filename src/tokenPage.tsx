@@ -10,13 +10,13 @@ import {
   calendarLinks, deriveLaunchDisplay, feeDisclosureBlocksActivation,
   feeDisclosureLines, feeDisclosureSummary, formatBps, launchDateLabel,
   launchStatusCopy, tokenDisplayLabel, tokenDisplayName, tokenUnit,
-  type LaunchConfig, type LaunchGates,
+  type LaunchConfig,
 } from "../shared/tokenLaunch";
 export { useLaunchSync } from "./launchSync";
 import { useLaunchSync } from "./launchSync";
 import { HeroMotion } from "./motion";
 import { safeListingUrl } from "./tokenStatus";
-import { api, getSessionToken } from "./api";
+import { api, getSessionToken, useSignedIn } from "./api";
 import "./tokenPage.css";
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -406,7 +406,7 @@ function ProEligibilityChecker({ unit }: { unit: string }) {
  *  Signing is free, is not a transaction, and grants no spending
  *  approval. Burns stay closed; the linked balance is shown live. */
 function ProWalletLink({ unit, onWalletChange }: { unit: string; onWalletChange?: () => void }) {
-  const signedIn = !!getSessionToken();
+  const signedIn = useSignedIn();
   const [state, setState] = useState<null | {
     linked: boolean; wallet: string | null;
     eligibility: null | {
@@ -420,7 +420,7 @@ function ProWalletLink({ unit, onWalletChange }: { unit: string; onWalletChange?
 
   const [loadSeq, setLoadSeq] = useState(0);
   useEffect(() => {
-    if (!signedIn) return;
+    if (!signedIn) { setState(null); setError(""); return; }
     let alive = true;
     api.getProWallet().then((r) => { if (alive) { setState(r); setError(""); } })
       .catch(() => { if (alive) setError("Could not load your linked wallet."); });
@@ -536,15 +536,28 @@ function ProWorkspacePanel({ unit, reloadKey = 0 }: { unit: string; reloadKey?: 
   const loadSeq = useRef(0);
   const [presetName, setPresetName] = useState("");
   const [signal, setSignal] = useState("warnings");
-  const [minRisk, setMinRisk] = useState(60);
+  // String state for numeric inputs, mirroring PrefsForm
+  // (reaudit 13): Number("") snapped a cleared field to 0, which
+  // silently saved a preset or alert with a disabled-looking
+  // threshold. Clearing now blocks the save with an inline error.
+  const [minRisk, setMinRisk] = useState("60");
   const [alertName, setAlertName] = useState("");
   const [alertContract, setAlertContract] = useState("");
-  const [dropPct, setDropPct] = useState(25);
-  const [scoreAtLeast, setScoreAtLeast] = useState(60);
+  const [dropPct, setDropPct] = useState("25");
+  const [scoreAtLeast, setScoreAtLeast] = useState("60");
   const [listName, setListName] = useState("");
   const [member, setMember] = useState<Record<string, string>>({});
+  const memberRef = useRef(member);
+  memberRef.current = member;
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
-  const signedIn = !!getSessionToken();
+  const [presetError, setPresetError] = useState("");
+  const [alertError, setAlertError] = useState("");
+  const signedIn = useSignedIn();
+  const parseBounded = (text: string, min: number, max: number) => {
+    const n = Number(text);
+    return text.trim() !== "" && Number.isInteger(n) && n >= min && n <= max
+      ? n : null;
+  };
   const load = async () => {
     const seq = ++loadSeq.current;
     setLoading(true);
@@ -561,20 +574,39 @@ function ProWorkspacePanel({ unit, reloadKey = 0 }: { unit: string; reloadKey?: 
   };
   // Reload after wallet link/unlink too (reaudit 9): the panel
   // otherwise kept pre-link state until a page reload.
-  useEffect(() => { if (signedIn) void load(); }, [signedIn, reloadKey]);
+  useEffect(() => {
+    if (signedIn) void load();
+    else { loadSeq.current++; setData(null); setError(""); setLoading(false); }
+  }, [signedIn, reloadKey]);
   const mutate = async (op: Record<string, unknown>) => {
     if (busy || loading) return;
     // Invalidate any in-flight load before editing.
     loadSeq.current++;
+    // Snapshot create inputs at save start (reaudit 13): success
+    // clears an input only when it still holds what was saved, so
+    // text typed during the save is never wiped.
+    const presetNameAtSave = presetName;
+    const alertNameAtSave = alertName;
+    const alertContractAtSave = alertContract;
+    const listNameAtSave = listName;
+    const memberAtSave = typeof op.id === "string"
+      ? member[op.id] ?? "" : "";
     setBusy(true);
     try {
       const r = await api.mutateProWorkspace({ op });
       setData((d: any) => ({ ...d, workspace: r.workspace })); setError("");
-      // Clear create inputs so a second click cannot duplicate.
-      if (op.kind === "preset.create") setPresetName("");
-      if (op.kind === "alert.create") { setAlertName(""); setAlertContract(""); }
-      if (op.kind === "list.create") setListName("");
-      if (op.kind === "list.add" && typeof op.id === "string")
+      // Clear create inputs so a second click cannot duplicate,
+      // unless the user already typed the next entry into them.
+      if (op.kind === "preset.create")
+        setPresetName((prev) => prev === presetNameAtSave ? "" : prev);
+      if (op.kind === "alert.create") {
+        setAlertName((prev) => prev === alertNameAtSave ? "" : prev);
+        setAlertContract((prev) => prev === alertContractAtSave ? "" : prev);
+      }
+      if (op.kind === "list.create")
+        setListName((prev) => prev === listNameAtSave ? "" : prev);
+      if (op.kind === "list.add" && typeof op.id === "string"
+          && (memberRef.current[op.id] ?? "") === memberAtSave)
         setMember((m) => ({ ...m, [op.id as string]: "" }));
     } catch (e) { setError(e instanceof Error ? e.message : "Save failed."); }
     finally { setBusy(false); }
@@ -584,6 +616,7 @@ function ProWorkspacePanel({ unit, reloadKey = 0 }: { unit: string; reloadKey?: 
     if (name) void mutate({ kind: `${kind}.rename`, id, name });
   };
   const restore = (preset: any) => {
+    if (busy || loading) return;
     try { sessionStorage.setItem("inksentinel-radar-preset",
       JSON.stringify({ signal: preset.signal, minRisk: preset.minRisk })); } catch { /* ignore */ }
     window.location.hash = "#radar";
@@ -622,7 +655,7 @@ function ProWorkspacePanel({ unit, reloadKey = 0 }: { unit: string; reloadKey?: 
           <h4>Saved Radar presets</h4>
           <ul>{ws.presets.map((p: any) => (
             <li key={p.id}>{p.name} · {p.signal} · risk ≥ {p.minRisk}{" "}
-              <button type="button" className="tp-btn" onClick={() => restore(p)}>Restore</button>{" "}
+              <button type="button" className="tp-btn" disabled={busy || loading} onClick={() => restore(p)}>Restore</button>{" "}
               {active && <button type="button" className="tp-btn" disabled={busy || loading} onClick={() => rename("preset", p.id, p.name)}>Rename</button>}{" "}
               <button type="button" className="tp-btn" disabled={busy || loading} onClick={() => {
                 const key = "preset:" + p.id;
@@ -635,9 +668,20 @@ function ProWorkspacePanel({ unit, reloadKey = 0 }: { unit: string; reloadKey?: 
             <select aria-label="Signal" value={signal} onChange={(e) => setSignal(e.target.value)}>
               {["all", "launches", "warnings", "critical", "reduced"].map((x) => <option key={x} value={x}>{x}</option>)}
             </select>
-            <input aria-label="Minimum risk" type="number" min={0} max={100} value={minRisk} onChange={(e) => setMinRisk(Number(e.target.value))} />
+            <input aria-label="Minimum risk" type="number" min={0} max={100} value={minRisk}
+              aria-invalid={presetError !== ""}
+              onChange={(e) => { setMinRisk(e.target.value); setPresetError(""); }} />
             <button type="button" className="tp-btn tp-btn-primary" disabled={busy || loading}
-              onClick={() => void mutate({ kind: "preset.create", name: presetName, signal, minRisk })}>Save preset</button>
+              onClick={() => {
+                const value = parseBounded(minRisk, 0, 100);
+                if (value === null) {
+                  setPresetError("Minimum risk must be a whole number from 0 to 100.");
+                  return;
+                }
+                setPresetError("");
+                void mutate({ kind: "preset.create", name: presetName, signal, minRisk: value });
+              }}>Save preset</button>
+            {presetError && <p role="alert">{presetError}</p>}
           </div>}
           <h4>Compound alerts · In-app · hourly</h4>
           <ul>{ws.alerts.map((a: any) => (
@@ -653,10 +697,28 @@ function ProWorkspacePanel({ unit, reloadKey = 0 }: { unit: string; reloadKey?: 
           {active && <div className="tp-checker-row">
             <input aria-label="Alert name" placeholder="Alert name" value={alertName} onChange={(e) => setAlertName(e.target.value)} />
             <input aria-label="Contract" placeholder="0x contract" value={alertContract} onChange={(e) => setAlertContract(e.target.value)} />
-            <input aria-label="Liquidity drop percent" type="number" min={1} max={100} value={dropPct} onChange={(e) => setDropPct(Number(e.target.value))} />
-            <input aria-label="Risk floor" type="number" min={0} max={100} value={scoreAtLeast} onChange={(e) => setScoreAtLeast(Number(e.target.value))} />
+            <input aria-label="Liquidity drop percent" type="number" min={1} max={100} value={dropPct}
+              aria-invalid={alertError !== ""}
+              onChange={(e) => { setDropPct(e.target.value); setAlertError(""); }} />
+            <input aria-label="Risk floor" type="number" min={0} max={100} value={scoreAtLeast}
+              aria-invalid={alertError !== ""}
+              onChange={(e) => { setScoreAtLeast(e.target.value); setAlertError(""); }} />
             <button type="button" className="tp-btn tp-btn-primary" disabled={busy || loading}
-              onClick={() => void mutate({ kind: "alert.create", name: alertName, contract: alertContract, dropPct, scoreAtLeast })}>Save alert</button>
+              onClick={() => {
+                const drop = parseBounded(dropPct, 1, 100);
+                if (drop === null) {
+                  setAlertError("Liquidity drop must be a whole number from 1 to 100 percent.");
+                  return;
+                }
+                const floor = parseBounded(scoreAtLeast, 0, 100);
+                if (floor === null) {
+                  setAlertError("Risk floor must be a whole number from 0 to 100.");
+                  return;
+                }
+                setAlertError("");
+                void mutate({ kind: "alert.create", name: alertName, contract: alertContract, dropPct: drop, scoreAtLeast: floor });
+              }}>Save alert</button>
+            {alertError && <p role="alert">{alertError}</p>}
           </div>}
           <h4>Extra watchlists</h4>
           <ul>{ws.lists.map((l: any) => (
@@ -739,148 +801,6 @@ export function TokenTransparency() {
         valuations, holder counts or burned figures are shown until they
         are verified.
       </p>
-    </section>
-  );
-}
-
-/* ------------------------------------------------ owner admin panel */
-// Props-driven and display-gated: the host mounts this only for the owner
-// and must re-authorize every change server-side (token-launch-admin).
-// isAdmin here is display state, not a security boundary. Nothing in this
-// panel can enable financial functionality; a timestamp never authorizes.
-export interface LaunchAdminDraft {
-  state: LaunchConfig["state"];
-  launchAtUtc: string;
-  countdownVisible: boolean;
-  delayMessage: string;
-  pauseMessage: string;
-  contract: string;
-  listingUrl: string;
-  proMinimum: string;
-  burnAmount: string;
-  monthlyFallback: boolean;
-  reportContractStatus: string;
-  emergencyPause: boolean;
-  /** Independent gates + indexing flag, approved separately. */
-  gates: LaunchGates;
-  indexed: boolean;
-  verificationEvidenceDigest: string;
-}
-export function LaunchAdminPanel({ isAdmin, config, onSubmit }: {
-  isAdmin: boolean;
-  config: LaunchConfig;
-  onSubmit?: (draft: LaunchAdminDraft) => void;
-}) {
-  const [draft, setDraft] = useState<LaunchAdminDraft>({
-    state: config.state, launchAtUtc: "", countdownVisible: config.countdownVisible,
-    delayMessage: config.delayMessage ?? "", pauseMessage: config.pauseMessage ?? "",
-    contract: "", listingUrl: "", proMinimum: config.planned.proHold,
-    burnAmount: config.planned.burnPerReport, monthlyFallback: false,
-    reportContractStatus: "off", emergencyPause: false,
-    gates: { ...config.gates }, indexed: config.indexed,
-    verificationEvidenceDigest: "",
-  });
-  if (!isAdmin) return null;
-  const set = <K extends keyof LaunchAdminDraft>(k: K, v: LaunchAdminDraft[K]) =>
-    setDraft((d) => ({ ...d, [k]: v }));
-  return (
-    <section aria-label="Token launch administration" className="tp-admin">
-      <h2>Launch administration</h2>
-      <p>
-        Owner only. Revision {config.revision}. Every change is audited and
-        revision-checked on the server; activation needs explicit approval
-        of verified contract and listing evidence. Production token actions
-        stay disabled by default.
-      </p>
-      <form onSubmit={(e) => { e.preventDefault(); onSubmit?.(draft); }}>
-        <label>Launch status
-          <select value={draft.state} onChange={(e) => set("state", e.target.value as LaunchConfig["state"])}>
-            {["pending", "scheduled", "verifying", "live", "delayed", "paused"].map((s) => (
-              <option key={s} value={s}>{s}</option>
-            ))}
-          </select>
-        </label>
-        <label>Launch timestamp (UTC)
-          <input type="datetime-local" value={draft.launchAtUtc}
-            onChange={(e) => set("launchAtUtc", e.target.value)} />
-        </label>
-        <label className="tp-admin-check">
-          <input type="checkbox" checked={draft.countdownVisible}
-            onChange={(e) => set("countdownVisible", e.target.checked)} />
-          Countdown visible
-        </label>
-        <label>Delay announcement
-          <input value={draft.delayMessage} maxLength={280}
-            onChange={(e) => set("delayMessage", e.target.value)} />
-        </label>
-        <label>Pause message
-          <input value={draft.pauseMessage} maxLength={280}
-            onChange={(e) => set("pauseMessage", e.target.value)} />
-        </label>
-        <label>Official token contract (verified only)
-          <input value={draft.contract} autoComplete="off" spellCheck={false}
-            onChange={(e) => set("contract", e.target.value)} />
-        </label>
-        <label>Verified Hookit URL
-          <input value={draft.listingUrl} autoComplete="off" spellCheck={false}
-            onChange={(e) => set("listingUrl", e.target.value)} />
-        </label>
-        <label>Pro minimum balance (planned)
-          <input value={draft.proMinimum} inputMode="numeric"
-            onChange={(e) => set("proMinimum", e.target.value)} />
-        </label>
-        <label>Report burn amount (planned)
-          <input value={draft.burnAmount} inputMode="numeric"
-            onChange={(e) => set("burnAmount", e.target.value)} />
-        </label>
-        <label className="tp-admin-check">
-          <input type="checkbox" checked={draft.monthlyFallback}
-            onChange={(e) => set("monthlyFallback", e.target.checked)} />
-          Monthly fallback instead of burns
-        </label>
-        <label>Report contract status
-          <select value={draft.reportContractStatus}
-            onChange={(e) => set("reportContractStatus", e.target.value)}>
-            {["off", "paused", "hold", "fallback", "burn"].map((s) => (
-              <option key={s} value={s}>{s}</option>
-            ))}
-          </select>
-        </label>
-        <label className="tp-admin-check">
-          <input type="checkbox" checked={draft.emergencyPause}
-            onChange={(e) => set("emergencyPause", e.target.checked)} />
-          Emergency pause
-        </label>
-        <fieldset>
-          <legend>Independent gates (each approved separately)</legend>
-          {(["publishIdentity", "openListing", "grantPro", "acceptBurns",
-            "monthlyFallback"] as const).map((gate) => (
-            <label key={gate} className="tp-admin-check">
-              <input type="checkbox" checked={draft.gates[gate]}
-                onChange={(e) => set("gates", { ...draft.gates, [gate]: e.target.checked })} />
-              {gate}
-            </label>
-          ))}
-          <label className="tp-admin-check">
-            <input type="checkbox" checked={draft.indexed}
-              onChange={(e) => set("indexed", e.target.checked)} />
-            Hookit indexed (enables the Scan button)
-          </label>
-          <label>Verification evidence digest (required to open any gate or go live)
-            <input value={draft.verificationEvidenceDigest} autoComplete="off"
-              spellCheck={false}
-              onChange={(e) => set("verificationEvidenceDigest", e.target.value)} />
-          </label>
-          <p>
-            Fee disclosure: {config.feeDisclosure.status}. A verified fee
-            disclosure patch must accompany any live transition; the server
-            rejects live while fee verification is pending.
-          </p>
-        </fieldset>
-        <button type="submit" className="tp-btn tp-btn-primary" disabled={!onSubmit}>
-          {onSubmit ? "Submit for server approval" : "Backend wiring pending"}
-        </button>
-      </form>
     </section>
   );
 }

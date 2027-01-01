@@ -18,6 +18,9 @@ import {
   parseQuarantineRecord, PublishQuarantineError, validateFeed,
   validateHistoryRows, type ExistingBoard, type QuarantineRecord,
 } from "./refresh-lib";
+import {
+  readCappedBody, validateSupabaseOrigin,
+} from "../functions/_lib/supabase";
 
 const LAUNCHES_URL = "https://www.hookit.fun/api/launches";
 
@@ -26,9 +29,12 @@ function argValue(flag: string): string | null {
   return idx >= 0 ? (process.argv[idx + 1] ?? null) : null;
 }
 
+const FEED_CAP = 48 * 1024 * 1024;
+const DB_PAGE_CAP = 32 * 1024 * 1024;
+
 async function fetchJson(
   url: string, init: RequestInit = {}, withTotal = false,
-  timeoutMs = 60_000,
+  timeoutMs = 60_000, capBytes: number = DB_PAGE_CAP,
 ): Promise<unknown> {
   // Transient upstream/database failures (network, timeout, 429, 5xx)
   // retry with jittered backoff: one blip must not fail the whole
@@ -38,6 +44,9 @@ async function fetchJson(
   // duplicate rows. Non-transient 4xx fails immediately. A 429
   // Retry-After is honoured up to a cap so a rate-limited upstream
   // is not hammered inside its own penalty window.
+  // Bodies are stream-capped per call (reaudit 13: feed 48MB,
+  // database pages 32MB) and upstream error bodies are never
+  // read into errors/logs/annotations: fixed reason + status.
   let lastError: unknown = null;
   let retryAfterMs = 0;
   for (let attempt = 1; attempt <= 3; attempt++) {
@@ -55,16 +64,36 @@ async function fetchJson(
         headers,
       });
       if (!res.ok) {
-        const body = await res.text().catch(() => "");
-        const error = new Error(`${url} answered ${res.status}: ${body.slice(0, 300)}`);
+        await res.body?.cancel().catch(() => undefined);
+        const error = new Error(
+          `upstream answered ${res.status}`) as Error & { status?: number };
+        error.status = res.status;
         if (res.status !== 429 && res.status < 500) throw error;
         const retryAfter = Number(res.headers.get("retry-after"));
         retryAfterMs = Number.isFinite(retryAfter) && retryAfter > 0
           ? Math.min(retryAfter * 1000, 30_000) : 0;
         lastError = error;
       } else {
-        const text = await res.text();
-        const body = text ? JSON.parse(text) : null;
+        const buf = await readCappedBody(res, capBytes);
+        if (!buf) {
+          // Deterministic breach: retrying re-downloads the same
+          // oversized body. Fail with a fixed reason.
+          const error = new Error(
+            "upstream response exceeded size cap") as Error & { status?: number };
+          error.status = 0;
+          throw error;
+        }
+        let body: unknown = null;
+        if (buf.length) {
+          try {
+            body = JSON.parse(new TextDecoder().decode(buf)) as unknown;
+          } catch {
+            const error = new Error(
+              "upstream returned invalid JSON") as Error & { status?: number };
+            error.status = 0;
+            throw error;
+          }
+        }
         if (!withTotal) return body;
         // PostgREST exact count: Content-Range "0-999/431234".
         const range = res.headers.get("content-range") ?? "";
@@ -72,8 +101,10 @@ async function fetchJson(
         return { body, total: Number.isFinite(total) ? total : null };
       }
     } catch (error) {
-      if (error instanceof Error && / answered 4\d\d:/.test(error.message)
-          && !/ answered 429:/.test(error.message)) throw error;
+      const status = (error as { status?: number } | null)?.status;
+      if (typeof status === "number"
+          && (status === 0 || (status >= 400 && status < 500 && status !== 429)))
+        throw error;
       lastError = error;
     }
     if (attempt < 3) {
@@ -99,7 +130,9 @@ function supabaseEnv(): SupabaseEnv {
       "SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must be set (GitHub Actions secrets).",
     );
   }
-  return { url, serviceKey };
+  // Never send the service key to a non-https or credentialed
+  // origin from a misconfigured secret (reaudit 13).
+  return { url: validateSupabaseOrigin(url), serviceKey };
 }
 
 function restHeaders(env: SupabaseEnv): Record<string, string> {
@@ -328,6 +361,34 @@ async function recordFailure(
   quarantine: QuarantineRecord | null,
 ): Promise<void> {
   if (!runState.live || !runState.env) return;
+  // Overlap guard (reaudit 13): if a newer run already published
+  // after this run started, its success health is fresher than
+  // this failure. Writing failure/quarantine over it would mark
+  // a healthy board failed (and re-quarantine a cleared board).
+  try {
+    const rows = await fetchJson(
+      `${runState.env.url}/rest/v1/meta?select=key,value`
+        + "&key=in.(fetchedAt,refreshHealth)",
+      { headers: restHeaders(runState.env) }, false, 15_000,
+    ) as Record<string, unknown>[];
+    const meta = new Map(rows.map((r) => [String(r.key), String(r.value)]));
+    const startedSec = Math.floor(runState.startedMs / 1000);
+    let lastSuccessAt = Number(meta.get("fetchedAt") ?? 0);
+    try {
+      const health = JSON.parse(meta.get("refreshHealth") ?? "{}") as
+        Record<string, unknown>;
+      if (typeof health.lastSuccessAt === "number")
+        lastSuccessAt = Math.max(lastSuccessAt, health.lastSuccessAt);
+    } catch { /* fetchedAt alone still guards */ }
+    if (lastSuccessAt > startedSec) {
+      console.error(
+        "failure record skipped: newer publish landed during this run");
+      return;
+    }
+  } catch {
+    // Guard read failed (database may be the failure): fall
+    // through to the best-effort write below, as before.
+  }
   const rows = [
     { key: "refreshHealth", value: healthRecord({ quarantined: quarantine != null }) },
     ...(quarantine
@@ -369,7 +430,7 @@ async function main(): Promise<void> {
   }
   const raw = fixture
     ? JSON.parse(readFileSync(fixture, "utf8"))
-    : await fetchJson(LAUNCHES_URL, {}, false, 30_000);
+    : await fetchJson(LAUNCHES_URL, {}, false, 30_000, FEED_CAP);
   const feed = validateFeed(raw);
 
   let historyByAddress = new Map<string, SnapshotPoint[]>();
@@ -513,16 +574,23 @@ async function main(): Promise<void> {
   // a fresh label on a half-written board.
   await upsert("launches", payload.launches, "address");
   const keep = new Set(payload.launches.map((r) => String(r.address)));
-  const stale = (await selectAll(env, "launches", "select=address&order=address.asc"))
+  // Overlap guard (reaudit 13): only rows fetched at or before
+  // this run's fetch may be stale-deleted. A concurrent newer
+  // publish's rows (fetched_at > nowSec) are not this run's to
+  // remove, even when absent from this older feed.
+  const stale = (await selectAll(
+    env, "launches", "select=address,fetched_at&order=address.asc"))
+    .filter((r) => Number(r.fetched_at) <= nowSec)
     .map((r) => String(r.address))
     // Never interpolate an unvalidated stored address into a
     // PostgREST delete filter (reaudit 11 poison-row defense).
     .filter((a) => !keep.has(a) && isEvmAddress(a));
   for (let i = 0; i < stale.length; i += 100) {
     const list = stale.slice(i, i + 100).map((a) => `"${a}"`).join(",");
-    await fetchJson(`${env.url}/rest/v1/launches?address=in.(${list})`, {
-      method: "DELETE", headers: { ...restHeaders(env), prefer: "return=minimal" },
-    });
+    await fetchJson(
+      `${env.url}/rest/v1/launches?address=in.(${list})&fetched_at=lte.${nowSec}`, {
+        method: "DELETE", headers: { ...restHeaders(env), prefer: "return=minimal" },
+      });
   }
   await upsert("launch_snapshots", payload.snapshots, "address,hour_bucket");
   // Same-bucket ghost rows: refresh runs twice an hour into one
@@ -535,12 +603,16 @@ async function main(): Promise<void> {
   // only lands once the count it names is true.
   const ghost = (await selectAll(
     env, "launch_snapshots",
-    `select=address&hour_bucket=eq.${payload.bucket}&order=address.asc`,
-  )).map((r) => String(r.address)).filter((a) => !keep.has(a) && isEvmAddress(a));
+    `select=address,captured_at&hour_bucket=eq.${payload.bucket}&order=address.asc`,
+  ))
+    // Overlap guard (reaudit 13): a newer concurrent publish in
+    // the same bucket stamps captured_at > nowSec; its rows stay.
+    .filter((r) => Number(r.captured_at) <= nowSec)
+    .map((r) => String(r.address)).filter((a) => !keep.has(a) && isEvmAddress(a));
   for (let i = 0; i < ghost.length; i += 100) {
     const list = ghost.slice(i, i + 100).map((a) => `"${a}"`).join(",");
     await fetchJson(
-      `${env.url}/rest/v1/launch_snapshots?hour_bucket=eq.${payload.bucket}&address=in.(${list})`,
+      `${env.url}/rest/v1/launch_snapshots?hour_bucket=eq.${payload.bucket}&captured_at=lte.${nowSec}&address=in.(${list})`,
       { method: "DELETE", headers: { ...restHeaders(env), prefer: "return=minimal" } },
     );
   }
@@ -553,6 +625,19 @@ async function main(): Promise<void> {
     quarantined: false,
   });
   payload.meta.refreshQuarantine = "";
+  // Final overlap guard (reaudit 13): re-read fetchedAt right
+  // before the meta/health write. If a newer publish landed
+  // while this run wrote board/snapshots, its publication
+  // identity and health must not be overwritten by this older
+  // run. Board rows above are already guarded by fetched_at /
+  // captured_at on deletes and merge on upsert.
+  const latestMeta = await selectAll(
+    env, "meta", "select=key,value&key=eq.fetchedAt");
+  if (Number(latestMeta[0]?.value ?? 0) > nowSec) {
+    throw new Error(
+      "A newer snapshot was published during this run; "
+      + "skipping meta/health write for this older fetch.");
+  }
   await upsert("meta", Object.entries(payload.meta).map(([key, value]) => ({ key, value })), "key");
   // Retention delete in day-wide windows: one unbounded DELETE
   // after a stall can time out and fail a run that already

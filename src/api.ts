@@ -5,6 +5,8 @@
 // a Supabase Auth access token, kept in sessionStorage and attached
 // here to private actions; the Function verifies it server-side.
 
+import { useSyncExternalStore } from "react";
+
 const SESSION_KEY = "inksentinel-session";
 
 export function getSessionToken(): string | null {
@@ -19,6 +21,22 @@ export function getSessionToken(): string | null {
   }
 }
 
+// Tiny external store for signed-in state (reaudit 13): panels
+// that read getSessionToken() during render never re-rendered when
+// sign-in completed elsewhere, so they kept showing the guest
+// state until some unrelated update. setSessionToken notifies.
+const sessionListeners = new Set<() => void>();
+function subscribeSession(onChange: () => void): () => void {
+  sessionListeners.add(onChange);
+  return () => { sessionListeners.delete(onChange); };
+}
+function sessionSnapshot(): boolean {
+  return getSessionToken() !== null;
+}
+export function useSignedIn(): boolean {
+  return useSyncExternalStore(subscribeSession, sessionSnapshot, () => false);
+}
+
 export function setSessionToken(token: string | null): void {
   try {
     if (token) window.sessionStorage.setItem(SESSION_KEY, token);
@@ -26,6 +44,7 @@ export function setSessionToken(token: string | null): void {
   } catch {
     /* private mode: the session simply will not persist */
   }
+  for (const listener of [...sessionListeners]) listener();
 }
 
 const SESSION_ACTIONS = new Set([

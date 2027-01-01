@@ -1196,7 +1196,7 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
                           {launch.creatorLaunches} launch{launch.creatorLaunches === 1 ? "" : "es"} from this
                           wallet on Hookit
                           {historyAvg != null && d.creatorHistory.length > 0
-                            ? <> · average risk index {historyAvg} across the {d.creatorHistory.length} other
+                            ? <> · average risk index {historyAvg} (coverage varies across launches) across the {d.creatorHistory.length} other
                               launch{d.creatorHistory.length === 1 ? "" : "es"} shown below
                               {d.creatorHistoryTotal > d.creatorHistory.length
                                 ? <> (sample of {d.creatorHistory.length} of {d.creatorHistoryTotal})</>
@@ -1245,7 +1245,7 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
                             <span className="ml-2 text-xs text-[var(--faint)]">{ageLabel(h.launchedAt, d.snapshotAt)}</span>
                           </span>
                           <span className="shrink-0 font-mono text-xs" style={{ color: BAND_COLOR[h.band] }}>
-                            risk {h.score} · vol {usd(h.volume24h)}
+                            risk {h.score} · {h.coverage ?? "unknown"} coverage · vol {usd(h.volume24h)}
                           </span>
                         </button>
                       ))}
@@ -1676,7 +1676,7 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
                 <span className="min-w-0 flex-1">
                   <span className="block font-mono text-[13px]">{shortAddr(c.creator)}</span>
                   <span className="block truncate text-xs text-[var(--dim)]">
-                    Top ${c.topTicker} · {usd(c.volume24h)} vol · avg risk {c.avgScore}
+                    Top ${c.topTicker} · {usd(c.volume24h)} vol · avg risk {c.avgScore} · coverage varies
                   </span>
                 </span>
                 <span className="shrink-0 rounded-full border border-[var(--purple-line)] bg-[var(--purple-soft)] px-2 py-0.5 font-mono text-[11px] text-[var(--purple-deep)]">
@@ -2208,6 +2208,11 @@ export function App() {
       if (!next.fullAnalysis) expandedPushed.current = false;
       prevPage.current = next.page;
       currentHash.current = hash;
+      // Navigation closes transient overlays (reaudit 13): a
+      // passport sheet or sign-in dialog left open over the new
+      // route trapped the page behind a stale modal.
+      setPassport(null);
+      setSignInOpen(false);
       setRoute(next);
     };
     window.addEventListener("hashchange", sync);
@@ -2285,12 +2290,28 @@ export function App() {
         scoringVersion: stats?.scoringVersion,
       }
     : null);
-  const hasAccount = data?.hasAccount === true;
   // Private overlays (stars, notes, alerts, reports) are cached per
   // identity: when the verified viewer changes, drop every private
   // query so one account's data can never render under another.
   const viewer = useSpaceViewer();
   const viewerId = viewer?.you.id ?? null;
+  // Last-known account state for this viewer only (reaudit 13): a
+  // new search drops the board payload while it loads, and deriving
+  // hasAccount from that payload alone made watchlist UI flicker
+  // away and back. The ref is keyed by viewerId and cleared the
+  // moment the viewer changes, so sign-out can never inherit the
+  // previous account's state. A present payload always wins.
+  const lastKnownHasAccount = useRef<{ viewerId: string | null; value: boolean } | null>(null);
+  if (lastKnownHasAccount.current
+      && lastKnownHasAccount.current.viewerId !== viewerId) {
+    lastKnownHasAccount.current = null;
+  }
+  if (data && typeof data.hasAccount === "boolean") {
+    lastKnownHasAccount.current = { viewerId, value: data.hasAccount };
+  }
+  const hasAccount = data
+    ? data.hasAccount === true
+    : lastKnownHasAccount.current?.value === true;
   const prevViewerId = useRef<string | null>(null);
   useEffect(() => {
     if (prevViewerId.current !== null && prevViewerId.current !== viewerId) {
@@ -2911,7 +2932,7 @@ export function App() {
                                   <span className="min-w-0 flex-1">
                                     <span className="block font-mono text-[13px]">{shortAddr(c.creator)}</span>
                                     <span className="block truncate text-xs text-[var(--dim)]">
-                                      Top ${c.topTicker} · {usd(c.volume24h)} vol · avg risk {c.avgScore}
+                                      Top ${c.topTicker} · {usd(c.volume24h)} vol · avg risk {c.avgScore} · coverage varies
                                     </span>
                                   </span>
                                   <span className="shrink-0 rounded-full border border-[var(--border-strong)] px-2 py-0.5 font-mono text-[11px]">

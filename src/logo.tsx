@@ -13,6 +13,29 @@ import { api } from "./api";
 
 const cache = new Map<string, string | null>();
 const decoded = new Set<string>();
+// Bounded in-memory stores (reaudit 13): a long session paging the
+// board must not accumulate every logo data URL it ever saw.
+// Oldest entries evict first; an evicted logo simply refetches.
+const CACHE_MAX = 300;
+const DECODED_MAX = 300;
+function setCache(address: string, url: string | null) {
+  if (cache.has(address)) cache.delete(address);
+  cache.set(address, url);
+  while (cache.size > CACHE_MAX) {
+    const oldest = cache.keys().next().value;
+    if (oldest === undefined) break;
+    cache.delete(oldest);
+  }
+}
+function addDecoded(url: string) {
+  if (decoded.has(url)) decoded.delete(url);
+  decoded.add(url);
+  while (decoded.size > DECODED_MAX) {
+    const oldest = decoded.values().next().value;
+    if (oldest === undefined) break;
+    decoded.delete(oldest);
+  }
+}
 const SESSION_KEY = "inksentinel-token-logos-v1";
 const SESSION_MAX_BYTES = 1_500_000;
 const DATA_URL_RE = /^data:image\/(webp|png|jpeg|gif);base64,[A-Za-z0-9+/=]+$/;
@@ -25,7 +48,7 @@ try {
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     for (const [address, url] of Object.entries(parsed)) {
       if (/^0x[0-9a-f]{40}$/.test(address) && typeof url === "string" && DATA_URL_RE.test(url)) {
-        cache.set(address, url);
+        setCache(address, url);
       }
     }
   }
@@ -50,7 +73,7 @@ function preload(url: string) {
   const img = new Image();
   img.decoding = "async";
   img.src = url;
-  void img.decode().then(() => decoded.add(url)).catch(() => {});
+  void img.decode().then(() => addDecoded(url)).catch(() => {});
 }
 const waiters = new Map<string, Set<() => void>>();
 const attempts = new Map<string, number>();
@@ -74,7 +97,13 @@ async function flush() {
     try {
       const { logos } = await api.getTokenLogos({ addresses: chunk });
       const seen = new Set<string>();
-      for (const { address, url } of logos) {
+      for (const { address: rawAddress, url } of logos) {
+        // Cache keys are lowercase everywhere (reaudit 13): a
+        // checksummed address in the response previously cached
+        // under a key no lookup ever used, so the logo refetched
+        // forever and the row stayed a monogram.
+        const address = typeof rawAddress === "string"
+          ? rawAddress.toLowerCase() : "";
         // Never trust an API-supplied URL blindly: data:image or a
         // same-origin path only, so a poisoned response cannot make
         // the browser contact a third party.
@@ -92,13 +121,16 @@ async function flush() {
         const safe = typeof url === "string"
           && (DATA_URL_RE.test(url) || sameOriginPath)
           ? url : null;
-        cache.set(address, safe);
+        if (!address) continue;
+        setCache(address, safe);
+        attempts.delete(address);
         if (safe) preload(safe);
         seen.add(address);
       }
       persistCache();
       for (const address of chunk) {
-        if (!seen.has(address)) cache.set(address, null);
+        if (!seen.has(address)) setCache(address, null);
+        attempts.delete(address);
       }
     } catch {
       // Logo loading must never break the board: monograms stay. A
@@ -111,7 +143,8 @@ async function flush() {
           retrying.add(address);
           window.setTimeout(() => requestLogo(address), 5_000 * n);
         } else {
-          cache.set(address, null);
+          setCache(address, null);
+          attempts.delete(address);
         }
       }
     }
@@ -207,7 +240,7 @@ export function TokenLogo({ address, ticker, size = 36, className = "", priority
           decoding="async"
           referrerPolicy="no-referrer"
           draggable={false}
-          onLoad={() => { decoded.add(url); setLoadedUrl(url); }}
+          onLoad={() => { addDecoded(url); setLoadedUrl(url); }}
           onError={() => setFailedUrl(url)}
           className="absolute inset-0 h-full w-full object-cover transition-opacity duration-150 ease-out"
           style={{ opacity: ready ? 1 : 0 }}

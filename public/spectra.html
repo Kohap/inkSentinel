@@ -4,6 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
+    <script src="/theme-init.js"></script>
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff" />
     <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#100d16" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
@@ -55,11 +56,19 @@
       .ca { border: 1px solid #d9cdf5; background: #f3efff; border-radius: 0.75rem; padding: 1rem; }
       .warn { border: 1px solid #e5c07b; background: #fdf6e3; border-radius: 0.75rem; padding: 1rem; }
       a { color: #5b00ff; }
+      /* Saved theme wins (reaudit 13), matching /status: the
+         theme-init script sets data-theme before first paint, so
+         a saved light choice is not overridden by a dark system
+         preference, or the reverse. */
+      :root[data-theme="dark"] body { color: #f3efff; background: #100d16; }
+      :root[data-theme="dark"] .ca { background: #1d1530; border-color: #3b2a63; }
+      :root[data-theme="dark"] .warn { background: #2a2110; border-color: #6b5518; }
+      :root[data-theme="dark"] a { color: #c4a8ff; }
       @media (prefers-color-scheme: dark) {
-        body { color: #f3efff; background: #100d16; }
-        .ca { background: #1d1530; border-color: #3b2a63; }
-        .warn { background: #2a2110; border-color: #6b5518; }
-        a { color: #c4a8ff; }
+        :root:not([data-theme]) body { color: #f3efff; background: #100d16; }
+        :root:not([data-theme]) .ca { background: #1d1530; border-color: #3b2a63; }
+        :root:not([data-theme]) .warn { background: #2a2110; border-color: #6b5518; }
+        :root:not([data-theme]) a { color: #c4a8ff; }
       }
     </style>
   </head>

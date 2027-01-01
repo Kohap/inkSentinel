@@ -26,7 +26,12 @@
       return d.toLocaleString();
     }
   }
+  // Poll sequence guard (reaudit 13): overlapping polls (interval,
+  // visibility return) must not let an older, slower response land
+  // after a newer one and rewind the displayed state.
+  var loadSeq = 0;
   function load() {
+  var seq = ++loadSeq;
   // AbortSignal.timeout is missing on older Safari; fall back to
   // AbortController + setTimeout so the page never sticks on
   // "Checking" (reaudit 9).
@@ -44,6 +49,7 @@
     body: JSON.stringify({ action: "getPublicStatus", args: {} }),
     signal: signal,
   }).then(function (res) { return res.json(); }).then(function (body) {
+    if (seq !== loadSeq) return;
     var r = body && body.result;
     if (!r || !r.services) throw new Error("no result");
     set("state", r.state);
@@ -63,6 +69,7 @@
       ? "A suspicious refresh candidate was quarantined and not published. The last verified snapshot keeps serving."
       : "No quarantined refresh candidate.";
   }).catch(function () {
+    if (seq !== loadSeq) return;
     set("state", "Status unavailable");
   });
   }

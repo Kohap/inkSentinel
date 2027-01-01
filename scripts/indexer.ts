@@ -1,22 +1,42 @@
 // Bounded Ink indexer: eth_getLogs for verified Hookit factories, <=900-block
 // ranges (public RPC limit), confirmation depth, dedupe, optional Supabase write.
-// Usage: bun scripts/indexer.ts [--from N --to N] [--write]
+// Usage: bun scripts/indexer.ts [--from N --to N] [--write] [--allow-gap]
 // Without --write it only prints decoded events (dry-run). Checkpoint advances
 // only after a successful write. Run from GitHub Actions/cron, never per visitor.
 import { decodeLog, dedupeEvents, FACTORIES, INK_CHAIN_ID, INK_RPC, TOPIC, type RawLog } from "../shared/radar";
+import {
+  readCappedBody, validateSupabaseOrigin,
+} from "../functions/_lib/supabase";
 const RPC = process.env.INK_RPC_URL || INK_RPC;
 const CONFIRMATIONS = Number(process.env.INDEXER_CONFIRMATIONS || 12);
 if (!Number.isInteger(CONFIRMATIONS) || CONFIRMATIONS < 0)
   throw new Error("INDEXER_CONFIRMATIONS must be a non-negative integer");
 async function rpc<T>(method: string, params: unknown[]): Promise<T> {
+  // Bounded bodies (reaudit 13): getLogs ranges can be large
+  // (64MB), every other call here is a short hex/block header
+  // (64KB). Upstream error text is never propagated: fixed
+  // reason plus numeric code/status only.
+  const cap = method === "eth_getLogs" ? 64 * 1024 * 1024 : 64 * 1024;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const res = await fetch(RPC, { method: "POST", signal: AbortSignal.timeout(20_000),
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
-      if (!res.ok) throw new Error(`RPC HTTP ${res.status}`);
-      const data = await res.json() as { result?: T; error?: { message: string } };
-      if (data.error) throw new Error(data.error.message);
+      if (!res.ok) {
+        await res.body?.cancel().catch(() => undefined);
+        throw new Error(`RPC HTTP ${res.status}`);
+      }
+      const buf = await readCappedBody(res, cap);
+      if (!buf) throw new Error("RPC response exceeded size cap");
+      let data: { result?: T; error?: { code?: unknown } };
+      try {
+        data = JSON.parse(new TextDecoder().decode(buf)) as typeof data;
+      } catch { throw new Error("RPC returned invalid JSON"); }
+      if (data.error) {
+        const code = typeof data.error.code === "number"
+          ? ` ${data.error.code}` : "";
+        throw new Error(`RPC error${code}`);
+      }
       if (data.result === undefined) throw new Error("RPC returned no result");
       return data.result as T;
     } catch (e) { if (attempt === 2) throw e; await Bun.sleep(500 * 2 ** attempt + Math.random() * 250); }
@@ -24,6 +44,44 @@ async function rpc<T>(method: string, params: unknown[]): Promise<T> {
   throw new Error("unreachable");
 }
 const arg = (n: string) => { const i = process.argv.indexOf(n); return i >= 0 ? process.argv[i + 1] : undefined; };
+
+interface Checkpoint { block_number: number; block_hash: string }
+
+/** Write-mode Supabase handle: origin validated before the
+ *  service key is sent anywhere (reaudit 13). */
+function supabaseWriteEnv(): { url: string; key: string } {
+  const url = process.env.SUPABASE_URL, key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !key)
+    throw new Error("--write needs SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY");
+  return { url: validateSupabaseOrigin(url.replace(/\/$/, "")), key };
+}
+
+async function readCheckpoint(
+  url: string, key: string,
+): Promise<Checkpoint | null> {
+  const r = await fetch(`${url}/rest/v1/indexer_checkpoints?select=block_number,block_hash&name=eq.hookit-launches`,
+    { headers: { apikey: key, authorization: `Bearer ${key}` },
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000) });
+  if (!r.ok) {
+    await r.body?.cancel().catch(() => undefined);
+    throw new Error(`checkpoint read ${r.status}`);
+  }
+  const buf = await readCappedBody(r, 64 * 1024);
+  if (!buf) throw new Error("checkpoint read exceeded size cap");
+  let rows: Checkpoint[];
+  try {
+    rows = JSON.parse(new TextDecoder().decode(buf)) as Checkpoint[];
+  } catch { throw new Error("checkpoint read returned invalid JSON"); }
+  if (!Array.isArray(rows)) throw new Error("checkpoint read malformed");
+  if (!rows[0]) return null;
+  const block = Number(rows[0].block_number);
+  if (!Number.isSafeInteger(block) || block < 0
+      || typeof rows[0].block_hash !== "string" || !rows[0].block_hash)
+    throw new Error("checkpoint read malformed");
+  return { block_number: block, block_hash: rows[0].block_hash };
+}
+
 async function main() {
   const chainId = parseInt(await rpc<string>("eth_chainId", []), 16);
   if (chainId !== INK_CHAIN_ID) throw new Error(`wrong chain ${chainId}`);
@@ -34,29 +92,45 @@ async function main() {
     throw new Error(`invalid chain head ${head}`);
   const confirmed = head - CONFIRMATIONS;
   const write = process.argv.includes("--write");
-  const url0 = process.env.SUPABASE_URL, key0 = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const allowGap = process.argv.includes("--allow-gap");
   let start: number | undefined = arg("--from") ? Number(arg("--from")) : undefined;
   if (start !== undefined && (!Number.isInteger(start) || start < 0))
     throw new Error("--from must be a non-negative integer block");
   const toArg = arg("--to") ? Number(arg("--to")) : undefined;
   if (toArg !== undefined && (!Number.isInteger(toArg) || toArg < 0))
     throw new Error("--to must be a non-negative integer block");
-  if (start === undefined && write) {
-    if (!url0 || !key0)
-      throw new Error("--write needs SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY");
-    // Resume from persisted checkpoint so delayed cron runs leave no
-    // gap. A failed checkpoint read must fail the run: falling back
-    // to the last 900 blocks would silently skip everything between
-    // the real checkpoint and that window, forever.
-    const r = await fetch(`${url0}/rest/v1/indexer_checkpoints?select=block_number&name=eq.hookit-launches`,
-      { headers: { apikey: key0, authorization: `Bearer ${key0}` },
-        redirect: "error",
-        signal: AbortSignal.timeout(15_000) });
-    if (!r.ok) throw new Error(`checkpoint read ${r.status}`);
-    const rows = await r.json() as { block_number: number }[];
-    if (rows[0]) start = Number(rows[0].block_number) + 1;
-  }
   const finalTo = Math.min(toArg ?? confirmed, confirmed);
+  let db: { url: string; key: string } | null = null;
+  if (write) {
+    db = supabaseWriteEnv();
+    // Always read the checkpoint in write mode (reaudit 13),
+    // even with an explicit --from: resume position, gap and
+    // reorg checks all depend on it. A failed read fails the
+    // run: falling back to a recent window would silently skip
+    // everything between the real checkpoint and that window.
+    const checkpoint = await readCheckpoint(db.url, db.key);
+    if (checkpoint) {
+      // Reorg guard: the stored hash must still be the canonical
+      // block at that height before resuming past it. Mismatch
+      // or unavailable block fails closed; an operator decides.
+      const stored = await rpc<{ hash: string } | null>(
+        "eth_getBlockByNumber",
+        ["0x" + checkpoint.block_number.toString(16), false]);
+      if (!stored?.hash
+          || stored.hash.toLowerCase() !== checkpoint.block_hash.toLowerCase())
+        throw new Error(
+          `checkpoint block ${checkpoint.block_number} hash mismatch; refusing to resume`);
+      if (start === undefined) start = checkpoint.block_number + 1;
+      else if (start > checkpoint.block_number + 1 && !allowGap)
+        throw new Error(
+          `--from ${start} leaves a gap after checkpoint ${checkpoint.block_number}; pass --allow-gap to accept`);
+    } else if (start === undefined) {
+      // Bootstrap must be explicit: guessing a start window for
+      // a fresh checkpoint would silently skip history forever.
+      throw new Error(
+        "no indexer checkpoint; pass explicit --from to bootstrap");
+    }
+  }
   let from = start ?? finalTo - 899;
   if (from > finalTo) { console.log(JSON.stringify({ chainId, head, confirmed, from, to: finalTo, note: "already at checkpoint" })); return; }
   // Catch up in <=900-block batches (bounded: 40 batches/run), checkpointing each.
@@ -70,8 +144,7 @@ async function main() {
   const events = dedupeEvents(logs.map(decodeLog).filter(Boolean) as never[]);
   console.log(JSON.stringify({ chainId, head, confirmed, from, to, rawLogs: logs.length, events: events.length, sample: events.slice(0, 3) }, null, 2));
   if (!write) return;
-  const url = process.env.SUPABASE_URL, key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!url || !key) throw new Error("--write needs SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY");
+  const { url, key } = db!;
   const headers = { apikey: key, authorization: `Bearer ${key}`, "content-type": "application/json", prefer: "resolution=merge-duplicates,return=minimal" };
   // Block timestamps, so radar signal times are event times, not
   // batch-observed times (live sample: +5 min, worse on catch-up).
@@ -94,34 +167,68 @@ async function main() {
     log_index: e.logIndex, source: e.source, decoder_version: e.decoderVersion }));
   for (let i = 0; i < rows.length; i += 200) {
     const r = await fetch(`${url}/rest/v1/chain_events?on_conflict=id`, { method: "POST", headers, redirect: "error", body: JSON.stringify(rows.slice(i, i + 200)), signal: AbortSignal.timeout(30_000) });
+    await r.body?.cancel().catch(() => undefined);
     if (!r.ok) throw new Error(`chain_events write ${r.status}`);
   }
   const block = await rpc<{ hash: string } | null>("eth_getBlockByNumber", ["0x" + to.toString(16), false]);
   if (!block?.hash) throw new Error(`checkpoint block ${to} unavailable`);
-  // Checkpoint must never regress: a backfill or slower concurrent
-  // run finishing late would otherwise rewind resume position and
-  // freshness (2026-12-30 reaudit). Events above are idempotent
-  // upserts, so skipping only the checkpoint write is safe.
-  const cur = await fetch(`${url}/rest/v1/indexer_checkpoints?select=block_number&name=eq.hookit-launches`,
-    { headers, redirect: "error", signal: AbortSignal.timeout(15_000) });
-  if (!cur.ok) throw new Error(`checkpoint read ${cur.status}`);
-  const curRows = await cur.json() as { block_number: number }[];
-  if (curRows[0] && Number(curRows[0].block_number) >= to) {
-    console.log(`wrote ${rows.length} events, checkpoint kept at ${curRows[0].block_number} (run ended at ${to})`);
+  // Checkpoint must never regress (reaudit 13): conditional
+  // PATCH only advances a row still behind this batch, atomically
+  // in the database. A backfill or slower concurrent run
+  // finishing late updates no row instead of rewinding resume
+  // position. Events above are idempotent upserts, so skipping
+  // only the checkpoint write is safe.
+  const patch = await fetch(
+    `${url}/rest/v1/indexer_checkpoints?name=eq.hookit-launches&block_number=lt.${to}`,
+    { method: "PATCH", redirect: "error", signal: AbortSignal.timeout(30_000),
+      headers: { ...headers, prefer: "return=representation" },
+      body: JSON.stringify({ chain_id: INK_CHAIN_ID, block_number: to, block_hash: block.hash, updated_at: new Date().toISOString() }) });
+  if (!patch.ok) {
+    await patch.body?.cancel().catch(() => undefined);
+    throw new Error(`checkpoint write ${patch.status}`);
+  }
+  const patchBuf = await readCappedBody(patch, 64 * 1024);
+  if (!patchBuf) throw new Error("checkpoint write exceeded size cap");
+  let patched: unknown[] = [];
+  try {
+    patched = JSON.parse(new TextDecoder().decode(patchBuf)) as unknown[];
+  } catch { throw new Error("checkpoint write returned invalid JSON"); }
+  if (Array.isArray(patched) && patched.length) {
+    console.log(`wrote ${rows.length} events, checkpoint ${to}`);
     continue;
   }
-  const r2 = await fetch(`${url}/rest/v1/indexer_checkpoints?on_conflict=name`, { method: "POST", headers, redirect: "error",
+  // No row advanced: either a checkpoint at/past this batch
+  // already exists, or there is no row yet (bootstrap insert).
+  const cur = await readCheckpoint(url, key);
+  if (cur && cur.block_number >= to) {
+    console.log(`wrote ${rows.length} events, checkpoint kept at ${cur.block_number} (run ended at ${to})`);
+    continue;
+  }
+  if (cur) throw new Error("checkpoint write made no progress");
+  const r2 = await fetch(`${url}/rest/v1/indexer_checkpoints`, { method: "POST", redirect: "error",
     signal: AbortSignal.timeout(30_000),
+    headers: { ...headers, prefer: "return=minimal" },
     body: JSON.stringify([{ name: "hookit-launches", chain_id: INK_CHAIN_ID, block_number: to, block_hash: block.hash, updated_at: new Date().toISOString() }]) });
-  if (!r2.ok) throw new Error(`checkpoint write ${r2.status}`);
+  await r2.body?.cancel().catch(() => undefined);
+  if (!r2.ok) {
+    // A concurrent bootstrap may have inserted first; accept
+    // only if its checkpoint is already at/past this batch.
+    const raced = await readCheckpoint(url, key).catch(() => null);
+    if (raced && raced.block_number >= to) {
+      console.log(`wrote ${rows.length} events, checkpoint kept at ${raced.block_number} (run ended at ${to})`);
+      continue;
+    }
+    throw new Error(`checkpoint write ${r2.status}`);
+  }
   console.log(`wrote ${rows.length} events, checkpoint ${to}`);
   }
 }
 main().catch((e) => {
   console.error(e);
   // Workflow annotation, same rationale as refresh: run logs need
-  // admin rights, annotations are public-API readable. Redact the
-  // service key if it ever appears; cap and escape metacharacters.
+  // admin rights, annotations are public-API readable. Errors
+  // above carry fixed reasons only (no upstream bodies); still
+  // redact the service key if it ever appears, cap and escape.
   const message = e instanceof Error ? e.message : String(e);
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY ?? "";
   const safe = (key ? message.split(key).join("[redacted]") : message)

@@ -33,6 +33,74 @@ export interface AuthUser {
   email: string;
 }
 
+/** Stream-read an upstream body with a hard byte cap (reaudit 13):
+ *  abort as soon as the body passes the cap instead of buffering
+ *  an unbounded text()/json(). Returns null on breach (body
+ *  cancelled); a bodyless response reads as empty bytes so
+ *  return=minimal writes stay distinguishable from a breach.
+ *  Callers convert null to their existing generic error. */
+export async function readCappedBody(
+  res: Response, cap: number,
+): Promise<Uint8Array | null> {
+  if (!res.body) return new Uint8Array(0);
+  const declared = Number(res.headers.get("content-length") ?? 0);
+  if (Number.isFinite(declared) && declared > cap) {
+    await res.body.cancel().catch(() => undefined);
+    return null;
+  }
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > cap) {
+      await reader.cancel().catch(() => undefined);
+      return null;
+    }
+    chunks.push(value);
+  }
+  const buf = new Uint8Array(total);
+  let off = 0;
+  for (const chunk of chunks) { buf.set(chunk, off); off += chunk.length; }
+  return buf;
+}
+
+/** Parse a capped body as JSON; null on breach, empty or invalid. */
+export async function readCappedJson(
+  res: Response, cap: number,
+): Promise<unknown> {
+  const buf = await readCappedBody(res, cap);
+  if (!buf || buf.length === 0) return null;
+  try {
+    return JSON.parse(new TextDecoder().decode(buf)) as unknown;
+  } catch { return null; }
+}
+
+/** Validate a Supabase base URL before the service-role key is
+ *  sent to it: https origin only (http for loopback dev), no
+ *  credentials, path, query or hash. Shared by Db and the
+ *  refresh/indexer scripts (reaudit 13). Returns the trimmed
+ *  origin without a trailing slash. */
+export function validateSupabaseOrigin(raw: string): string {
+  const base = raw.replace(/\/$/, "");
+  let parsed: URL;
+  try { parsed = new URL(base); } catch {
+    throw new Error("Server is not configured: SUPABASE_URL is not a valid URL.");
+  }
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname);
+  if ((parsed.protocol !== "https:" && !(local && parsed.protocol === "http:"))
+      || parsed.username || parsed.password || parsed.search || parsed.hash
+      || (parsed.pathname !== "" && parsed.pathname !== "/")) {
+    throw new Error("Server is not configured: SUPABASE_URL must be an https origin.");
+  }
+  return base;
+}
+
+const POSTGREST_CAP = 32 * 1024 * 1024;
+const AUTH_CAP = 64 * 1024;
+
 // Isolate-local 30s cache for heavy read RPCs: health_summary
 // groups every snapshot bucket and was called 2-3x per request,
 // intermittently timing out on launch night (2026-12-29).
@@ -59,17 +127,7 @@ export class Db {
     // The service-role key is sent to this origin on every call:
     // refuse plaintext or credentialed URLs so a misconfigured env
     // cannot leak it over http or to a lookalike host shape.
-    let parsed: URL;
-    try { parsed = new URL(rawBase); } catch {
-      throw new Error("Server is not configured: SUPABASE_URL is not a valid URL.");
-    }
-    const local = ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname);
-    if ((parsed.protocol !== "https:" && !(local && parsed.protocol === "http:"))
-        || parsed.username || parsed.password || parsed.search || parsed.hash
-        || (parsed.pathname !== "" && parsed.pathname !== "/")) {
-      throw new Error("Server is not configured: SUPABASE_URL must be an https origin.");
-    }
-    this.#base = rawBase;
+    this.#base = validateSupabaseOrigin(rawBase);
   }
 
   private headers(extra: Record<string, string> = {}): Record<string, string> {
@@ -102,10 +160,16 @@ export class Db {
           signal: AbortSignal.timeout(8_000),
           headers: { ...this.headers(), ...(init.headers ?? {}) },
         });
-        const text = await res.text();
+        // Bounded body (reaudit 13): a poisoned/huge PostgREST
+        // response must not buffer without limit in the isolate.
+        // Breach reads as the generic database error and, via the
+        // catch below, is never retried.
+        const buf = await readCappedBody(res, POSTGREST_CAP);
+        if (!buf) throw new Error("Database request failed.");
         let data: unknown = null;
         try {
-          data = text ? JSON.parse(text) : null;
+          data = buf.length
+            ? JSON.parse(new TextDecoder().decode(buf)) : null;
         } catch {
           data = null;
         }
@@ -206,7 +270,13 @@ export class Db {
           signal: AbortSignal.timeout(8_000),
           headers: { ...this.headers(), prefer: "count=exact" },
         });
-        data = await res.json().catch(() => null) as T[] | null;
+        const buf = await readCappedBody(res, POSTGREST_CAP);
+        // Cap breach is deterministic: fail, never re-download.
+        if (!buf) { data = null; break; }
+        try {
+          data = buf.length
+            ? JSON.parse(new TextDecoder().decode(buf)) as T[] : null;
+        } catch { data = null; }
         if (res.ok && Array.isArray(data)) break;
         if (attempt === 2 || !(res.status === 429 || res.status >= 500)) break;
       } catch { if (attempt === 2) break; }
@@ -326,7 +396,7 @@ export class Db {
         ...(init.headers ?? {}),
       },
     });
-    const data = await res.json().catch(() => null) as
+    const data = await readCappedJson(res, AUTH_CAP) as
       | Record<string, unknown>
       | null;
     return { status: res.status, data };
@@ -361,12 +431,13 @@ export class Db {
 
   async adminCreateUser(email: string, password: string): Promise<string> {
     const res = await fetch(`${this.#base}/auth/v1/admin/users`, {method:"POST",redirect:"error",signal:AbortSignal.timeout(20000),headers:this.headers(),body:JSON.stringify({email,password,email_confirm:true})});
-    const data:any=await res.json().catch(()=>null);
+    const data:any=await readCappedJson(res, AUTH_CAP);
     if(!res.ok||!data?.id) throw new Error("Account setup failed.");
     return String(data.id);
   }
   async adminSetPassword(userId: string, password: string): Promise<void> {
     const res = await fetch(`${this.#base}/auth/v1/admin/users/${encodeURIComponent(userId)}`, {method:"PUT",redirect:"error",signal:AbortSignal.timeout(20000),headers:this.headers(),body:JSON.stringify({password})});
+    await res.body?.cancel().catch(() => undefined);
     if(!res.ok) throw new Error("Account setup failed.");
   }
   async signOut(accessToken: string): Promise<void> {
@@ -386,6 +457,7 @@ export class Db {
         authorization: `Bearer ${this.#serviceKey}`,
       },
     });
+    await res.body?.cancel().catch(() => undefined);
     if (!res.ok && res.status !== 404) {
       throw new Error("Account deletion failed. Your data is unchanged.");
     }

@@ -72,10 +72,14 @@ describe("spectra crawlable page", () => {
   });
 
   test("page needs no inline script, so the production CSP allows it", () => {
-    // script-src is 'self' without 'unsafe-inline'; the only script
-    // allowed is the JSON-LD data block.
+    // script-src is 'self' without 'unsafe-inline'; allowed scripts
+    // are the JSON-LD data block and the same-origin theme init
+    // (reaudit13, so /spectra follows the saved theme like /status).
     const scripts = spectra.match(/<script[^>]*>/g) ?? [];
-    expect(scripts).toEqual(['<script type="application/ld+json">']);
+    expect(scripts).toEqual([
+      '<script src="/theme-init.js">',
+      '<script type="application/ld+json">',
+    ]);
   });
 });
 

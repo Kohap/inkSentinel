@@ -50,10 +50,14 @@ export const TOKEN_PENDING_COPY =
 /** Independent gate actions: Copy, Buy and Scan open separately.
  *  Scan appears only when the indexed flag is set; before that a
  *  published identity shows the awaiting-indexing state instead. */
-export function GateActions({ variant, describedBy, config, display, copyState, onCopy }: {
+export function GateActions({ variant, describedBy, config, display, copyState, onCopy, onNavigate }: {
   variant: "sheet" | "footer"; describedBy?: string;
   config: LaunchConfig; display: LaunchDisplay;
   copyState: "idle" | "copied" | "failed"; onCopy: () => void;
+  /** Sheet only: close before the Scan link navigates, so the
+   *  launch detail never opens underneath the sheet (reaudit 13),
+   *  including when the hash is already the scan target. */
+  onNavigate?: () => void;
 }) {
   const g = display.gates;
   return (
@@ -83,7 +87,7 @@ export function GateActions({ variant, describedBy, config, display, copyState, 
         </button>
       )}
       {g.scan && config.contract && (
-        <a className="tk-btn tk-btn-scan"
+        <a className="tk-btn tk-btn-scan" onClick={onNavigate}
           href={`#scanner?token=${config.contract.toLowerCase()}`}>
           Scan {config.identity?.name ?? "token"}
         </a>
@@ -102,7 +106,7 @@ export type TokenSection = "token-utility" | "tokenomics";
 export function TokenUtilityCopy({ config, display }: {
   config: LaunchConfig; display: LaunchDisplay;
 }) {
-  const proTag = display.gates.pro ? "Active"
+  const proTag = display.gates.pro ? "Live"
     : display.state === "paused" ? "Paused" : "Planned";
   const advTag = display.gates.burns || display.gates.monthlyFallback
     ? "Active" : display.state === "live" ? "Burns not open yet"
@@ -143,8 +147,8 @@ export function TokenUtilityCopy({ config, display }: {
               : display.state === "live"
                 ? "Burns are not open yet and no fallback path is available."
                 : "No amount is approved and no burn or fallback path is available."}{" "}
-          Terms may only be reduced at a 30-day review, with owner approval
-          and seven days of public notice.
+          Adaptive pricing reviews may only reduce the Pro minimum and
+          burn amount, with owner approval and seven days of public notice.
         </p>
       </section>
       <p className="tk-note">
@@ -263,7 +267,8 @@ function TokenSheet({ onClose, onSeeUtility }: {
           ["pending", "scheduled", "verifying", "delayed"].includes(display.state) &&
           <p className="tk-pending">{TOKEN_PENDING_COPY}</p>}
         <GateActions variant="sheet" describedBy={noteId} config={config}
-          display={display} copyState={copyState} onCopy={copyCa} />
+          display={display} copyState={copyState} onCopy={copyCa}
+          onNavigate={onClose} />
         <p className="tk-note" id={noteId}>
           {loading
             ? "Checking token status."
@@ -296,6 +301,13 @@ export function TokenHeaderControl({ onSeeUtility }: {
   const { config, serverNow, status } = useLaunchSync();
   const display = deriveLaunchDisplay(config, serverNow);
   const [open, setOpen] = useState(false);
+  // Navigation closes the sheet (reaudit 13): the Scan link and
+  // any other hash change must not leave it over the new route.
+  useEffect(() => {
+    const onHashChange = () => setOpen(false);
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
   return (
     <span className="tk-header" role="group" aria-label={`${tokenDisplayLabel(config)} on Ink`}>
       <button

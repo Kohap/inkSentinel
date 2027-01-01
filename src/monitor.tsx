@@ -533,6 +533,13 @@ export function CreatorPassport({ address, onClose, onOpen, onViewInScanner }: {
                       High {s.bandCounts.high} · Extreme {s.bandCounts.extreme}
                       {s.quoteAssets.length ? <> · quotes {s.quoteAssets.join(", ")}</> : null}
                     </p>
+                    {s.coverageCounts && (
+                      <p className="mt-1.5 font-mono text-[13px] text-[var(--dim)]">
+                        Coverage across launches: {s.coverageCounts.complete} complete ·{" "}
+                        {s.coverageCounts.partial} partial · {s.coverageCounts.insufficient} insufficient.
+                        The average risk index mixes those coverage levels.
+                      </p>
+                    )}
                     <p className="mt-1.5 text-xs leading-relaxed text-[var(--faint)]">
                       Repeat launching is a signal to investigate, not proof of intent.
                     </p>
@@ -576,7 +583,7 @@ export function CreatorPassport({ address, onClose, onOpen, onViewInScanner }: {
                             <span className="ml-2 text-xs text-[var(--faint)]">{ageLabel(l.launchedAt, d.snapshotAt)}</span>
                           </span>
                           <span className="shrink-0 font-mono text-xs text-[var(--dim)]">
-                            risk {l.score} · liq {usd(l.liquidity)} · vol {usd(l.volume24h)}
+                            risk {l.score} · {l.coverage ?? "unknown"} coverage · liq {usd(l.liquidity)} · vol {usd(l.volume24h)}
                           </span>
                         </button>
                       ))}
@@ -616,6 +623,17 @@ function PrefsForm({ prefs }: { prefs: Alerts["prefs"] }) {
   const [hookChange, setHookChange] = useState(prefs.hookChange);
   const [newCreatorLaunch, setNewCreatorLaunch] = useState(prefs.newCreatorLaunch);
   const [saved, setSaved] = useState(false);
+  // Edit-during-save guard (reaudit 13): "Saved." may only appear
+  // when the form still holds exactly what was submitted. An edit
+  // made while the save was in flight is not saved yet, and saying
+  // otherwise would silently lose it.
+  const formValues = {
+    scoreMove, liquidityDropPct, bandChange, feeChange,
+    hookChange, newCreatorLaunch,
+  };
+  const formValuesRef = useRef(formValues);
+  formValuesRef.current = formValues;
+  const saveSnapshotRef = useRef<string | null>(null);
   const save = useMutation({
     mutationFn: (values: {
       scoreMove: number; liquidityDropPct: number;
@@ -623,7 +641,9 @@ function PrefsForm({ prefs }: { prefs: Alerts["prefs"] }) {
       hookChange: boolean; newCreatorLaunch: boolean;
     }) => api.setAlertPrefs(values),
     onSuccess: () => {
-      setSaved(true);
+      if (JSON.stringify(formValuesRef.current) === saveSnapshotRef.current) {
+        setSaved(true);
+      }
       void queryClient.invalidateQueries({ queryKey: ["alerts"] });
     },
   });
@@ -650,6 +670,7 @@ function PrefsForm({ prefs }: { prefs: Alerts["prefs"] }) {
           return;
         }
         setFormError("");
+        saveSnapshotRef.current = JSON.stringify(formValuesRef.current);
         save.mutate({
           scoreMove: move, liquidityDropPct: drop,
           bandChange, feeChange, hookChange, newCreatorLaunch,
@@ -671,13 +692,13 @@ function PrefsForm({ prefs }: { prefs: Alerts["prefs"] }) {
         <label className="block text-sm font-medium">
           Risk index move (points)
           <input {...FIELDS.setAlertPrefs.scoreMove} value={scoreMove}
-            onChange={(e) => setScoreMove(e.target.value)}
+            onChange={(e) => { setScoreMove(e.target.value); setSaved(false); }}
             className="mt-1.5 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--field)] px-3 py-2 font-mono text-sm outline-none focus:border-[var(--purple)]" />
         </label>
         <label className="block text-sm font-medium">
           Liquidity drop (%)
           <input {...FIELDS.setAlertPrefs.liquidityDropPct} value={liquidityDropPct}
-            onChange={(e) => setLiquidityDropPct(e.target.value)}
+            onChange={(e) => { setLiquidityDropPct(e.target.value); setSaved(false); }}
             className="mt-1.5 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--field)] px-3 py-2 font-mono text-sm outline-none focus:border-[var(--purple)]" />
         </label>
       </div>
@@ -685,7 +706,7 @@ function PrefsForm({ prefs }: { prefs: Alerts["prefs"] }) {
         {toggles.map(([label, value, set]) => (
           <label key={label} className="flex min-h-11 cursor-pointer items-center gap-3 text-sm">
             <input type="checkbox" checked={value}
-              onChange={(e) => set(e.target.checked)}
+              onChange={(e) => { set(e.target.checked); setSaved(false); }}
               className="h-4 w-4 accent-[var(--purple)]" />
             {label}
           </label>
@@ -786,7 +807,7 @@ function SavedReports({ onOpen, onToast }: {
                 className="min-h-11 min-w-0 flex-1 text-left text-sm font-medium">
                 {r.name} <span className="font-mono text-xs text-[var(--dim)]">${r.ticker}</span>
                 <span className="block font-mono text-[11px] font-normal text-[var(--faint)]">
-                  risk {r.score} · saved {fmtTime(r.createdAt)}
+                  risk {r.score} at save · coverage in report · saved {fmtTime(r.createdAt)}
                 </span>
               </button>
               <button type="button" className={btnGhost}
@@ -1013,6 +1034,13 @@ function RuleEditor({ target, onClose, onSaved }: {
   const queryClient = useQueryClient();
   const [preset, setPreset] = useState<RulePreset>(target.preset);
   const [config, setConfig] = useState<RuleConfig>(target.config);
+  // String state for the numeric thresholds, mirroring PrefsForm
+  // (reaudit 13): Number("") snapped a cleared field to 0, which
+  // silently disabled the condition. Clearing now leaves the last
+  // valid config untouched and blocks save with an inline error;
+  // only an explicit 0 turns a condition off.
+  const [scoreMoveText, setScoreMoveText] = useState(String(target.config.scoreMove));
+  const [liquidityText, setLiquidityText] = useState(String(target.config.liquidityDropPct));
   const [error, setError] = useState("");
   const save = useMutation({
     mutationFn: (snapshot: { preset: RulePreset; config: RuleConfig }) =>
@@ -1025,8 +1053,27 @@ function RuleEditor({ target, onClose, onSaved }: {
   });
   const applyPreset = (p: RulePreset) => {
     setPreset(p);
-    if (p !== "custom") setConfig({ ...RULE_PRESETS[p].config });
+    if (p !== "custom") {
+      const next = { ...RULE_PRESETS[p].config };
+      setConfig(next);
+      setScoreMoveText(String(next.scoreMove));
+      setLiquidityText(String(next.liquidityDropPct));
+      setError("");
+    }
   };
+  const parseThreshold = (text: string, min: number, max: number) => {
+    const n = Number(text);
+    return text.trim() !== "" && Number.isInteger(n)
+      && (n === 0 || (n >= min && n <= max)) ? n : null;
+  };
+  const scoreMoveValue = parseThreshold(scoreMoveText, 3, 50);
+  const liquidityValue = parseThreshold(liquidityText, 5, 90);
+  const scoreMoveError = scoreMoveValue === null
+    ? "Index rise must be 0 (off) or a whole number from 3 to 50 points."
+    : "";
+  const liquidityError = liquidityValue === null
+    ? "Liquidity fall must be 0 (off) or a whole number from 5 to 90 percent."
+    : "";
   const edit = (patch: Partial<RuleConfig>) => {
     setConfig((c) => ({ ...c, ...patch }));
     setPreset("custom");
@@ -1048,12 +1095,21 @@ function RuleEditor({ target, onClose, onSaved }: {
         <button type="button" className={btnDark} disabled={save.isPending}
           onClick={() => {
             if (save.isPending) return;
-            if (summarizeRule(config).length === 0) {
+            if (scoreMoveValue === null || liquidityValue === null) {
+              setError(scoreMoveError || liquidityError);
+              return;
+            }
+            const finalConfig = {
+              ...config,
+              scoreMove: scoreMoveValue,
+              liquidityDropPct: liquidityValue,
+            };
+            if (summarizeRule(finalConfig).length === 0) {
               setError("Choose at least one condition.");
               return;
             }
             setError("");
-            save.mutate({ preset, config: { ...config } });
+            save.mutate({ preset, config: finalConfig });
           }}>
           {save.isPending ? "Saving…" : "Save rule"}
         </button>
@@ -1080,18 +1136,35 @@ function RuleEditor({ target, onClose, onSaved }: {
             <label className="block text-sm">
               Index rises by (pts, 0 = off)
               <input {...FIELDS.saveAlertRule.config.scoreMove}
-                value={config.scoreMove}
-                onChange={(e) => edit({ scoreMove: Number(e.target.value) || 0, scoreRiseOnly: true })}
+                value={scoreMoveText}
+                aria-invalid={scoreMoveError !== ""}
+                onChange={(e) => {
+                  setScoreMoveText(e.target.value);
+                  const n = parseThreshold(e.target.value, 3, 50);
+                  if (n !== null) edit({ scoreMove: n, scoreRiseOnly: true });
+                  else setPreset("custom");
+                }}
                 className="mt-1.5 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--field)] px-3 py-2 font-mono text-sm outline-none focus:border-[var(--purple)]" />
             </label>
             <label className="block text-sm">
               Liquidity falls by (%, 0 = off)
               <input {...FIELDS.saveAlertRule.config.liquidityDropPct}
-                value={config.liquidityDropPct}
-                onChange={(e) => edit({ liquidityDropPct: Number(e.target.value) || 0 })}
+                value={liquidityText}
+                aria-invalid={liquidityError !== ""}
+                onChange={(e) => {
+                  setLiquidityText(e.target.value);
+                  const n = parseThreshold(e.target.value, 5, 90);
+                  if (n !== null) edit({ liquidityDropPct: n });
+                  else setPreset("custom");
+                }}
                 className="mt-1.5 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--field)] px-3 py-2 font-mono text-sm outline-none focus:border-[var(--purple)]" />
             </label>
           </div>
+          {(scoreMoveError || liquidityError) && (
+            <p role="alert" className="mt-2 text-sm text-[var(--red)]">
+              {scoreMoveError || liquidityError}
+            </p>
+          )}
           <div className="mt-2 space-y-1">
             {toggles.map(([key, label]) => (
               <label key={key} className="flex min-h-11 cursor-pointer items-center gap-3 text-sm">
@@ -1651,7 +1724,7 @@ export function AlertsPage({ onOpen, onScan, onToast }: {
                           ${w.ticker}
                           {w.score != null && (
                             <span className="ml-1.5 font-mono text-[11px] font-normal text-[var(--faint)]">
-                              risk {w.score}
+                              risk {w.score}{w.coverage ? ` · ${w.coverage} coverage` : " · coverage unknown"}
                             </span>
                           )}
                         </span>
@@ -1871,9 +1944,18 @@ export function RadarPage({ onOpen }: { onOpen: (address: string) => void }) {
       sessionStorage.removeItem("inksentinel-radar-preset");
       const preset = JSON.parse(raw);
       const map: Record<string, string> = { launches: "launch", warnings: "warning" };
-      if (typeof preset.signal === "string")
-        setFilter(map[preset.signal] ?? preset.signal);
-      if (Number.isInteger(preset.minRisk)) setMinRisk(preset.minRisk);
+      if (typeof preset.signal === "string") {
+        // Land only on a filter with a visible button (reaudit
+        // 13): "warnings" maps to the Warning filter below, and
+        // an unknown stored signal falls back to All instead of
+        // an invisible filter state no button shows as pressed.
+        const mapped = map[preset.signal] ?? preset.signal;
+        setFilter(["all", "launch", "warning", "critical", "reduced"].includes(mapped)
+          ? mapped : "all");
+      }
+      if (Number.isInteger(preset.minRisk)) {
+        setMinRisk(Math.min(100, Math.max(0, preset.minRisk)));
+      }
     } catch { /* manual filtering stays free */ }
   }, []);
   const [search, setSearch] = useState("");

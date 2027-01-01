@@ -277,9 +277,13 @@ describe("placement and copy", () => {
     expect(handlers).toContain("publicLaunchConfig(record)");
     expect(handlers).toContain("tokenLaunchAdmin");
     expect(handlers).toContain("parsePersistedLaunchRecord");
-    expect(page).toContain("if (!isAdmin) return null;");
-    expect(page).toContain("Emergency pause");
-    expect(page).toContain("Report contract status");
+    // Reaudit13: admin panel moved to an unimported module so it no
+    // longer ships in the token page chunk; still owner-gated there.
+    const adminPanel = read("src/launchAdminPanel.tsx");
+    expect(adminPanel).toContain("if (!isAdmin) return null;");
+    expect(adminPanel).toContain("Emergency pause");
+    expect(adminPanel).toContain("Report contract status");
+    expect(page).not.toContain("Launch administration");
   });
 
   test("migration authored pending/off, not run by tests", () => {

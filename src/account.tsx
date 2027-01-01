@@ -136,6 +136,14 @@ export function AccountMenu({ go, onToast, onSignIn }: {
     },
   });
 
+  // Navigation closes the menu (reaudit 13): hash links and
+  // Back/Forward must not leave it floating over the new route.
+  useEffect(() => {
+    const onHashChange = () => { setOpen(false); setConfirm(null); };
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
+
   useEffect(() => {
     if (!open) return;
     const outside = (e: Event) => {
@@ -174,9 +182,13 @@ export function AccountMenu({ go, onToast, onSignIn }: {
         {logoutNode}
         <button
           type="button"
-          aria-label="Sign in"
+          aria-label={account.error ? "Sign in" : "Checking account"}
+          // While the account read is in flight this must not open
+          // sign-in (reaudit 13): a signed-in user could land in a
+          // fresh sign-in flow just for clicking during the check.
+          disabled={!account.error}
           onClick={onSignIn}
-          className="inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--line)] bg-[var(--field)] px-3.5 text-sm font-medium text-[var(--ink)] transition-colors duration-150 hover:border-[var(--purple-line)] hover:text-[var(--purple-text)] max-[640px]:px-2.5"
+          className="inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--line)] bg-[var(--field)] px-3.5 text-sm font-medium text-[var(--ink)] transition-colors duration-150 hover:border-[var(--purple-line)] hover:text-[var(--purple-text)] disabled:cursor-default disabled:opacity-70 max-[640px]:px-2.5"
         >
           <CircleUserRound className="h-[18px] w-[18px] shrink-0" aria-hidden />
           <span className="max-[640px]:hidden">
