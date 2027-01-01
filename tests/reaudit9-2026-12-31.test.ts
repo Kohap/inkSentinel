@@ -73,10 +73,12 @@ describe("reaudit9 backend", () => {
     expect(refresh).not.toContain("for (let hi = cutoff");
   });
 
-  test("caps ignore tombstones, resolveAddress is bounded", () => {
+  test("caps bound tombstones, resolveAddress is bounded", () => {
     const handlers = read("functions/_lib/handlers.ts");
     expect(handlers).toContain("deleted_at=is.null");
-    expect(handlers).toContain("watched=eq.true`) >= MAX_WATCH_ROWS");
+    // Reaudit 10: watch-note cap counts all rows like toggleWatch;
+    // alert rules keep an active cap plus a total-row bound.
+    expect(handlers).toContain("MAX_ALERT_RULE_ROWS = 2000");
     expect(handlers).not.toContain("or=(address.eq.");
     expect(handlers).toContain('record.config.state === "live"');
     expect(read("functions/_lib/health.ts")).toContain("4_102_444_800");

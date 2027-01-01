@@ -105,7 +105,8 @@ export function TokenUtilityCopy({ config, display }: {
   const proTag = display.gates.pro ? "Active"
     : display.state === "paused" ? "Paused" : "Planned";
   const advTag = display.gates.burns || display.gates.monthlyFallback
-    ? "Active" : display.state === "paused" ? "Paused" : "Planned";
+    ? "Active" : display.state === "live" ? "Burns not open yet"
+    : display.state === "paused" ? "Paused" : "Planned";
   return (
     <div className="tk-utility">
       <section aria-label="InkSentinel Pro">
@@ -139,7 +140,9 @@ export function TokenUtilityCopy({ config, display }: {
             ? "The burn path is active; the monthly fallback is not."
             : display.gates.monthlyFallback
               ? "The monthly fallback is active; no burn path is available."
-              : "No amount is approved and no burn or fallback path is available."}
+              : display.state === "live"
+                ? "Burns are not open yet and no fallback path is available."
+                : "No amount is approved and no burn or fallback path is available."}
           Terms may only be reduced at a 30-day review, with owner approval
           and seven days of public notice.
         </p>

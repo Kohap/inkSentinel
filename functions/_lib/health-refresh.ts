@@ -97,7 +97,10 @@ export function decideManualRefresh(args: {
   dispatchConfigured: boolean;
 }): ManualRefreshDecision {
   const { state, adminId, nowMs, fetchedAtSec, dispatchConfigured } = args;
-  const stale = fetchedAtSec <= 0
+  // A future or non-finite stamp is corrupt evidence, not fresh:
+  // it must not wedge manual refresh as already-current forever.
+  const stale = !Number.isFinite(fetchedAtSec) || fetchedAtSec <= 0
+    || fetchedAtSec * 1000 > nowMs + 5 * 60_000
     || nowMs - fetchedAtSec * 1000 >= MANUAL_REFRESH_COOLDOWN_MS;
   if (!stale) return { action: "already-current" };
   if (!dispatchConfigured) {

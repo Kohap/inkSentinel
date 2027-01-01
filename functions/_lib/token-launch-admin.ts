@@ -208,6 +208,21 @@ export function applyLaunchChange(
     const feeContract = next.feeDisclosure.verification.contract;
     if (feeContract !== null && feeContract !== next.contract)
       throw new Error(INVALID);
+    // Newly opening a gate (or first claiming verified identity)
+    // needs the same verified fee disclosure as going live, in
+    // any state: a self-asserted digest in verifying/paused must
+    // not reveal identity or open Pro. Edits that keep already
+    // open gates on an already verified record are unaffected.
+    const newlyOpening = !cur.verifiedLive
+      || (Object.keys(next.gates) as (keyof typeof next.gates)[])
+        .some((k) => next.gates[k] && !cur.gates[k])
+      || (next.indexed && !cur.indexed);
+    if (newlyOpening
+        && (feeDisclosureBlocksActivation(next.feeDisclosure)
+          || feeContract !== next.contract
+          || next.feeDisclosure.verification.evidenceDigest !==
+            patch.verificationEvidenceDigest.trim()))
+      throw new Error(INVALID);
   }
   if (next.state === "delayed" && !next.delayMessage) throw new Error(INVALID);
   if (next.state === "live") {

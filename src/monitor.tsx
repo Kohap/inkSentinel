@@ -61,20 +61,23 @@ export function fmtTime(unixSec: number): string {
   return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${hh}:${mm} UTC`;
 }
 
-// Owner removed the always-on internal status line. A snapshot
-// older than 75 minutes is product information, not status: label
-// it on every data surface so frozen numbers never read as live.
-// (45/60 bands stay on the board stamp and /status only; the
-// owner removed always-on status from these surfaces.)
+// Owner removed the always-on internal status line. Past the
+// published 45-minute healthy band a snapshot's age is product
+// information, not status: label it on every data surface with
+// the same 45/60/90 bands as the board stamp and /status, so
+// frozen numbers never read as live and surfaces never disagree.
 export function SnapshotLine({ snapshot }: { snapshot: SnapshotMeta | undefined }) {
   const capturedAt = snapshot?.lastCapturedAt ?? 0;
   if (!capturedAt) return null;
   const ageSec = Math.floor(Date.now() / 1000) - capturedAt;
-  if (ageSec <= 75 * 60) return null;
-  const band = ageSec <= 90 * 60 ? "Stale" : "Critical";
+  if (ageSec <= 45 * 60) return null;
+  const band = ageSec <= 60 * 60 ? "Delayed"
+    : ageSec <= 90 * 60 ? "Stale" : "Critical";
   const age = ageSec >= 86400
     ? `${(ageSec / 86400).toFixed(1)} days`
-    : `${(ageSec / 3600).toFixed(1)} hours`;
+    : ageSec >= 7200
+      ? `${(ageSec / 3600).toFixed(1)} hours`
+      : `${Math.round(ageSec / 60)} minutes`;
   return (
     <p role="status" className="text-xs text-[var(--amber)]">
       {band}: snapshot {fmtTime(capturedAt)} ({age} old). Numbers do not

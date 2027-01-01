@@ -528,8 +528,10 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
   useEffect(() => {
     if (prevAddress.current === address) return;
     prevAddress.current = address;
+    window.clearTimeout(closeTimer.current);
     setNoteDraft(null);
     setCopied(false);
+    setCopyFailed(false);
     setConfirmDiscard(false);
     setPendingOpen(null);
     setPendingAlerts(false);
@@ -598,9 +600,9 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
         if (overflowOpen) { setOverflowOpen(false); overflowBtn.current?.focus(); return; }
         requestClose(); return;
       }
-      if (full || e.key !== "Tab" || !sheetRef.current) return;
+      if (e.key !== "Tab" || !sheetRef.current) return;
       const focusable = sheetRef.current.querySelectorAll<HTMLElement>(
-        'button:not([disabled]), a[href]:not([tabindex="-1"]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        'button:not([disabled]):not([tabindex="-1"]), a[href]:not([tabindex="-1"]), input:not([disabled]):not([tabindex="-1"]), select:not([disabled]):not([tabindex="-1"]), textarea:not([disabled]):not([tabindex="-1"]), [tabindex]:not([tabindex="-1"])',
       );
       if (focusable.length === 0) return;
       const first = focusable[0]!;
@@ -662,8 +664,8 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
   const inner = full ? "mx-auto w-full max-w-[1120px]" : "w-full";
 
   return (
-    <div className="fixed inset-0 z-50" role={full ? "region" : "dialog"}
-      aria-modal={full ? undefined : true}
+    <div className="fixed inset-0 z-50" role="dialog"
+      aria-modal={true}
       aria-label={launch ? `${launch.name} risk detail` : "Launch risk detail"}>
       {!full && (
         <button type="button" aria-hidden tabIndex={-1} onClick={requestClose}
@@ -718,6 +720,11 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
                   {copied && <span className="text-[var(--emerald)]">copied</span>}
                   {copyFailed && <span role="status" className="text-[var(--red)]">Copy failed. Select the address to copy it manually.</span>}
                   <span>· Ink · {ageAtSnapshotLabel(launch.launchedAt, d?.snapshotAt ?? snapshotAt)}</span>
+                  {isStale(d?.snapshotAt ?? snapshotAt) && (
+                    <span role="status" className="text-[var(--amber)]">
+                      · snapshot {snapshotAgeLabel(d?.snapshotAt ?? snapshotAt)}, figures may have moved
+                    </span>
+                  )}
                   <span className="max-sm:hidden">
                     · vs {launch.quoteAsset || "unknown quote"} · {launch.rail || "unknown"} rail
                     {" · "}{feeLabel(launch)}
@@ -1304,18 +1311,21 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
 
 function ScanForm({ initial, onScan, id }: {
   initial: string;
-  onScan: (query: string) => void;
+  onScan: (query: string) => void | Promise<void>;
   id: string;
 }) {
   const [query, setQuery] = useState(initial);
   const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
   useEffect(() => { setQuery(initial); }, [initial]);
   const submit = (e: FormEvent) => {
     e.preventDefault();
+    if (busy) return;
     const q = query.trim();
     if (!q) { setError("Enter a contract address, ticker or creator wallet."); return; }
     setError("");
-    onScan(q);
+    setBusy(true);
+    void Promise.resolve(onScan(q)).finally(() => setBusy(false));
   };
   return (
     <form onSubmit={submit} noValidate>
@@ -1335,8 +1345,8 @@ function ScanForm({ initial, onScan, id }: {
           onChange={(e) => setQuery(e.target.value)}
           aria-invalid={error ? true : undefined}
         />
-        <button type="submit" className="pv-solid">
-          Scan
+        <button type="submit" className="pv-solid" disabled={busy} aria-busy={busy || undefined}>
+          {busy ? "Scanning…" : "Scan"}
           <svg className="pv-arrow" viewBox="0 0 24 24" aria-hidden="true">
             <path d="M3 12h17m-7-7 7 7-7 7" stroke="currentColor" strokeWidth="1.8" fill="none" />
           </svg>
@@ -1353,7 +1363,7 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
   error: boolean;
   selectedAddress: string | null;
   onRetry: () => void;
-  onScanCoin: (query: string) => void;
+  onScanCoin: (query: string) => void | Promise<void>;
   onBrowse: () => void;
   onOpenLaunch: (address: string) => void;
   onCreator: (wallet: string) => void;
@@ -1376,7 +1386,7 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
     setScanCount((n) => n + 1);
     setScanning(true);
     window.setTimeout(() => setScanning(false), 950);
-    onScanCoin(query);
+    return onScanCoin(query);
   };
   const examples = (data?.launches ?? []).slice(0, 3);
   const tryLaunch = data?.launches.find((l) => l.ticker.toUpperCase() === "HKT") ?? top;
@@ -1453,7 +1463,7 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
             <p className="py-2 text-center text-sm text-[var(--dim)]">Loading launches…</p>
           </div>
         )}
-        {error && !loading && (
+        {error && !loading && !data && (
           <div className="border-t border-[var(--line)] py-10 text-center">
             <OctagonAlert className="mx-auto h-6 w-6 text-[var(--red)]" aria-hidden />
             <p className="mt-3 text-sm font-medium">Could not load launch data.</p>
@@ -2363,8 +2373,8 @@ export function App() {
     window.clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(null), 3600);
   };
-  const invalidate = () => {
-    void queryClient.invalidateQueries({ queryKey: ["board"] });
+  const invalidate = (skipBoard = false) => {
+    if (!skipBoard) void queryClient.invalidateQueries({ queryKey: ["board"] });
     void queryClient.invalidateQueries({ queryKey: ["alerts"] });
     void queryClient.invalidateQueries({ queryKey: ["monitor"] });
     void queryClient.invalidateQueries({ queryKey: ["data-health"] });
@@ -2380,9 +2390,11 @@ export function App() {
     mutationFn: async () => {
       await queryClient.refetchQueries(
         { queryKey: ["board"] }, { throwOnError: true });
-      invalidate();
+      invalidate(true);
     },
-    onSuccess: () => showToast("Showing the latest published snapshot. Refresh runs every 30 minutes; see /status."),
+    onSuccess: () => showToast(stale
+      ? `Showing the latest published snapshot, which is ${ageWarning} (${snapshotAgeLabel(stats?.fetchedAt ?? 0)}). Refresh runs every 30 minutes; see /status.`
+      : "Showing the latest published snapshot. Refresh runs every 30 minutes; see /status."),
     onError: () => showToast("Refresh failed. Showing the last loaded snapshot."),
   });
   // Per-address in-flight guard: a double-tap on a star must not fire
@@ -2929,6 +2941,7 @@ export function App() {
 
       {route.token && (
         <LaunchDetail
+          key={viewerId ?? "guest"}
           address={route.token}
           full={route.fullAnalysis}
           initial={data?.launches.find((l) => l.address === route.token)}

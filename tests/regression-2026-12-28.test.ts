@@ -83,6 +83,6 @@ describe("snapshot age and monitor denominators", () => {
   test("owner removals stay removed", () => {
     const app = read("src/App.tsx") + read("src/monitor.tsx");
     expect(app).not.toContain("Pause motion");
-    expect(read("src/monitor.tsx")).toContain("ageSec <= 75 * 60"); // stale-only label, no always-on status UI
+    expect(read("src/monitor.tsx")).toContain("ageSec <= 45 * 60"); // stale-only label, no always-on status UI
   });
 });

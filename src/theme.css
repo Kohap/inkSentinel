@@ -204,6 +204,7 @@
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after {
       animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
       transition-duration: 0.01ms !important;
       scroll-behavior: auto !important;
     }
@@ -265,7 +266,7 @@
   /* Risk gauge reveal. */
   .gauge-arc { transition: stroke-dasharray 550ms cubic-bezier(0.22, 1, 0.36, 1); }
   @media (prefers-reduced-motion: reduce) {
-    .detail-backdrop, .detail-sheet, .detail-panel { animation: none; }
+    .detail-backdrop, .detail-sheet, .detail-panel, .skeleton { animation: none; }
     .detail-sheet, .detail-backdrop, .gauge-arc { transition: none; }
   }
   .skeleton { animation: skeleton 1.4s ease-in-out infinite; }

@@ -88,6 +88,10 @@ function cleanAddress(raw: unknown): string {
 // bypassed with the session token + anon key.
 const MAX_WATCH_ROWS = 500;
 const MAX_ALERT_RULES = 500;
+// Total rows including deleted tombstones: create/delete cycles on
+// new addresses must not grow the table (and every loadRules scan)
+// without bound, while deleted rules stay reusable below this.
+const MAX_ALERT_RULE_ROWS = 2000;
 const MAX_ALERT_READS = 10_000;
 const MAX_RULE_REVISIONS = 200;
 
@@ -1204,6 +1208,14 @@ async function refreshLaunches(ctx: Ctx, args: Args) {
   else if (decision.action === "rate-limited") {
     outcome = "failed"; retryAfterSec = decision.retryAfterSec;
   } else outcome = "failed"; // dispatch attempted below; updated on success
+  // Reserve synchronously before any await: two parallel admin
+  // requests must not both pass the cooldown/rate-limit decision
+  // while the first is still writing its audit row.
+  if (decision.action === "dispatch") {
+    recordManualAttempt(manualRefreshState, adminId, nowMs);
+    recordManualDispatch(manualRefreshState, nowMs);
+    manualRefreshState.inFlight = true;
+  }
   // Audit before dispatch, hashed admin id (meta may be publicly
   // readable until the revoke migration runs; never store the
   // raw internal id, token, IP or session material).
@@ -1213,9 +1225,6 @@ async function refreshLaunches(ctx: Ctx, args: Args) {
     nonce: crypto.randomUUID(),
   }) });
   if (decision.action === "dispatch") {
-    recordManualAttempt(manualRefreshState, adminId, nowMs);
-    recordManualDispatch(manualRefreshState, nowMs);
-    manualRefreshState.inFlight = true;
     try {
       const res = await fetch(
         `https://api.github.com/repos/${repo}/actions/workflows/refresh.yml/dispatches`,
@@ -1958,7 +1967,7 @@ async function setWatchNote(ctx: Ctx, args: Args) {
       { note },
     );
   } else {
-    if (await countRows(ctx, "watches", "address", `${eq("user_id", user.id)}&watched=eq.true`) >= MAX_WATCH_ROWS) {
+    if (await countRows(ctx, "watches", "address", eq("user_id", user.id)) >= MAX_WATCH_ROWS) {
       throw new Error("Watchlist limit reached. Remove a launch first.");
     }
     await ctx.db.insert("watches", {
@@ -2272,7 +2281,8 @@ async function saveAlertRule(ctx: Ctx, args: Args) {
     }
   }
   if (!existing
-      && await countRows(ctx, "alert_rules", "address", `${eq("user_id", user.id)}&deleted_at=is.null`) >= MAX_ALERT_RULES) {
+      && (await countRows(ctx, "alert_rules", "address", `${eq("user_id", user.id)}&deleted_at=is.null`) >= MAX_ALERT_RULES
+        || await countRows(ctx, "alert_rules", "address", eq("user_id", user.id)) >= MAX_ALERT_RULE_ROWS)) {
     throw new Error("Alert rule limit reached. Delete a rule first.");
   }
   if (!existing) {
@@ -2326,6 +2336,7 @@ async function setAlertRulePaused(ctx: Ctx, args: Args) {
   );
   const row = rows[0] ? mapRule(rows[0]) : null;
   if (!row || row.deletedAt != null) throw new Error("That rule no longer exists.");
+  if (paused === !row.active) return { address, active: row.active };
   let pauses = row.pauses;
   if (paused && row.active) {
     // Bounded history: toggling pause must not grow the JSONB forever.
@@ -2357,6 +2368,7 @@ async function deleteAlertRule(ctx: Ctx, args: Args) {
   );
   if (!rows[0]) return { address, deleted: false };
   const row = mapRule(rows[0]);
+  if (row.deletedAt != null) return { address, deleted: true };
   const pauses = row.pauses.map((p) => p.to == null && p.mode !== "global"
     ? { ...p, to: nowSec }
     : p);

@@ -1778,7 +1778,9 @@ export function deriveServices(input: DeriveServicesInput): DeriveServicesResult
     };
   }
   const ageSec = input.nowSec - latest.capturedAt;
-  const feedState: ServiceState = ageSec <= FRESH_SEC ? "operational"
+  // A future-dated capture is corrupt evidence, not fresh.
+  const feedState: ServiceState = ageSec < -300 ? "unknown"
+    : ageSec <= FRESH_SEC ? "operational"
     : ageSec <= STALE_SEC ? "delayed" : "stale";
   const bucketGap = prev ? latest.bucket - prev.bucket : null;
   const missingBuckets = bucketGap != null ? Math.max(0, bucketGap - 1) : 0;

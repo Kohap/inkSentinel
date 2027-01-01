@@ -85,7 +85,15 @@ function validatePool(raw: unknown): PoolInput | null {
     }
     pool.hooks = hooks;
   }
-  if (Array.isArray(src.markets)) pool.markets = src.markets.slice(0, 20);
+  if (Array.isArray(src.markets)) {
+    // Same serialized cap as modules: a deeply nested markets
+    // value recurses in canonical() on duplicate ties and would
+    // crash every refresh until the row leaves the feed.
+    try {
+      const markets = src.markets.slice(0, 20);
+      if (JSON.stringify(markets).length <= 16_384) pool.markets = markets;
+    } catch { /* unserializable markets are dropped, launch kept */ }
+  }
   if (src.modules && typeof src.modules === "object" && !Array.isArray(src.modules)) {
     // Cap serialized size: arbitrarily nested modules would recurse
     // in canonical() on duplicate ties and crash every refresh.

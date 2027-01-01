@@ -529,11 +529,17 @@ export function scorePool(
 }
 
 // Feed rows are parsed JSON. Object key order carries no evidence.
-function canonical(value: unknown): string {
-  if (Array.isArray(value)) return "[" + value.map(canonical).join(",") + "]";
+function canonical(value: unknown, depth = 0): string {
+  // Depth bound: feed JSON is untrusted and a poison row must
+  // never stack-overflow reconciliation (and with it refresh).
+  if (depth > 32) return '"[deep]"';
+  if (Array.isArray(value))
+    return "[" + value.map((v) => canonical(v, depth + 1)).join(",") + "]";
   if (value && typeof value === "object") {
     const record = value as Record<string, unknown>;
-    return "{" + Object.keys(record).sort().map(k => JSON.stringify(k) + ":" + canonical(record[k])).join(",") + "}";
+    return "{" + Object.keys(record).sort()
+      .map(k => JSON.stringify(k) + ":" + canonical(record[k], depth + 1))
+      .join(",") + "}";
   }
   return JSON.stringify(value) ?? "null";
 }

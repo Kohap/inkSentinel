@@ -380,7 +380,7 @@ async function main(): Promise<void> {
   if (!fixture && env) {
     const [boardRows, metaRows, historyRows] = await Promise.all([
       selectAll(env, "launches",
-        "select=volume24h,trades24h,coverage,liquidity&order=address.asc"),
+        "select=volume24h,trades24h,coverage,liquidity,reported_liquidity&order=address.asc"),
       // Key-filtered: the meta table also holds growing launch-admin
       // audit snapshots; reading it whole every run scales with them.
       selectAll(env, "meta",
@@ -398,13 +398,22 @@ async function main(): Promise<void> {
       elapsedSec: Math.floor(Date.now() / 1000) - nowSec,
     }));
     const meta = new Map(metaRows.map((r) => [String(r.key), String(r.value)]));
+    // Finite-only sums (a NaN row must not disable the publish
+    // guards) and reported liquidity, matching the candidate
+    // aggregate basis; stored liquidity is the capped effective
+    // figure and comparing across bases trips or masks shifts.
+    const finite = (v: unknown) => {
+      const n = Number(v ?? 0);
+      return Number.isFinite(n) && n > 0 ? n : 0;
+    };
     existing = {
       count: boardRows.length,
-      volume24h: boardRows.reduce((s, r) => s + Number(r.volume24h ?? 0), 0),
-      trades24h: boardRows.reduce((s, r) => s + Number(r.trades24h ?? 0), 0),
+      volume24h: boardRows.reduce((s, r) => s + finite(r.volume24h), 0),
+      trades24h: boardRows.reduce((s, r) => s + finite(r.trades24h), 0),
       fetchedAt: Number(meta.get("fetchedAt") ?? 0),
       insufficient: boardRows.filter((r) => r.coverage === "insufficient").length,
-      liquidity: boardRows.reduce((s, r) => s + Number(r.liquidity ?? 0), 0),
+      liquidity: boardRows.reduce(
+        (s, r) => s + finite(r.reported_liquidity ?? r.liquidity), 0),
     };
     priorQuarantine = parseQuarantineRecord(meta.get("refreshQuarantine"));
     try {
