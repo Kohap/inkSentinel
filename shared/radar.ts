@@ -56,8 +56,8 @@ export function decodeLog(log: RawLog): ChainEvent | null {
       || typeof log.data !== "string" || !HEX.test(log.data)
       || typeof log.transactionHash !== "string" || !HASH.test(log.transactionHash)
       || typeof log.blockHash !== "string" || !HASH.test(log.blockHash)
-      || !/^0x[0-9a-fA-F]+$/.test(log.blockNumber ?? "")
-      || !/^0x[0-9a-fA-F]+$/.test(log.logIndex ?? "")
+      || !/^0x[0-9a-fA-F]{1,13}$/.test(log.blockNumber ?? "")
+      || !/^0x[0-9a-fA-F]{1,13}$/.test(log.logIndex ?? "")
       || log.topics.some((t) => typeof t !== "string" || !HASH.test(t)))
     return null;
   const factory = FACTORIES.find((f) => f.address.toLowerCase() === log.address.toLowerCase());

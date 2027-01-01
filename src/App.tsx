@@ -1291,7 +1291,7 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
                 </button>
                 {overflowOpen && (
                   <div ref={overflowRef} aria-label="Share report"
-                    className="detail-panel absolute bottom-full left-0 z-10 mb-2 w-60 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2 shadow-[0_16px_40px_rgba(13,13,16,0.16)] max-sm:left-auto max-sm:right-0">
+                    className="detail-panel absolute bottom-full right-0 z-10 mb-2 w-60 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2 shadow-[0_16px_40px_rgba(13,13,16,0.16)] ">
                     <LazyBoundary><Suspense fallback={<LazyFallback label="Loading report actions…" />}>
                       <ReportButtons address={launch.address} ticker={launch.ticker}
                         canSave={owner} onToast={onToast} menu />

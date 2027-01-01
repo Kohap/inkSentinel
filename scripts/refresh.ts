@@ -12,6 +12,7 @@
 
 import { readFileSync } from "node:fs";
 import { hourBucket, type SnapshotPoint } from "../shared/monitor";
+import { isEvmAddress } from "../shared/scoring";
 import {
   assertPublishGuards, buildPublishPayload, HISTORY_COLS, historyBuckets,
   parseQuarantineRecord, PublishQuarantineError, validateFeed,
@@ -513,7 +514,10 @@ async function main(): Promise<void> {
   await upsert("launches", payload.launches, "address");
   const keep = new Set(payload.launches.map((r) => String(r.address)));
   const stale = (await selectAll(env, "launches", "select=address&order=address.asc"))
-    .map((r) => String(r.address)).filter((a) => !keep.has(a));
+    .map((r) => String(r.address))
+    // Never interpolate an unvalidated stored address into a
+    // PostgREST delete filter (reaudit 11 poison-row defense).
+    .filter((a) => !keep.has(a) && isEvmAddress(a));
   for (let i = 0; i < stale.length; i += 100) {
     const list = stale.slice(i, i + 100).map((a) => `"${a}"`).join(",");
     await fetchJson(`${env.url}/rest/v1/launches?address=in.(${list})`, {
@@ -532,7 +536,7 @@ async function main(): Promise<void> {
   const ghost = (await selectAll(
     env, "launch_snapshots",
     `select=address&hour_bucket=eq.${payload.bucket}&order=address.asc`,
-  )).map((r) => String(r.address)).filter((a) => !keep.has(a));
+  )).map((r) => String(r.address)).filter((a) => !keep.has(a) && isEvmAddress(a));
   for (let i = 0; i < ghost.length; i += 100) {
     const list = ghost.slice(i, i + 100).map((a) => `"${a}"`).join(",");
     await fetchJson(

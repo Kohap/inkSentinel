@@ -41,6 +41,7 @@ const btnOutline = `${btnBase} border border-[var(--border-strong)] bg-[var(--su
 const btnGhost = `${btnBase} text-[var(--dim)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]`;
 
 export function usd(n: number): string {
+  if (!Number.isFinite(n)) return "unknown";
   if (n >= 1_000_000_000) return `$${(n / 1_000_000_000).toFixed(2)}B`;
   if (n >= 1_000_000) return `$${(n / 1_000_000).toFixed(2)}M`;
   if (n >= 10_000) return `$${(n / 1_000).toFixed(1)}k`;
@@ -179,8 +180,9 @@ export function TimelineSection({ detail, onOpen }: {
                     background: "var(--surface)", border: "1px solid var(--border)",
                     borderRadius: 8, color: "var(--text)", fontSize: 12,
                   }}
-                  formatter={(value: number, name: string) =>
-                    name === "Risk index" ? [value, name] : [usd(value), name]} />
+                  formatter={(value: unknown, name: string) =>
+                    typeof value !== "number" ? ["Unverified", name]
+                      : name === "Risk index" ? [value, name] : [usd(value), name]} />
                 <Line yAxisId="score" type="linear" dataKey="score" name="Risk index"
                   stroke="var(--purple-text)" strokeWidth={2} dot={false} isAnimationActive={false} />
                 <Line yAxisId="liq" type="linear" dataKey="liquidity" name="Liquidity"
@@ -390,7 +392,7 @@ export function HookMonitorPanel({ onOpen }: { onOpen: (address: string) => void
               <p className="py-3 text-sm leading-relaxed text-[var(--dim)]">
                 {m.snapshot && m.snapshot.hoursTracked >= 2
                   ? "No hook-setting changes detected yet."
-                  : "No hook-setting changes detected yet."}
+                  : "Waiting for a second snapshot before hook-setting changes can be compared."}
               </p>
             )}
             <h3 className="mt-5 text-sm font-medium">
@@ -500,6 +502,7 @@ export function CreatorPassport({ address, onClose, onOpen, onViewInScanner }: {
           )}
           {d && s && (
             <div className="space-y-6 px-5 py-6 sm:px-8">
+              <SnapshotLine snapshot={{ lastCapturedAt: d.snapshotAt }} />
               {s.launches === 0 ? (
                 <p className="text-sm leading-relaxed text-[var(--dim)]">
                   No launches from this wallet in the current snapshot.
@@ -1545,7 +1548,7 @@ export function AlertsPage({ onOpen, onScan, onToast }: {
                               {r.summary.join(" · ")}
                             </p>
                             <p className="mt-1 font-mono text-[11px] text-[var(--faint)]">
-                              {shortAddr(r.address)} · revision {r.revisionCount} · updated {fmtTime(r.updatedAt)}
+                              {shortAddr(r.address)} · edited {r.revisionCount} {r.revisionCount === 1 ? "time" : "times"} · updated {fmtTime(r.updatedAt)}
                             </p>
                             <div className="mt-3 flex flex-wrap gap-1">
                               <button type="button" className={btnGhost}

@@ -28,6 +28,10 @@ async function main() {
   const chainId = parseInt(await rpc<string>("eth_chainId", []), 16);
   if (chainId !== INK_CHAIN_ID) throw new Error(`wrong chain ${chainId}`);
   const head = parseInt(await rpc<string>("eth_blockNumber", []), 16);
+  // Poison RPC head (NaN/Infinity) must fail the run, not exit as
+  // already-at-checkpoint and silently stall indexing.
+  if (!Number.isSafeInteger(head) || head < 0)
+    throw new Error(`invalid chain head ${head}`);
   const confirmed = head - CONFIRMATIONS;
   const write = process.argv.includes("--write");
   const url0 = process.env.SUPABASE_URL, key0 = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -78,7 +82,9 @@ async function main() {
     // Null/NaN block must not stall the checkpoint (reaudit 5):
     // the event row keeps a null timestamp instead of throwing.
     const ts = b ? parseInt(b.timestamp, 16) : NaN;
-    if (Number.isFinite(ts))
+    // Absurd timestamps threw RangeError and stalled the checkpoint;
+    // keep only sane epoch seconds, else null timestamp.
+    if (Number.isSafeInteger(ts) && ts > 0 && ts < 4102444800)
       blockTimes.set(n, new Date(ts * 1000).toISOString());
   }
   const rows = events.map((e) => ({ id: e.id, chain_id: e.chainId, factory: e.factory, factory_label: e.factoryLabel,

@@ -36,7 +36,7 @@ export function usePrivateCacheReset() {
     // Drop private responses outright, then refetch the shared views
     // under the new identity so nothing from the previous account
     // lingers on screen.
-    for (const key of ["alerts", "reports", "launch", "alert-test"]) {
+    for (const key of ["alerts", "reports", "launch", "alert-test", "account", "board", "creator"]) {
       queryClient.removeQueries({ queryKey: [key] });
     }
     for (const key of ["account", "board", "alerts", "reports", "launch"]) {

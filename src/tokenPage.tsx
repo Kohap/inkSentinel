@@ -279,13 +279,12 @@ export function TokenUtilitySections({ config, serverNow, loading }: {
     },
     {
       name: "InkSentinel Advanced Mode", tag: advTag,
-      body: `${live ? "" : "Planned · "}Burn ${config.planned.burnPerReport} ${tokenUnit(config)} for one Advanced report credit (not 30 days of Pro). Voluntarily burn ${config.planned.burnPerReport} ${tokenUnit(config)} for one ` +
-        "advanced investigation report credit. You must retain at least " +
+      body: `${display.gates.burns ? "" : "Proposed, not open yet: voluntarily burn "}${display.gates.burns ? `Burn ${config.planned.burnPerReport} ${tokenUnit(config)}` : `${config.planned.burnPerReport} ${tokenUnit(config)}`} for one Advanced report credit (not 30 days of Pro). You must retain at least ` +
         `${config.planned.proHold} tokens after burning, so the first ` +
         `report needs ${config.planned.firstReportMinimum} ${tokenUnit(config)} before burning ${config.planned.burnPerReport} to keep ${config.planned.proHold} for Pro, at the proposed ` +
         "pricing. Reopening a saved report is free. When the monthly " +
         "fallback is enabled instead of burns, eligible Pro users get one " +
-        "included Advanced report every 30 days for eligible Pro users, with no charge and no " +
+        "included Advanced report every 30 days, with no charge and no " +
         "rollover. The two offers never run at the same time.",
       points: ["Cross-launch investigation", "Historical liquidity, fee and hook changes",
         "Creator comparisons with linked evidence", "Unknowns stated, never hidden"],

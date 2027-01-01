@@ -1219,6 +1219,7 @@ async function refreshLaunches(ctx: Ctx, args: Args) {
   // Audit before dispatch, hashed admin id (meta may be publicly
   // readable until the revoke migration runs; never store the
   // raw internal id, token, IP or session material).
+  try {
   await ctx.db.insert("meta", { ...manualRefreshAudit({
     adminId: accountIdHash(adminId), nowMs,
     outcome: decision.action, fetchedAtSec: fetchedAt,
@@ -1247,6 +1248,11 @@ async function refreshLaunches(ctx: Ctx, args: Args) {
     } finally {
       manualRefreshState.inFlight = false;
     }
+  }
+  } finally {
+    // Audit-write failure must not wedge inFlight for the isolate
+    // lifetime (reaudit 11); dispatch stays fail-closed above.
+    if (decision.action === "dispatch") manualRefreshState.inFlight = false;
   }
   return {
     count: num(stats.pools),
@@ -1277,11 +1283,12 @@ async function getDataHealth(ctx: Ctx) {
   const nowSec = Math.floor(Date.now() / 1000);
   const fetchedAt = num(meta.get("fetchedAt"));
   const ageSec = latest ? nowSec - latest.capturedAt : Infinity;
-  const state = !latest
+  // Published 45/60/90 bands; future-dated capture is not fresh.
+  const state = !latest || !Number.isFinite(ageSec) || ageSec < 0
     ? "unavailable" as const
     : ageSec <= 45 * 60
       ? "updated" as const
-      : ageSec <= 90 * 60
+      : ageSec <= 60 * 60
         ? "delayed" as const
         : "stale" as const;
 
@@ -1391,7 +1398,7 @@ async function getDataHealth(ctx: Ctx) {
   }
 
   let heartbeats: Row[] = [];
-  try { heartbeats = await ctx.db.select<Row>("service_heartbeats", "select=*"); } catch { /* staging migration not run */ }
+  try { heartbeats = await ctx.db.select<Row>("service_heartbeats", "select=service,last_attempt_at,last_success_at,last_error,cadence_seconds,updated_at&service=in.(feed,ingestion,scoring,monitor,alerts)&limit=5"); } catch { /* staging migration not run */ }
   const beatByService = new Map(heartbeats.map((h) => [String(h.service), h]));
   const heartbeatStates = Object.fromEntries(
     (["feed", "ingestion", "scoring", "monitor", "alerts"] as const).map((key) => {
@@ -2400,7 +2407,7 @@ async function testAlertRule(ctx: Ctx, args: Args) {
   const curr = points[points.length - 1];
   const prev = points[points.length - 2];
   const nowSec = Math.floor(Date.now() / 1000);
-  const delayed = curr != null && nowSec - curr.capturedAt > 75 * 60;
+  const delayed = curr != null && (nowSec - curr.capturedAt > 45 * 60 || curr.capturedAt > nowSec);
   if (!curr) {
     return {
       state: "missing" as const, fromAt: 0, toAt: 0,
@@ -3014,6 +3021,7 @@ async function evaluateCompound(ctx: Ctx, ws: ProWorkspace): Promise<ProWorkspac
       const nextAtMs = num(nextRow.captured_at) * 1000;
       if (!(nextAtMs > rule.createdAtMs)) continue;
       if (Date.now() - nextAtMs > 3 * 60 * 60_000) continue;
+      if (nextAtMs > Date.now() + 5 * 60_000) continue; // future-dated pair never fires
       const obs = (r: Row): SnapshotObs => ({
         id: `${rule.contract}:${num(r.hour_bucket)}`, contract: rule.contract,
         chain: 57073, scope: "hookit-pool", atMs: num(r.captured_at) * 1000,

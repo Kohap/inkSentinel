@@ -10,7 +10,7 @@ describe("emergency stabilization 2026-12-29",()=>{
  });
  test("bounded retries and cancellation",()=>{
   expect(read("src/main.tsx")).toContain("retry: 1");
-  expect(read("src/api.ts")).toContain("AbortSignal.any");
+  expect(read("src/api.ts")).toContain("new AbortController()");
   expect(read("src/App.tsx")).toContain("api.getBoard(boardParams, signal)");
  });
  test("no full-table health scan on hot paths",()=>{

@@ -50,10 +50,21 @@ async function callAction(
 ): Promise<unknown> {
   const token = SESSION_ACTIONS.has(action) ? getSessionToken() : null;
   let res: Response;
+  // Signal combinators are missing on older Safari; without a
+  // fallback every action failed as a network error there.
+  const controller = new AbortController();
+  const timer = window.setTimeout(
+    () => controller.abort(new DOMException("timed out", "TimeoutError")),
+    ACTION_TIMEOUT_MS);
+  const onAbort = () => controller.abort(signal?.reason);
+  if (signal) {
+    if (signal.aborted) onAbort();
+    else signal.addEventListener("abort", onAbort, { once: true });
+  }
   try {
     res = await fetch("./actions", {
       method: "POST",
-      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(ACTION_TIMEOUT_MS)]) : AbortSignal.timeout(ACTION_TIMEOUT_MS),
+      signal: controller.signal,
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         action,
@@ -66,6 +77,9 @@ async function callAction(
       throw new Error("Request timed out. Check before retrying.");
     }
     throw new Error("Network error. Check your connection and try again.");
+  } finally {
+    window.clearTimeout(timer);
+    signal?.removeEventListener("abort", onAbort);
   }
   const data = (await res.json().catch(() => null)) as
     | { result?: unknown; error?: string }

@@ -135,14 +135,14 @@ export function TokenUtilityCopy({ config, display }: {
           revenue. If a reviewed burn path is unavailable, a fallback of
           one included Advanced Mode report per eligible account and wallet
           per rolling 30 days is proposed instead, with no charge or burn
-          and no rollover. The two offers would never run at the same time.
+          and no rollover. The two offers would never run at the same time.{" "}
           {display.gates.burns
             ? "The burn path is active; the monthly fallback is not."
             : display.gates.monthlyFallback
               ? "The monthly fallback is active; no burn path is available."
               : display.state === "live"
                 ? "Burns are not open yet and no fallback path is available."
-                : "No amount is approved and no burn or fallback path is available."}
+                : "No amount is approved and no burn or fallback path is available."}{" "}
           Terms may only be reduced at a 30-day review, with owner approval
           and seven days of public notice.
         </p>

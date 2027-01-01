@@ -7,6 +7,7 @@
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff" />
     <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#100d16" />
     <script src="/theme-init.js"></script>
+    <style>html[data-theme="dark"] body{background:#0d0b12}html[data-theme="dark"] .static-fallback{color:#f2eef8!important}html[data-theme="dark"] .static-fallback a{color:#c4b5fd}</style>
     <!-- InkSentinel brand mark: purple ink drop + eye on lavender (owner logo
          system, 2026-12-24). Inline so the browser never fetches /favicon.ico,
          which lives outside the space's routes and fails auth. -->
@@ -75,7 +76,7 @@
          this on mount (createRoot render, no hydration); it mirrors the
          live hero wording, no separate crawler-only claims. -->
     <div data-generated-space-root="">
-      <main style="font-family:system-ui,-apple-system,'Segoe UI',sans-serif;max-width:44rem;margin:0 auto;padding:3rem 1.25rem;color:#171221">
+      <main class="static-fallback" style="font-family:system-ui,-apple-system,'Segoe UI',sans-serif;max-width:44rem;margin:0 auto;padding:3rem 1.25rem;color:#171221">
         <p style="font-weight:700">InkSentinel</p>
         <h1>Look inside a Hookit launch.</h1>
         <p>One ticker can hide several contracts. Scan the contract, check liquidity, fees and creator history on Ink, and see what moved the risk score.</p>

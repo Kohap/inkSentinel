@@ -121,7 +121,7 @@ export function csvCell(v: unknown): string {
   // Leading whitespace/control chars are trimmed by some sheet
   // apps before formula parsing, so check past them too.
   if (/^[\s\u0000-\u001f]*[=+\-@|%]/.test(s)) s = "'" + s;
-  return /[",\n]/.test(s) ? '"' + s.replaceAll('"', '""') + '"' : s;
+  return /[",\r\n]/.test(s) ? '"' + s.replaceAll('"', '""') + '"' : s;
 }
 /** Grant valid only inside lifetime, same revision, not paused; timeout never extends. */
 export function grantValid(g: { revision: number; checkedAt: number; expiresAt: number } | null,
