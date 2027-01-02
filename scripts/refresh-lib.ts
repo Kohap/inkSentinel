@@ -40,6 +40,31 @@ const STRING_KEYS = [
   "creatorWallet", "rail", "factory", "poolId",
 ] as const;
 
+/**
+ * Iterative nesting-depth check for untrusted feed JSON
+ * (reaudit 14). The serialized-size cap alone still admits
+ * ~2,700 levels of `{"a":{...}}` inside 16KB, and recursive
+ * consumers (payload string cleaning, canonical()) then
+ * stack-overflow and stall every refresh until the poison row
+ * leaves the feed. Real markets/modules nest a few levels;
+ * 16 is generous. Iterative with an explicit stack so the
+ * check itself cannot overflow, and node-bounded so a wide
+ * value cannot make it scan without limit.
+ */
+export function jsonDepthWithin(value: unknown, maxDepth = 16): boolean {
+  const stack: { v: unknown; depth: number }[] = [{ v: value, depth: 0 }];
+  let nodes = 0;
+  while (stack.length) {
+    const { v, depth } = stack.pop()!;
+    if (++nodes > 100_000) return false;
+    if (!v || typeof v !== "object") continue;
+    if (depth >= maxDepth) return false;
+    const children = Array.isArray(v) ? v : Object.values(v);
+    for (const child of children) stack.push({ v: child, depth: depth + 1 });
+  }
+  return true;
+}
+
 /** Validate one raw feed pool. Returns null for a malformed row. */
 function validatePool(raw: unknown): PoolInput | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
@@ -91,14 +116,16 @@ function validatePool(raw: unknown): PoolInput | null {
     // crash every refresh until the row leaves the feed.
     try {
       const markets = src.markets.slice(0, 20);
-      if (JSON.stringify(markets).length <= 16_384) pool.markets = markets;
+      if (jsonDepthWithin(markets)
+          && JSON.stringify(markets).length <= 16_384) pool.markets = markets;
     } catch { /* unserializable markets are dropped, launch kept */ }
   }
   if (src.modules && typeof src.modules === "object" && !Array.isArray(src.modules)) {
     // Cap serialized size: arbitrarily nested modules would recurse
     // in canonical() on duplicate ties and crash every refresh.
     try {
-      if (JSON.stringify(src.modules).length <= 16_384) {
+      if (jsonDepthWithin(src.modules)
+          && JSON.stringify(src.modules).length <= 16_384) {
         pool.modules = src.modules;
       }
     } catch { /* unserializable modules are dropped, launch kept */ }
@@ -593,6 +620,11 @@ export function validateHistoryRows(
 
 function cappedJson(value: unknown, fallback: unknown): unknown {
   try {
+    // Depth first (reaudit 14): stringify itself recurses, so a
+    // value that somehow bypassed validatePool must be refused
+    // before it reaches a recursive serializer or the payload
+    // string cleaner.
+    if (!jsonDepthWithin(value)) return fallback;
     const json = JSON.stringify(value);
     return json != null && json.length <= 16_384 ? value : fallback;
   } catch {
@@ -621,19 +653,57 @@ function cappedJson(value: unknown, fallback: unknown): unknown {
  * page (no (hour_bucket, address) index), which timed out on the
  * nano instance from 2026-12-30 16:07 UTC and stalled the board.
  */
-export function historyBuckets(bucket: number, boardCount = 0): number[] {
+/** Cumulative history-read row budget (reaudit 14): the plan
+ *  below and selectHistory's during-collection enforcement
+ *  share it, so a growing board degrades the history window
+ *  instead of crossing a cliff where every refresh hard-fails
+ *  after paying the full read. */
+export const HISTORY_ROW_BUDGET = 750_000;
+
+export function historyBuckets(
+  bucket: number, boardCount = 0, maxRows = HISTORY_ROW_BUDGET,
+): number[] {
   // Reaudit 9: 95 buckets x board size hits the 750k history-read
   // bound near 7,900 tracked launches and every refresh then
   // fails after paying the full read. Widen the anchor stride as
-  // the board grows (dense 48h window never thins): stride 12
-  // caps near 10,400, stride 24 near 12,500, stride 48 near
-  // 14,400. Below 6,500 the bucket set is unchanged.
-  const stride = boardCount > 12_500 ? 48
+  // the board grows: stride 12 caps near 10,400, stride 24 near
+  // 12,500, stride 48 near 14,400. Below 6,500 the bucket set is
+  // unchanged.
+  // Reaudit 14: past ~14,400 the fixed tiers ran out and the
+  // read crossed the budget again. Keep widening the stride,
+  // then shrink the dense window from the oldest end (newest
+  // buckets kept), then drop anchors, so the planned read
+  // always fits the budget at the estimated board size. A
+  // sparser history only delays liquidity acceptance (the
+  // conservative direction); publish/quarantine guards do not
+  // read history and are untouched.
+  let stride = boardCount > 12_500 ? 48
     : boardCount > 9_500 ? 24
     : boardCount > 6_500 ? 12 : 6;
+  const anchorsFor = (s: number): number[] => {
+    const anchors: number[] = [];
+    for (let b = bucket - 54; b >= bucket - 330; b -= s) anchors.push(b);
+    return anchors;
+  };
+  let anchors = anchorsFor(stride);
+  if (boardCount > 0) {
+    while ((48 + anchors.length) * boardCount > maxRows
+        && stride < 384) {
+      stride *= 2;
+      anchors = anchorsFor(stride);
+    }
+  }
+  let denseCount = 48;
+  if (boardCount > 0 && (denseCount + anchors.length) * boardCount > maxRows) {
+    denseCount = Math.floor(maxRows / boardCount) - anchors.length;
+    if (denseCount < 1) {
+      anchors = [];
+      denseCount = Math.max(1, Math.floor(maxRows / boardCount));
+    }
+  }
   const buckets: number[] = [];
-  for (let b = bucket - 48; b < bucket; b++) buckets.push(b);
-  for (let b = bucket - 54; b >= bucket - 330; b -= stride) buckets.push(b);
+  for (let b = bucket - denseCount; b < bucket; b++) buckets.push(b);
+  buckets.push(...anchors);
   return [...new Set(buckets)].sort((a, b) => a - b);
 }
 

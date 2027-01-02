@@ -53,13 +53,20 @@ export function decodeLog(log: RawLog): ChainEvent | null {
   const HASH = /^0x[0-9a-fA-F]{64}$/;
   if (!log || typeof log.address !== "string"
       || !Array.isArray(log.topics)
+      || log.topics.length === 0 || log.topics.length > 4
       || typeof log.data !== "string" || !HEX.test(log.data)
+      || log.data.length % 2 !== 0
       || typeof log.transactionHash !== "string" || !HASH.test(log.transactionHash)
       || typeof log.blockHash !== "string" || !HASH.test(log.blockHash)
       || !/^0x[0-9a-fA-F]{1,13}$/.test(log.blockNumber ?? "")
       || !/^0x[0-9a-fA-F]{1,13}$/.test(log.logIndex ?? "")
+      || (log.removed !== undefined && typeof log.removed !== "boolean")
       || log.topics.some((t) => typeof t !== "string" || !HASH.test(t)))
     return null;
+  // log_index is a Postgres int (reaudit 14): the 13-hex-digit
+  // shape alone admits ~2^52, which overflowed the upsert
+  // chunk and stalled the checkpoint on a poison log.
+  if (parseInt(log.logIndex, 16) > 2_147_483_647) return null;
   const factory = FACTORIES.find((f) => f.address.toLowerCase() === log.address.toLowerCase());
   if (!factory) return null;
   const topic0 = (log.topics[0] ?? "").toLowerCase();
@@ -72,17 +79,32 @@ export function decodeLog(log: RawLog): ChainEvent | null {
     blockHash: log.blockHash.toLowerCase(), logIndex: parseInt(log.logIndex, 16),
     source: "ink-rpc" as const, decoderVersion: DECODER_VERSION, removed: Boolean(log.removed),
   };
-  if (factory.generation === "v3" && topic0 === TOPIC.v3Launch)
+  // Per-event shape minimums (reaudit 14): topics/data the
+  // decoder reads must actually be present. word() zero-pads
+  // short data, so a truncated log previously decoded into a
+  // fabricated pool/hook/marketCount instead of returning
+  // null. Minimums follow the fields read below, nothing
+  // stricter, so real logs with extra words still decode.
+  const dataWords = (log.data.length - 2) / 64;
+  if (factory.generation === "v3" && topic0 === TOPIC.v3Launch) {
+    if (log.topics.length < 4 || dataWords < 4) return null;
     return { ...base, eventType: "launch", poolId: "0x" + word(log.data, 0), hook: addr(word(log.data, 1)), marketCount: (() => { const n = BigInt("0x" + word(log.data, 3));
       // Clamp to the int column: a huge word overflowed the whole
       // upsert chunk and stalled the checkpoint (reaudit 5).
       return n > 1_000_000n ? null : Number(n); })() };
-  if (factory.generation === "v3" && topic0 === TOPIC.v3Market)
+  }
+  if (factory.generation === "v3" && topic0 === TOPIC.v3Market) {
+    if (log.topics.length < 2 || dataWords < 1) return null;
     return { ...base, eventType: "market", token: null, creator: null, poolId: "0x" + word(log.data, 0), hook: null, marketCount: null };
-  if (factory.generation === "older" && topic0 === TOPIC.olderLaunch)
+  }
+  if (factory.generation === "older" && topic0 === TOPIC.olderLaunch) {
+    if (log.topics.length < 4 || dataWords < 2) return null;
     return { ...base, eventType: "launch", poolId: "0x" + word(log.data, 0), hook: addr(word(log.data, 1)), marketCount: 1 };
-  if (factory.generation === "classic" && topic0 === TOPIC.classicLaunch)
+  }
+  if (factory.generation === "classic" && topic0 === TOPIC.classicLaunch) {
+    if (log.topics.length < 2) return null;
     return { ...base, eventType: "launch", poolId: null, hook: null, marketCount: 0 };
+  }
   return null;
 }
 export function dedupeEvents(events: ChainEvent[]): ChainEvent[] {

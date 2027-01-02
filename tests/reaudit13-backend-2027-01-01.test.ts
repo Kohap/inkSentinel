@@ -142,10 +142,13 @@ describe("reaudit13 Pro eligibility cache", () => {
       const body = JSON.parse(String(init?.body ?? "{}")) as {
         method: string; params: [{ data?: string }?];
       };
-      let result = "0x0";
+      let result: unknown = "0x0";
       if (body.method === "eth_chainId") { counts.chain++; result = "0xdef1"; }
       else if (body.method === "eth_blockNumber") {
         counts.head++; result = "0x100";
+      } else if (body.method === "eth_getBlockByNumber") {
+        result = { number: "0x100", hash: "0x" + "c".repeat(64),
+          timestamp: "0x" + Math.floor(Date.now() / 1000).toString(16) };
       } else if (body.params[0]?.data === "0x313ce567") {
         counts.decimals++; result = "0x12";
       } else { counts.balance++; result = balanceHex; }

@@ -56,6 +56,7 @@ export function AccountMenu({ go, onToast, onSignIn }: {
   const [confirm, setConfirm] = useState<"enable" | "disable" | "delete" | null>(null);
   const wrapRef = useRef<HTMLSpanElement>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
+  const deletePendingRef = useRef(false);
 
   const account = useQuery({
     queryKey: ["account"],
@@ -136,10 +137,16 @@ export function AccountMenu({ go, onToast, onSignIn }: {
     },
   });
 
+  deletePendingRef.current = deleteData.isPending;
   // Navigation closes the menu (reaudit 13): hash links and
   // Back/Forward must not leave it floating over the new route.
+  // A pending delete locks it open (reaudit 14) so the result
+  // always lands somewhere visible.
   useEffect(() => {
-    const onHashChange = () => { setOpen(false); setConfirm(null); };
+    const onHashChange = () => {
+      if (deletePendingRef.current) return;
+      setOpen(false); setConfirm(null);
+    };
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
   }, []);
@@ -147,10 +154,13 @@ export function AccountMenu({ go, onToast, onSignIn }: {
   useEffect(() => {
     if (!open) return;
     const outside = (e: Event) => {
+      if (deletePendingRef.current) return;
       if (!wrapRef.current?.contains(e.target as Node)) setOpen(false);
     };
     const esc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") { setOpen(false); btnRef.current?.focus(); }
+      if (e.key === "Escape" && !deletePendingRef.current) {
+        setOpen(false); btnRef.current?.focus();
+      }
     };
     document.addEventListener("pointerdown", outside);
     document.addEventListener("focusin", outside);
@@ -244,7 +254,10 @@ export function AccountMenu({ go, onToast, onSignIn }: {
         type="button"
         aria-expanded={open}
         aria-label={`Account menu${label ? ` for ${label}` : ""}`}
-        onClick={() => { setOpen(!open); setConfirm(null); }}
+        onClick={() => {
+          if (deletePendingRef.current) return;
+          setOpen(!open); setConfirm(null);
+        }}
         className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-[var(--line)] bg-[var(--field)] px-3 text-sm font-medium text-[var(--ink)] transition-colors duration-150 hover:border-[var(--purple-line)] hover:text-[var(--purple-text)] max-[560px]:px-2.5"
       >
         <CircleUserRound className="h-[18px] w-[18px] shrink-0" aria-hidden />
@@ -334,7 +347,8 @@ export function AccountMenu({ go, onToast, onSignIn }: {
                       className="min-h-11 rounded-full bg-[var(--red)] px-4 text-sm font-medium text-white">
                       {deleteData.isPending ? "Deleting…" : isVisitor ? "Delete account" : "Delete my data"}
                     </button>
-                    <button type="button" onClick={() => setConfirm(null)}
+                    <button type="button" disabled={deleteData.isPending}
+                      onClick={() => { if (!deleteData.isPending) setConfirm(null); }}
                       className="min-h-11 rounded-full px-3 text-sm text-[var(--dim)]">
                       Cancel
                     </button>

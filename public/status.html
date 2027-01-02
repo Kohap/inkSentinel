@@ -13,6 +13,8 @@
 <meta property="og:image" content="https://inksentinel.xyz/og.png">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <meta name="color-scheme" content="light dark">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#100d16">
 <script src="/theme-init.js"></script>
 <style>
 :root{--bg:#ffffff;--fg:#171221;--card:#f7f5fc;--border:#ddd5f2;--dim:#5c5570;--link:#5b00ff}
@@ -33,7 +35,7 @@ dt{color:var(--dim)} dd{margin:0}
 <h1>InkSentinel system status</h1>
 <p class="note">Safe operational information only. Freshness bands: 0 to 45 minutes healthy, 45 to 60 delayed, 60 to 90 stale, over 90 critical. Refresh is scheduled every 30 minutes.</p>
 <div class="card">
-<p class="state" id="state">Checking</p>
+<p class="state" id="state" aria-live="polite">Checking</p>
 <dl>
 <dt>Last successful snapshot</dt><dd id="last">Unknown</dd>
 <dt>Snapshot age</dt><dd id="age">Unknown</dd>
@@ -46,6 +48,7 @@ dt{color:var(--dim)} dd{margin:0}
 <dt>Pro verification</dt><dd id="pro">Unknown</dd>
 </dl>
 <p class="note" id="quarantine"></p>
+<p class="note" id="checked"></p>
 </div>
 <p><a href="/">Open InkSentinel</a> · <a href="/spectra">Spectra ($ISPEC)</a></p>
 <noscript><p class="note">Status needs JavaScript to load live values. The scanner itself shows snapshot age on the board.</p></noscript>

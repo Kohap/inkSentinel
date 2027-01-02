@@ -155,6 +155,9 @@ function restHeaders(env: SupabaseEnv): Record<string, string> {
  * refusing a truly unbounded scan; the exact count is checked from
  * the first page's Content-Range before the rest is fetched.
  */
+// Must equal HISTORY_ROW_BUDGET in refresh-lib.ts (the
+// history plan and this scan cap share the budget; kept as a
+// literal here so the bound is visible at the scan site).
 export const MAX_SELECT_ROWS = 750_000;
 const PAGE = 1000;
 const PAGE_CONCURRENCY = 8;
@@ -269,27 +272,92 @@ export async function selectAll(
  */
 export async function selectHistory(
   env: SupabaseEnv, bucket: number, boardCount = 0,
+  maxRows = MAX_SELECT_ROWS,
 ): Promise<Record<string, unknown>[]> {
-  const buckets = historyBuckets(bucket, boardCount);
+  const buckets = historyBuckets(bucket, boardCount, maxRows);
+  // Fetch priority (reaudit 14): newest dense buckets first,
+  // then sparse anchors newest-first. The cumulative row
+  // budget is enforced DURING collection: each in-flight
+  // bucket reserves its allocation, so collected + reserved
+  // never exceeds maxRows. A bucket that does not fit its
+  // allocation (history larger than the feed estimate) is
+  // retried sequentially against the true remaining budget;
+  // one that still does not fit is dropped and logged, so
+  // the window degrades instead of every refresh hard-failing
+  // after paying the full read. Non-budget errors still fail
+  // the run: partial history from a database outage must not
+  // silently weaken the liquidity guard.
+  const priority = [...buckets].sort((a, b) =>
+    (a >= bucket - 48 ? 0 : 1) - (b >= bucket - 48 ? 0 : 1) || b - a);
   const byBucket = new Map<number, Record<string, unknown>[]>();
+  const deferred: number[] = [];
+  let collected = 0;
+  let reserved = 0;
+  let maxBucketRows = 0;
+  const overBound = (e: unknown) => e instanceof Error
+    && /over the \d+ bound|exceeded \d+ rows/.test(e.message);
+  const fetchBucket = (b: number, cap: number) => selectAll(
+    env, "launch_snapshots",
+    `select=${HISTORY_COLS}&hour_bucket=eq.${b}&order=address.asc`,
+    cap,
+  );
   let next = 0;
   const worker = async () => {
-    while (next < buckets.length) {
-      const b = buckets[next++]!;
-      byBucket.set(b, await selectAll(
-        env, "launch_snapshots",
-        `select=${HISTORY_COLS}&hour_bucket=eq.${b}&order=address.asc`,
-        100_000,
+    while (next < priority.length) {
+      const b = priority[next++]!;
+      const estimate = Math.max(1, Math.min(
+        Math.max(boardCount, maxBucketRows,
+          Math.ceil(maxRows / Math.max(1, priority.length))),
+        Math.ceil(maxRows / 4) || 1,
       ));
+      const cap = Math.min(estimate, maxRows - collected - reserved);
+      if (cap <= 0) { deferred.push(b); continue; }
+      reserved += cap;
+      try {
+        const rows = await fetchBucket(b, cap);
+        byBucket.set(b, rows);
+        collected += rows.length;
+        if (rows.length > maxBucketRows) maxBucketRows = rows.length;
+      } catch (e) {
+        if (!overBound(e)) throw e;
+        deferred.push(b);
+      } finally {
+        reserved -= cap;
+      }
     }
   };
   // 4 buckets in flight; pages within a bucket already fan out.
   await Promise.all(Array.from({ length: 4 }, worker));
+  // Sequential retry of deferred buckets against the exact
+  // remaining budget, same priority order.
+  const dropped: number[] = [];
+  for (const b of priority.filter((x) => deferred.includes(x))) {
+    const remaining = maxRows - collected;
+    if (remaining <= 0) { dropped.push(b); continue; }
+    try {
+      const rows = await fetchBucket(b, remaining);
+      byBucket.set(b, rows);
+      collected += rows.length;
+    } catch (e) {
+      if (!overBound(e)) throw e;
+      dropped.push(b);
+    }
+  }
+  if (dropped.length) {
+    console.error(JSON.stringify({
+      stage: "history-degraded",
+      plannedBuckets: buckets.length,
+      fetchedBuckets: byBucket.size,
+      droppedBuckets: dropped.length,
+      collectedRows: collected,
+      maxRows,
+    }));
+  }
   const rows: Record<string, unknown>[] = [];
   for (const b of buckets) rows.push(...(byBucket.get(b) ?? []));
-  if (rows.length > MAX_SELECT_ROWS) {
+  if (rows.length > maxRows) {
     throw new Error(
-      `selectHistory collected ${rows.length} rows, over the ${MAX_SELECT_ROWS} bound; refusing unbounded scan`,
+      `selectHistory collected ${rows.length} rows, over the ${maxRows} bound; refusing unbounded scan`,
     );
   }
   return rows;
@@ -414,6 +482,27 @@ async function recordFailure(
   }
 }
 
+/**
+ * Strip NULs and lone surrogates (feed text sliced mid-emoji
+ * leaves surrogates PostgREST rejects) from every string in
+ * the publish payload. Depth-bounded (reaudit 14): a value
+ * nested past 32 levels is dropped to null instead of
+ * recursing until the stack overflows and stalls refresh.
+ * Legitimate payload nesting is a handful of levels, and
+ * validatePool already caps feed markets/modules at 16.
+ */
+export function cleanPayloadStrings(v: unknown, depth = 0): unknown {
+  if (typeof v === "string")
+    return v.replace(/\u0000/g, "")
+      .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "");
+  if (depth >= 32) return null;
+  if (Array.isArray(v)) return v.map((x) => cleanPayloadStrings(x, depth + 1));
+  if (v && typeof v === "object")
+    return Object.fromEntries(
+      Object.entries(v).map(([k, x]) => [k, cleanPayloadStrings(x, depth + 1)]));
+  return v;
+}
+
 async function main(): Promise<void> {
   const dryRun = process.argv.includes("--dry-run");
   const fixture = argValue("--fixture");
@@ -501,14 +590,8 @@ async function main(): Promise<void> {
   }
 
   const payload = buildPublishPayload(feed, historyByAddress, nowSec);
-  // Feed text sliced mid-emoji leaves lone surrogates PostgREST rejects.
-  const clean = (v: unknown): unknown => typeof v === "string"
-    ? v.replace(/\u0000/g, "").replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "")
-    : Array.isArray(v) ? v.map(clean)
-    : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, clean(x)]))
-    : v;
-  payload.launches = clean(payload.launches) as typeof payload.launches;
-  payload.snapshots = clean(payload.snapshots) as typeof payload.snapshots;
+  payload.launches = cleanPayloadStrings(payload.launches) as typeof payload.launches;
+  payload.snapshots = cleanPayloadStrings(payload.snapshots) as typeof payload.snapshots;
   // Suspicious candidates quarantine (PublishQuarantineError):
   // last-known-good stays published, the record is persisted by
   // the failure handler, and only a later consistent observation
@@ -548,7 +631,7 @@ async function main(): Promise<void> {
   // Monotonic guard: workflow concurrency serialises GitHub runs,
   // but a manual/local run can race one. Never let an older fetch
   // overwrite (or stale-delete) a newer published snapshot.
-  const currentMeta = await selectAll(env, "meta", "select=key,value&key=eq.fetchedAt");
+  const currentMeta = await selectAll(env, "meta", "select=key,value&key=eq.fetchedAt&order=key.asc");
   const publishedAt = Number(currentMeta[0]?.value ?? 0);
   if (publishedAt > nowSec) {
     throw new Error(
@@ -632,7 +715,7 @@ async function main(): Promise<void> {
   // run. Board rows above are already guarded by fetched_at /
   // captured_at on deletes and merge on upsert.
   const latestMeta = await selectAll(
-    env, "meta", "select=key,value&key=eq.fetchedAt");
+    env, "meta", "select=key,value&key=eq.fetchedAt&order=key.asc");
   if (Number(latestMeta[0]?.value ?? 0) > nowSec) {
     throw new Error(
       "A newer snapshot was published during this run; "

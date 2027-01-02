@@ -2,6 +2,9 @@
 // getPublicStatus action returns; textContent everywhere, no HTML
 // injection surface. Polls every 60 seconds while visible
 // (reaudit 12) so an open status tab cannot show hour-old state.
+// A failed poll marks the last known values stale and the snapshot
+// age keeps ticking (reaudit 14), so old values never read as
+// current.
 (function () {
   function set(id, value) {
     var el = document.getElementById(id);
@@ -25,6 +28,42 @@
     } catch (e) {
       return d.toLocaleString();
     }
+  }
+  function clock(ms) {
+    try {
+      return new Date(ms).toLocaleTimeString(undefined, {
+        hour: "2-digit", minute: "2-digit", second: "2-digit",
+      });
+    } catch (e) {
+      return new Date(ms).toLocaleTimeString();
+    }
+  }
+  // Last successful check: receipt time plus the snapshot age the
+  // server reported then, so the displayed age can tick honestly
+  // between polls and after a failed poll.
+  var lastGoodAt = null;
+  var lastAgeSec = null;
+  var lastFailedAt = null;
+  function renderChecked() {
+    var el = document.getElementById("checked");
+    if (!el) return;
+    if (lastFailedAt && lastGoodAt) {
+      el.textContent = "Latest check failed at " + clock(lastFailedAt)
+        + ". Showing last known values from " + clock(lastGoodAt)
+        + ", which may be stale.";
+    } else if (lastFailedAt) {
+      el.textContent = "Latest check failed at " + clock(lastFailedAt)
+        + ". No successful check yet in this tab.";
+    } else if (lastGoodAt) {
+      el.textContent = "Last checked " + clock(lastGoodAt) + ".";
+    } else {
+      el.textContent = "";
+    }
+  }
+  function tickAge() {
+    if (lastGoodAt == null || lastAgeSec == null) return;
+    var elapsed = Math.max(0, (Date.now() - lastGoodAt) / 1000);
+    set("age", age(lastAgeSec + elapsed));
   }
   // Poll sequence guard (reaudit 13): overlapping polls (interval,
   // visibility return) must not let an older, slower response land
@@ -52,9 +91,12 @@
     if (seq !== loadSeq) return;
     var r = body && body.result;
     if (!r || !r.services) throw new Error("no result");
+    lastGoodAt = Date.now();
+    lastAgeSec = typeof r.snapshotAgeSec === "number" ? r.snapshotAgeSec : null;
+    lastFailedAt = null;
     set("state", r.state);
     set("last", fmtTime(r.lastSuccessAt));
-    set("age", age(r.snapshotAgeSec));
+    tickAge();
     set("next", fmtTime(r.nextExpectedRefreshAt));
     set("tracked", r.launchesTracked);
     var svc = function (k) { return (r.services[k] || {}).state; };
@@ -68,16 +110,21 @@
     if (q) q.textContent = r.quarantined
       ? "A suspicious refresh candidate was quarantined and not published. The last verified snapshot keeps serving."
       : "No quarantined refresh candidate.";
+    renderChecked();
   }).catch(function () {
     if (seq !== loadSeq) return;
+    lastFailedAt = Date.now();
     set("state", "Status unavailable");
+    tickAge();
+    renderChecked();
   });
   }
   load();
   setInterval(function () {
     if (!document.hidden) load();
   }, 60000);
+  setInterval(tickAge, 15000);
   document.addEventListener("visibilitychange", function () {
-    if (!document.hidden) load();
+    if (!document.hidden) { tickAge(); load(); }
   });
 })();

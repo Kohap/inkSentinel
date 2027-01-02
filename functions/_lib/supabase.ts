@@ -202,6 +202,15 @@ export class Db {
     table: string,
     query: string,
   ): Promise<T[]> {
+    // Deterministic order is mandatory (reaudit 14): offset
+    // pagination over an unordered query can duplicate or drop
+    // rows between pages whenever Postgres picks a different
+    // plan or rows move, silently corrupting every caller that
+    // trusts the scan as complete. Callers order by a unique
+    // key (primary key or a tie-broken sort). Fail generic,
+    // like every other database failure here.
+    if (!/(?:^|&)order=[^&]+/.test(query))
+      throw new Error("Database request failed.");
     // Hard ceiling: 50 pages / 50,000 rows. Every legitimate caller
     // is far below this (board ~5k launches, snapshots bounded by
     // retention, private rows capped per account); past it the query

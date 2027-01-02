@@ -47,6 +47,24 @@ export function setSessionToken(token: string | null): void {
   for (const listener of [...sessionListeners]) listener();
 }
 
+// Server-clock offset (reaudit 14): snapshot ages and the 45/60/90
+// freshness bands must not trust a skewed device clock. Every
+// actions response carries a Date header; the offset against the
+// request midpoint is stored and serverNow() ages against it.
+// Before the first response the offset is 0 (device clock).
+let serverOffsetMs = 0;
+export function serverClockOffsetMs(
+  dateHeader: string | null, sentMs: number, receivedMs: number,
+): number | null {
+  if (!dateHeader) return null;
+  const serverMs = Date.parse(dateHeader);
+  if (!Number.isFinite(serverMs)) return null;
+  return serverMs - (sentMs + receivedMs) / 2;
+}
+export function serverNow(): number {
+  return Date.now() + serverOffsetMs;
+}
+
 const SESSION_ACTIONS = new Set([
   "getBoard", "getLaunch", "toggleWatch", "setWatchNote", "getAlerts",
   "setAlertPrefs", "saveAlertRule", "setAlertRulePaused",
@@ -81,6 +99,7 @@ async function callAction(
     else signal.addEventListener("abort", onAbort, { once: true });
   }
   let data: { result?: unknown; error?: string } | null;
+  const sentMs = Date.now();
   try {
     res = await fetch("./actions", {
       method: "POST",
@@ -91,6 +110,9 @@ async function callAction(
         args: token ? { ...args, sessionToken: token } : args,
       }),
     });
+    const offset = serverClockOffsetMs(
+      res.headers.get("date"), sentMs, Date.now());
+    if (offset !== null) serverOffsetMs = offset;
     // The timeout covers the body read too (reaudit 12): clearing
     // the timer when headers arrived let a stalled body hang the
     // action forever, past the ceiling this exists to enforce.

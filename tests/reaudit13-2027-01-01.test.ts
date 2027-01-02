@@ -170,7 +170,7 @@ describe("reaudit13 public pages", () => {
     expect(spectra).toContain(":root:not([data-theme]) body");
 
     const sitemap = read("public/sitemap.xml");
-    expect(sitemap.split("<lastmod>2027-01-01</lastmod>").length - 1).toBe(3);
+    expect(sitemap.split("<lastmod>2027-01-02</lastmod>").length - 1).toBe(3);
     expect(sitemap).not.toContain("2026-12-31");
   });
 });

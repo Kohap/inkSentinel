@@ -12,7 +12,7 @@ import {
 } from "recharts";
 import { actionFields } from "./fieldsShim";
 import type { Actions } from "./contract";
-import { api, clearAlertIntent, readAlertIntent, saveAlertIntent, type ApiResponse } from "./api";
+import { api, clearAlertIntent, readAlertIntent, saveAlertIntent, serverNow, type ApiResponse } from "./api";
 import { TokenLogo } from "./logo";
 import { acquireModal, isTopModal } from "./modalStack";
 import "./radar.css";
@@ -55,7 +55,7 @@ export function shortAddr(a: string): string {
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 export function fmtTime(unixSec: number): string {
-  if (!unixSec) return "-";
+  if (!unixSec || !Number.isFinite(unixSec)) return "-";
   const d = new Date(unixSec * 1000);
   const hh = String(d.getUTCHours()).padStart(2, "0");
   const mm = String(d.getUTCMinutes()).padStart(2, "0");
@@ -70,7 +70,7 @@ export function fmtTime(unixSec: number): string {
 export function SnapshotLine({ snapshot }: { snapshot: SnapshotMeta | undefined }) {
   const capturedAt = snapshot?.lastCapturedAt ?? 0;
   if (!capturedAt) return null;
-  const ageSec = Math.floor(Date.now() / 1000) - capturedAt;
+  const ageSec = Math.floor(serverNow() / 1000) - capturedAt;
   if (ageSec <= 45 * 60) return null;
   const band = ageSec <= 60 * 60 ? "Delayed"
     : ageSec <= 90 * 60 ? "Stale" : "Critical";
@@ -110,11 +110,11 @@ export function EventList({ events, onOpen, emptyText }: {
             style={{ background: SEVERITY_COLOR[e.severity] }} />
           <TokenLogo address={e.address} ticker={e.ticker} size={30} />
           <span className="min-w-0 flex-1">
-            <span className="block text-sm font-medium">
+            <span className="block break-words text-sm font-medium [overflow-wrap:anywhere]">
               {e.name} <span className="font-mono text-xs text-[var(--dim)]">${e.ticker}</span>
               {": "}{e.title}
             </span>
-            <span className="mt-0.5 block text-[13px] leading-relaxed text-[var(--dim)]">{e.detail}</span>
+            <span className="mt-0.5 block break-words text-[13px] leading-relaxed text-[var(--dim)] [overflow-wrap:anywhere]">{e.detail}</span>
           </span>
           <span className="shrink-0 font-mono text-[11px] text-[var(--faint)]">{fmtTime(e.at)}</span>
         </button>
@@ -193,7 +193,7 @@ export function TimelineSection({ detail, onOpen }: {
           </div>
           <p className="mt-1 flex flex-wrap gap-x-4 text-xs text-[var(--dim)]">
             <span><span aria-hidden className="mr-1 inline-block h-0.5 w-4 align-middle" style={{ background: "var(--purple-text)" }} />Risk index {first.score} ({first.coverage} coverage) → {last.score} ({last.coverage} coverage)</span>
-            <span><span aria-hidden className="mr-1 inline-block h-0.5 w-4 align-middle" style={{ background: "var(--emerald)" }} />Liquidity {usd(first.liquidity)} → {usd(last.liquidity)}</span>
+            <span><span aria-hidden className="mr-1 inline-block h-0.5 w-4 align-middle" style={{ background: "var(--emerald)" }} />Liquidity (Hookit pool, USD converted) {usd(first.liquidity)} → {usd(last.liquidity)}</span>
           </p>
         </>
       ) : (
@@ -212,7 +212,7 @@ export function TimelineSection({ detail, onOpen }: {
           <ul className="mt-1 space-y-1 text-xs leading-relaxed text-[var(--dim)]">
             {unverified.map((p) => (
               <li key={p.at}>
-                {fmtTime(p.at)}, reported liquidity {usd(p.liquidity)}, index {p.score} ({p.coverage} coverage), marked unverified
+                {fmtTime(p.at)}, reported Hookit pool liquidity (USD converted) {usd(p.liquidity)}, index {p.score} ({p.coverage} coverage), marked unverified
                 {p.unverifiedReason ? <>: {UNVERIFIED_REASON_LABEL[p.unverifiedReason]}</> : ""}.
               </li>
             ))}
@@ -513,8 +513,8 @@ export function CreatorPassport({ address, onClose, onOpen, onViewInScanner }: {
                     {[
                       ["Launches", s.launches.toLocaleString()],
                       ["Average risk index", String(s.avgScore)],
-                      ["24h volume (all)", usd(s.totalVolume24h)],
-                      ["Liquidity (all)", usd(s.totalLiquidity)],
+                      ["24h volume (all, USD converted)", usd(s.totalVolume24h)],
+                      ["Hookit pool liquidity (all, USD converted)", usd(s.totalLiquidity)],
                       ["First launch", fmtTime(s.firstAt)],
                       ["Latest launch", fmtTime(s.lastAt)],
                       ["Median effective fee", s.medianFeeBps == null ? "unknown" : `${(s.medianFeeBps / 100).toFixed(2)}%`],
@@ -583,7 +583,7 @@ export function CreatorPassport({ address, onClose, onOpen, onViewInScanner }: {
                             <span className="ml-2 text-xs text-[var(--faint)]">{ageLabel(l.launchedAt, d.snapshotAt)}</span>
                           </span>
                           <span className="shrink-0 font-mono text-xs text-[var(--dim)]">
-                            risk {l.score} · {l.coverage ?? "unknown"} coverage · liq {usd(l.liquidity)} · vol {usd(l.volume24h)}
+                            risk {l.score} · {l.coverage ?? "unknown"} coverage · Hookit pool liq {usd(l.liquidity)} · vol {usd(l.volume24h)} (USD converted)
                           </span>
                         </button>
                       ))}
@@ -634,6 +634,25 @@ function PrefsForm({ prefs }: { prefs: Alerts["prefs"] }) {
   const formValuesRef = useRef(formValues);
   formValuesRef.current = formValues;
   const saveSnapshotRef = useRef<string | null>(null);
+  // No remount on prefs change (reaudit 14): the form used to be
+  // keyed by the server prefs, so a refetch landing mid-edit (own
+  // save, another tab) wiped unsaved typing. Identity is stable
+  // now; server prefs sync in only while the form is clean.
+  const dirtyRef = useRef(false);
+  const lastPrefsRef = useRef(JSON.stringify(prefs));
+  useEffect(() => {
+    const next = JSON.stringify(prefs);
+    if (next === lastPrefsRef.current) return;
+    lastPrefsRef.current = next;
+    if (dirtyRef.current) return; // keep in-flight edits
+    setScoreMove(String(prefs.scoreMove));
+    setLiquidityDropPct(String(prefs.liquidityDropPct));
+    setBandChange(prefs.bandChange);
+    setFeeChange(prefs.feeChange);
+    setHookChange(prefs.hookChange);
+    setNewCreatorLaunch(prefs.newCreatorLaunch);
+    setSaved(false);
+  }, [prefs]);
   const save = useMutation({
     mutationFn: (values: {
       scoreMove: number; liquidityDropPct: number;
@@ -642,6 +661,7 @@ function PrefsForm({ prefs }: { prefs: Alerts["prefs"] }) {
     }) => api.setAlertPrefs(values),
     onSuccess: () => {
       if (JSON.stringify(formValuesRef.current) === saveSnapshotRef.current) {
+        dirtyRef.current = false;
         setSaved(true);
       }
       void queryClient.invalidateQueries({ queryKey: ["alerts"] });
@@ -659,8 +679,10 @@ function PrefsForm({ prefs }: { prefs: Alerts["prefs"] }) {
         e.preventDefault();
         if (save.isPending) return;
         setSaved(false);
-        const move = Number(scoreMove);
-        const drop = Number(liquidityDropPct);
+        // Digits only (reaudit 14): Number() accepted "1e1" and
+        // "0x10" as thresholds the user never typed.
+        const move = /^\d+$/.test(scoreMove.trim()) ? Number(scoreMove) : NaN;
+        const drop = /^\d+$/.test(liquidityDropPct.trim()) ? Number(liquidityDropPct) : NaN;
         if (!Number.isInteger(move) || move < 3 || move > 50) {
           setFormError("Risk index move must be a whole number from 3 to 50 points.");
           return;
@@ -692,13 +714,15 @@ function PrefsForm({ prefs }: { prefs: Alerts["prefs"] }) {
         <label className="block text-sm font-medium">
           Risk index move (points)
           <input {...FIELDS.setAlertPrefs.scoreMove} value={scoreMove}
-            onChange={(e) => { setScoreMove(e.target.value); setSaved(false); }}
+            inputMode="numeric" maxLength={3} autoComplete="off"
+            onChange={(e) => { dirtyRef.current = true; setScoreMove(e.target.value); setSaved(false); }}
             className="mt-1.5 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--field)] px-3 py-2 font-mono text-sm outline-none focus:border-[var(--purple)]" />
         </label>
         <label className="block text-sm font-medium">
           Liquidity drop (%)
           <input {...FIELDS.setAlertPrefs.liquidityDropPct} value={liquidityDropPct}
-            onChange={(e) => { setLiquidityDropPct(e.target.value); setSaved(false); }}
+            inputMode="numeric" maxLength={3} autoComplete="off"
+            onChange={(e) => { dirtyRef.current = true; setLiquidityDropPct(e.target.value); setSaved(false); }}
             className="mt-1.5 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--field)] px-3 py-2 font-mono text-sm outline-none focus:border-[var(--purple)]" />
         </label>
       </div>
@@ -706,7 +730,7 @@ function PrefsForm({ prefs }: { prefs: Alerts["prefs"] }) {
         {toggles.map(([label, value, set]) => (
           <label key={label} className="flex min-h-11 cursor-pointer items-center gap-3 text-sm">
             <input type="checkbox" checked={value}
-              onChange={(e) => { set(e.target.checked); setSaved(false); }}
+              onChange={(e) => { dirtyRef.current = true; set(e.target.checked); setSaved(false); }}
               className="h-4 w-4 accent-[var(--purple)]" />
             {label}
           </label>
@@ -891,10 +915,10 @@ function GroupedEventList({ events, onEvidence, empty }: {
                   </span>
                 )}
               </span>
-              <span className="mt-0.5 block text-[15px] font-semibold tracking-[-0.01em]">
+              <span className="mt-0.5 block break-words text-[15px] font-semibold tracking-[-0.01em] [overflow-wrap:anywhere]">
                 {first?.title}
               </span>
-              <span className="mt-0.5 block text-[13px] leading-relaxed text-[var(--dim)]">
+              <span className="mt-0.5 block break-words text-[13px] leading-relaxed text-[var(--dim)] [overflow-wrap:anywhere]">
                 {first?.detail}
                 {e.reasons.length > 1
                   ? <> {e.reasons.length} conditions matched in one snapshot.</>
@@ -943,7 +967,7 @@ function AlertSheet({ title, onClose, children, footer, busy = false }: {
       }
       if (e.key !== "Tab" || !sheetRef.current) return;
       const focusable = sheetRef.current.querySelectorAll<HTMLElement>(
-        'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea, [tabindex]:not([tabindex="-1"])',
+        'button:not([disabled]), a[href]:not([tabindex="-1"]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
       );
       if (!focusable.length) return;
       const first = focusable[0]!;
@@ -1062,7 +1086,9 @@ function RuleEditor({ target, onClose, onSaved }: {
     }
   };
   const parseThreshold = (text: string, min: number, max: number) => {
-    const n = Number(text);
+    // Digits only (reaudit 14): reject exponent/hex forms Number()
+    // would otherwise accept as a threshold.
+    const n = /^\d+$/.test(text.trim()) ? Number(text) : NaN;
     return text.trim() !== "" && Number.isInteger(n)
       && (n === 0 || (n >= min && n <= max)) ? n : null;
   };
@@ -1136,6 +1162,7 @@ function RuleEditor({ target, onClose, onSaved }: {
             <label className="block text-sm">
               Index rises by (pts, 0 = off)
               <input {...FIELDS.saveAlertRule.config.scoreMove}
+                inputMode="numeric" maxLength={3} autoComplete="off"
                 value={scoreMoveText}
                 aria-invalid={scoreMoveError !== ""}
                 onChange={(e) => {
@@ -1149,6 +1176,7 @@ function RuleEditor({ target, onClose, onSaved }: {
             <label className="block text-sm">
               Liquidity falls by (%, 0 = off)
               <input {...FIELDS.saveAlertRule.config.liquidityDropPct}
+                inputMode="numeric" maxLength={3} autoComplete="off"
                 value={liquidityText}
                 aria-invalid={liquidityError !== ""}
                 onChange={(e) => {
@@ -1319,7 +1347,7 @@ export function AlertsPage({ onOpen, onScan, onToast }: {
               emptyText="No alerts in the snapshots collected so far." />
           </div>
         </section>
-        <PrefsForm key={JSON.stringify(d.prefs)} prefs={d.prefs} />
+        <PrefsForm key="alert-prefs" prefs={d.prefs} />
         <SavedReports onOpen={onOpen} onToast={onToast} />
         <HookMonitorPanel onOpen={onOpen} />
       </div>
@@ -1334,7 +1362,7 @@ export function AlertsPage({ onOpen, onScan, onToast }: {
         : e.priority !== "notice" && e.at >= dayStart);
   const history = (d?.alerts ?? []).filter((e) =>
     (!historyToken || e.address === historyToken)
-    && e.at >= Math.floor(Date.now() / 1000) - historyDays * 86400);
+    && e.at >= Math.floor(serverNow() / 1000) - historyDays * 86400);
   const hookWatched = d?.watched.find((w) => w.address === hookToken)
     ?? d?.watched[0];
   const tabs: [typeof view, string][] = [
@@ -1656,7 +1684,7 @@ export function AlertsPage({ onOpen, onScan, onToast }: {
                       </div>
                     )}
                   </section>
-                  <PrefsForm key={JSON.stringify(d.prefs)} prefs={d.prefs} />
+                  <PrefsForm key="alert-prefs" prefs={d.prefs} />
                   <SavedReports onOpen={onOpen} onToast={onToast} />
                 </div>
               )}
@@ -1774,9 +1802,9 @@ export function AlertsPage({ onOpen, onScan, onToast }: {
             <div>
               <p className="flex flex-wrap items-center gap-2 text-[13px] text-[var(--dim)]">
                 {fmtTime(evidence.at)} <PriorityPill priority={evidence.priority} />
-                <span>{evidence.name}</span>
+                <span className="min-w-0 break-words [overflow-wrap:anywhere]">{evidence.name}</span>
               </p>
-              <h3 className="mt-2 text-xl font-semibold tracking-tight">
+              <h3 className="mt-2 break-words text-xl font-semibold tracking-tight [overflow-wrap:anywhere]">
                 {evidence.reasons[0]?.title}
               </h3>
               <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
@@ -2013,6 +2041,7 @@ export function RadarPage({ onOpen }: { onOpen: (address: string) => void }) {
           ))}
         </div>
         <input aria-label="Search signals" placeholder="Search ticker or address" value={search}
+          maxLength={120} autoComplete="off" spellCheck={false}
           onChange={(e) => setSearch(e.target.value)}
           className="min-h-11 w-full min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 text-sm placeholder:text-[var(--faint)] focus:border-[var(--purple-line)] sm:w-auto sm:min-w-52" />
         {minRisk > 0 && (
@@ -2106,7 +2135,7 @@ export function RadarPage({ onOpen }: { onOpen: (address: string) => void }) {
               <div className="mt-3 border-t border-[var(--border)] pt-4 text-sm">
                 <div className="flex flex-wrap items-center gap-2">
                   {pill(sel.category)}
-                  <p className="min-w-0 font-medium leading-snug">{sel.title}</p>
+                  <p className="min-w-0 break-words font-medium leading-snug [overflow-wrap:anywhere]">{sel.title}</p>
                 </div>
                 <p className="mt-1.5 leading-relaxed text-[var(--dim)]">{sel.detail}</p>
                 <p className="mt-2 font-mono text-xs text-[var(--faint)]">
@@ -2155,7 +2184,7 @@ export function RadarPage({ onOpen }: { onOpen: (address: string) => void }) {
                       {isSel && <span aria-hidden className="absolute inset-y-2 left-0 w-[3px] rounded-full bg-[var(--purple-text)]" />}
                       <span aria-hidden className="mt-[7px] h-2 w-2 shrink-0 rounded-full" style={{ background: color[s.category] ?? color.info }} />
                       <span className="min-w-0 flex-1">
-                        <span className="block font-medium leading-snug">{s.title}</span>
+                        <span className="block break-words font-medium leading-snug [overflow-wrap:anywhere]">{s.title}</span>
                         <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
                           {pill(s.category)}
                           <span className="font-mono text-[11px] text-[var(--faint)]">{s.source}</span>

@@ -94,6 +94,11 @@ function cleanAddress(raw: unknown): string {
 // RLS migration revokes direct PostgREST writes so they cannot be
 // bypassed with the session token + anon key.
 const MAX_WATCH_ROWS = 500;
+// Total watch rows including unwatched tombstones (reaudit
+// 14): the 500 cap counts watched=true only, so unwatching
+// frees a slot; this larger bound still stops create/unwatch
+// cycles on new addresses growing the table without limit.
+const MAX_WATCH_TOTAL_ROWS = 2000;
 const MAX_ALERT_RULES = 500;
 // Total rows including deleted tombstones: create/delete cycles on
 // new addresses must not grow the table (and every loadRules scan)
@@ -105,6 +110,30 @@ const MAX_RULE_REVISIONS = 200;
 async function countRows(ctx: Ctx, table: string, select: string, query: string): Promise<number> {
   const page = await ctx.db.selectPage<Row>(table, `select=${select}&${query}&limit=1`);
   return page.total;
+}
+
+/** Watch capacity (reaudit 14): watched rows count toward
+ *  MAX_WATCH_ROWS; creating a brand-new row (watched or
+ *  tombstone) also counts toward MAX_WATCH_TOTAL_ROWS.
+ *  Re-watching an existing tombstone checks the watched cap
+ *  only, since no row is created. */
+async function assertWatchCapacity(
+  ctx: Ctx, userId: string,
+  opts: { addingWatched: boolean; creatingRow: boolean },
+): Promise<void> {
+  if (opts.addingWatched) {
+    const watchedCount = await countRows(
+      ctx, "watches", "address",
+      `${eq("user_id", userId)}&watched=eq.true`);
+    if (watchedCount >= MAX_WATCH_ROWS)
+      throw new Error("Watchlist limit reached. Remove a launch first.");
+  }
+  if (opts.creatingRow) {
+    const totalRows = await countRows(
+      ctx, "watches", "address", eq("user_id", userId));
+    if (totalRows >= MAX_WATCH_TOTAL_ROWS)
+      throw new Error("Watchlist limit reached. Remove a launch first.");
+  }
 }
 
 function requireUser(ctx: Ctx): AuthUser {
@@ -565,7 +594,7 @@ async function watchedAddresses(ctx: Ctx): Promise<Set<string>> {
   if (!ctx.user) return new Set();
   const rows = await ctx.db.selectAll<Row>(
     "watches",
-    `select=address&${eq("user_id", ctx.user.id)}&watched=eq.true`,
+    `select=address&${eq("user_id", ctx.user.id)}&watched=eq.true&order=address.asc`,
   );
   return new Set(rows.map((r) => String(r.address)));
 }
@@ -634,7 +663,9 @@ async function getBoard(ctx: Ctx, args: Args) {
   if (isEvmAddress(q)) {
     conditions.push(`or=(creator.eq.${q},address.eq.${q})`);
   } else if (q) {
-    const pattern = encodeURIComponent(`*${q.replace(/[%_*(),\\]/g, "")}*`);
+    // Double quote stripped too (reaudit 14): it opens a quoted
+    // string in PostgREST's or= grammar and breaks the filter.
+    const pattern = encodeURIComponent(`*${q.replace(/[%_*(),\\"]/g, "")}*`);
     conditions.push(
       `or=(name.ilike.${pattern},ticker.ilike.${pattern},`
       + `address.ilike.${pattern},creator.ilike.${pattern})`,
@@ -1023,7 +1054,7 @@ async function getRadar(ctx: Ctx) {
   const indexedRows = chainAddresses.length
     ? await ctx.db.selectAll<Row>(
         "launches",
-        `select=address,name,ticker,creator,launched_at,score,band&${inList("address", chainAddresses)}`,
+        `select=address,name,ticker,creator,launched_at,score,band&${inList("address", chainAddresses)}&order=address.asc`,
       ).catch(() => [] as Row[])
     : [];
   const indexedByAddress = new Map(indexedRows.map((r) => [String(r.address).toLowerCase(), r]));
@@ -1311,7 +1342,27 @@ async function refreshLaunches(ctx: Ctx, args: Args) {
   };
 }
 
+// 30s isolate cache (reaudit 14), same pattern as getMonitor
+// and the public-status inputs: this heavy public read (two
+// bucket scans plus probes) was recomputed per visitor. The
+// payload carries no per-user data (bucket/meta/heartbeat
+// aggregates only; ctx.user is never read), so one entry per
+// database origin is safe. Errors evict, never cache.
+const dataHealthCaches = new Map<string, { at: number; value: Promise<unknown> }>();
 async function getDataHealth(ctx: Ctx) {
+  const key = ctx.env.SUPABASE_URL ?? "";
+  const hit = dataHealthCaches.get(key);
+  if (hit && Date.now() - hit.at < 30_000)
+    return hit.value as ReturnType<typeof getDataHealthUncached>;
+  const value = getDataHealthUncached(ctx).catch((e) => {
+    if (dataHealthCaches.get(key)?.value === value)
+      dataHealthCaches.delete(key);
+    throw e;
+  });
+  dataHealthCaches.set(key, { at: Date.now(), value });
+  return value;
+}
+async function getDataHealthUncached(ctx: Ctx) {
   const [latestProbe, meta] = await Promise.all([
     bucketProbe(ctx, "desc"), metaMap(ctx),
   ]);
@@ -1348,7 +1399,8 @@ async function getDataHealth(ctx: Ctx) {
     const rows = await ctx.db.selectAll<Row>(
       "launch_snapshots",
       `select=address,hour_bucket,captured_at,effective_fee_bps,coverage`
-        + `&hour_bucket=in.(${prev.bucket},${latest.bucket})`,
+        + `&hour_bucket=in.(${prev.bucket},${latest.bucket})`
+        + "&order=hour_bucket.asc,address.asc",
     );
     const prevMap = new Map<string, Row>();
     const latestMap = new Map<string, Row>();
@@ -1660,15 +1712,23 @@ function b64u(x: string): Uint8Array {
 // refetch (key rotation), still bounded by the login rate limit.
 const jwksCache = new Map<string, { keys: Row[]; at: number }>();
 const jwksForcedAt = new Map<string, number>();
+// Stale-key trust cap (reaudit 14): a cached JWKS set may
+// ride out an upstream blip, but not forever. A key Privy
+// rotated away (compromise response) must stop verifying
+// within 24h even if every refetch keeps failing; past the
+// cap, sign-in fails closed until a fresh set loads.
+const JWKS_STALE_MAX_MS = 24 * 60 * 60_000;
 async function privyJwks(appId: string, force = false): Promise<Row[]> {
   const hit = jwksCache.get(appId);
+  const staleUsable = !!hit?.keys.length
+    && Date.now() - hit.at < JWKS_STALE_MAX_MS;
   if (!force && hit && Date.now() - hit.at < 5 * 60_000) return hit.keys;
   // Reaudit 8: unknown-kid tokens must not force an upstream
   // JWKS fetch per attempt. One forced refetch per minute per
   // isolate; during cooldown the cached set decides.
-  if (force && hit?.keys.length
+  if (force && staleUsable
       && Date.now() - (jwksForcedAt.get(appId) ?? 0) < 60_000) {
-    return hit.keys;
+    return hit!.keys;
   }
   if (force) jwksForcedAt.set(appId, Date.now());
   let data: Row | null = null;
@@ -1688,14 +1748,17 @@ async function privyJwks(appId: string, force = false): Promise<Row[]> {
   } catch {
     // A JWKS blip must not become a total login outage while a
     // previously verified key set exists; signature checks still
-    // run against those keys.
-    if (hit?.keys.length) return hit.keys;
+    // run against those keys, within the stale-trust cap.
+    if (staleUsable) return hit!.keys;
     throw new Error("Invalid sign-in.");
   }
   const keys = Array.isArray(data?.keys) ? data.keys as Row[] : [];
   // Bounded key set: Privy publishes a handful; an oversized set
   // is a poisoned response, not a rotation to slice through.
-  if (!keys.length || keys.length > 32) throw new Error("Invalid sign-in.");
+  if (!keys.length || keys.length > 32) {
+    if (staleUsable) return hit!.keys;
+    throw new Error("Invalid sign-in.");
+  }
   jwksCache.set(appId, { keys, at: Date.now() });
   return keys;
 }
@@ -1946,7 +2009,7 @@ async function loadRules(ctx: Ctx, userId: string): Promise<LoadedRule[]> {
   const rows = await ctx.db.selectAll<Row>(
     "alert_rules",
     "select=address,preset,config,revisions,pauses,active,paused_at,"
-      + `deleted_at,created_at,updated_at&${eq("user_id", userId)}`,
+      + `deleted_at,created_at,updated_at&${eq("user_id", userId)}&order=address.asc`,
   );
   return rows.map(mapRule);
 }
@@ -1978,6 +2041,9 @@ async function toggleWatch(ctx: Ctx, args: Args) {
     `select=*&${eq("user_id", user.id)}&${eq("address", address)}`,
   );
   if (existing[0]) {
+    if (watch && existing[0].watched !== true)
+      await assertWatchCapacity(ctx, user.id,
+        { addingWatched: true, creatingRow: false });
     await ctx.db.patch(
       "watches",
       `${eq("user_id", user.id)}&${eq("address", address)}`,
@@ -1989,9 +2055,8 @@ async function toggleWatch(ctx: Ctx, args: Args) {
       },
     );
   } else {
-    if (await countRows(ctx, "watches", "address", eq("user_id", user.id)) >= MAX_WATCH_ROWS) {
-      throw new Error("Watchlist limit reached. Remove a launch first.");
-    }
+    await assertWatchCapacity(ctx, user.id,
+      { addingWatched: watch, creatingRow: true });
     await ctx.db.insert("watches", {
       user_id: user.id, address, watched: watch, note: "", added_at_ms: nowMs,
     });
@@ -2016,9 +2081,8 @@ async function setWatchNote(ctx: Ctx, args: Args) {
       { note },
     );
   } else {
-    if (await countRows(ctx, "watches", "address", eq("user_id", user.id)) >= MAX_WATCH_ROWS) {
-      throw new Error("Watchlist limit reached. Remove a launch first.");
-    }
+    await assertWatchCapacity(ctx, user.id,
+      { addingWatched: true, creatingRow: true });
     await ctx.db.insert("watches", {
       user_id: user.id, address, watched: true, note, added_at_ms: Date.now(),
     });
@@ -2050,7 +2114,7 @@ async function getAlerts(ctx: Ctx) {
     loadPrefs(ctx, user.id),
     ctx.db.selectAll<Row>(
       "watches",
-      `select=address,added_at_ms&${eq("user_id", user.id)}&watched=eq.true`,
+      `select=address,added_at_ms&${eq("user_id", user.id)}&watched=eq.true&order=address.asc`,
     ),
     loadRules(ctx, user.id),
   ]);
@@ -2091,7 +2155,7 @@ async function getAlerts(ctx: Ctx) {
                 + `&hour_bucket=gte.${sinceBucket}&order=hour_bucket.asc,address.asc`,
             ),
             ctx.db.selectAll<Row>(
-              "launches", `select=${LAUNCH_COLS}&${inList("address", batch)}`,
+              "launches", `select=${LAUNCH_COLS}&${inList("address", batch)}&order=address.asc`,
             ),
           ]);
           chunkRows[idx] = { snaps, launches };
@@ -2177,7 +2241,7 @@ async function getAlerts(ctx: Ctx) {
   const readRows = await ctx.db.selectAll<Row>(
     "alert_reads",
     `select=event_key&${eq("user_id", user.id)}`
-      + `&read_at=gte.${nowSec - 14 * 24 * 3600}`,
+      + `&read_at=gte.${nowSec - 14 * 24 * 3600}&order=event_key.asc`,
   );
   const readKeys = new Set(readRows.map((r) => String(r.event_key)));
   // Anti-backfill: grouped covers 14 days of history on every poll, so
@@ -2346,10 +2410,21 @@ async function saveAlertRule(ctx: Ctx, args: Args) {
       throw new Error("That launch is not in the current Hookit snapshot yet, so an alert cannot be saved for it.");
     }
   }
-  if (!existing
-      && (await countRows(ctx, "alert_rules", "address", `${eq("user_id", user.id)}&deleted_at=is.null`) >= MAX_ALERT_RULES
-        || await countRows(ctx, "alert_rules", "address", eq("user_id", user.id)) >= MAX_ALERT_RULE_ROWS)) {
-    throw new Error("Alert rule limit reached. Delete a rule first.");
+  // Live cap counts non-deleted rules only; resurrecting a
+  // deleted rule re-checks it (reaudit 14: the old !existing
+  // gate let tombstone resurrection bypass the cap). The
+  // total-row bound applies only when a row is created.
+  if (!existing || existing.deletedAt != null) {
+    const liveRules = await countRows(ctx, "alert_rules", "address",
+      `${eq("user_id", user.id)}&deleted_at=is.null`);
+    if (liveRules >= MAX_ALERT_RULES)
+      throw new Error("Alert rule limit reached. Delete a rule first.");
+    if (!existing) {
+      const totalRules = await countRows(ctx, "alert_rules", "address",
+        eq("user_id", user.id));
+      if (totalRules >= MAX_ALERT_RULE_ROWS)
+        throw new Error("Alert rule limit reached. Delete a rule first.");
+    }
   }
   if (!existing) {
     await ctx.db.insert("alert_rules", {
@@ -2602,7 +2677,7 @@ async function exportMyData(ctx: Ctx) {
     .catch(() => null);
   const proWorkspace = await readWorkspace(ctx, user.id).catch(() => null);
   const [watches, rules, prefs, reports] = await Promise.all([
-    ctx.db.selectAll<Row>("watches", `select=*&${eq("user_id", user.id)}`),
+    ctx.db.selectAll<Row>("watches", `select=*&${eq("user_id", user.id)}&order=address.asc`),
     loadRules(ctx, user.id),
     loadPrefs(ctx, user.id),
     ctx.db.selectAll<Row>(
@@ -2793,7 +2868,9 @@ async function checkProEligibility(ctx: Ctx, args: Args) {
   return fetchProEligibility(ctx, wallet);
 }
 
-async function rpcCall(rpc: string, method: string, params: unknown[]) {
+async function rpcCallRaw(
+  rpc: string, method: string, params: unknown[],
+): Promise<unknown> {
   const res = await fetch(rpc, {
     method: "POST",
     redirect: "error",
@@ -2802,13 +2879,20 @@ async function rpcCall(rpc: string, method: string, params: unknown[]) {
     signal: AbortSignal.timeout(6_500),
   });
   // Bounded body (reaudit 13): results here are short hex
-  // strings; anything past 64KB is a poisoned provider response.
+  // strings or one block header; anything past 64KB is a
+  // poisoned provider response.
   const body = await readCappedJson(res, 64 * 1024) as
     { result?: unknown; error?: unknown } | null;
-  if (!res.ok || !body || body.error || typeof body.result !== "string"
-      || body.result.length > 4096)
+  if (!res.ok || !body || body.error || body.result === undefined)
     throw new Error("rpc");
   return body.result;
+}
+
+async function rpcCall(rpc: string, method: string, params: unknown[]) {
+  const result = await rpcCallRaw(rpc, method, params);
+  if (typeof result !== "string" || result.length > 4096)
+    throw new Error("rpc");
+  return result;
 }
 
 // Pro eligibility caches (reaudit 13). Chain id + decimals are
@@ -2823,17 +2907,28 @@ async function rpcCall(rpc: string, method: string, params: unknown[]) {
 // unchanged on every cache miss.
 const proStaticCache = new Map<string, { at: number }>();
 const proBalanceCache = new Map<string, {
-  at: number; balance: bigint; block: number; checkedAtMs: number;
+  at: number; balance: bigint; block: number; blockTs: number;
+  checkedAtMs: number;
 }>();
 const proBalanceInflight = new Map<string, Promise<{
-  balance: bigint; block: number; checkedAtMs: number;
+  balance: bigint; block: number; blockTs: number; checkedAtMs: number;
 }>>();
 const PRO_STATIC_TTL_MS = 60 * 60_000;
 const PRO_BALANCE_TTL_MS = 15_000;
+// Common-block freshness bound (reaudit 14): heads within 8
+// blocks of each other prove the providers agree, not that
+// either is current; both can lag/freeze together and a
+// drained wallet would keep reading its old balance. The
+// common block's timestamp must be at most 3 minutes old
+// (and not implausibly future-dated), checked on every read
+// and again before a cached balance is reused.
+const PRO_BLOCK_MAX_AGE_SEC = 180;
 
 async function proBalanceRead(
   contract: string, wallet: string,
-): Promise<{ balance: bigint; block: number; checkedAtMs: number }> {
+): Promise<{
+  balance: bigint; block: number; blockTs: number; checkedAtMs: number;
+}> {
   const rpcs = [INK_RPC, INK_RPC_SECONDARY];
   const heads = await Promise.all(
     rpcs.map((r) => rpcCall(r, "eth_blockNumber", [])));
@@ -2847,7 +2942,7 @@ async function proBalanceRead(
     const hit = proStaticCache.get(`${contract}|${r}`);
     return !hit || Date.now() - hit.at >= PRO_STATIC_TTL_MS;
   });
-  const [balances, statics] = await Promise.all([
+  const [balances, statics, blocks] = await Promise.all([
     Promise.all(rpcs.map((r) => rpcCall(r, "eth_call",
       [{ to: contract, data }, blockHex]))),
     // Validate chain+decimals on any provider whose static
@@ -2859,6 +2954,10 @@ async function proBalanceRead(
       ]);
       return { rpc: r, chain, decimals };
     })),
+    // Common-block header from BOTH providers (reaudit 14):
+    // timestamp (and hash) must agree and be fresh, below.
+    Promise.all(rpcs.map((r) => rpcCallRaw(r, "eth_getBlockByNumber",
+      [blockHex, false]))),
   ]);
   const chains = statics.map((x) => x.chain);
   const decimals = statics.map((x) => x.decimals);
@@ -2867,8 +2966,35 @@ async function proBalanceRead(
   for (const x of statics)
     proStaticCache.set(`${contract}|${x.rpc}`, { at: Date.now() });
   if (BigInt(balances[0]!) !== BigInt(balances[1]!)) throw new Error("rpc");
+  // Freshness agreement (reaudit 14), fail closed on any
+  // malformed header: both providers must return the common
+  // block itself, with identical hash and timestamp, and the
+  // timestamp must be within the age bound.
+  const headers = blocks.map((b) => {
+    if (!b || typeof b !== "object" || Array.isArray(b))
+      throw new Error("rpc");
+    const h = b as Row;
+    const hex = (v: unknown, max: number) => typeof v === "string"
+      && new RegExp(`^0x[0-9a-fA-F]{1,${max}}$`).test(v) ? v : null;
+    const numberHex = hex(h.number, 16);
+    const tsHex = hex(h.timestamp, 16);
+    const hash = typeof h.hash === "string"
+      && /^0x[0-9a-fA-F]{64}$/.test(h.hash) ? h.hash.toLowerCase() : null;
+    if (!numberHex || !tsHex || !hash
+        || Number(BigInt(numberHex)) !== block) throw new Error("rpc");
+    const ts = Number(BigInt(tsHex));
+    if (!Number.isSafeInteger(ts) || ts <= 0) throw new Error("rpc");
+    return { hash, ts };
+  });
+  if (headers[0]!.hash !== headers[1]!.hash
+      || headers[0]!.ts !== headers[1]!.ts) throw new Error("rpc");
+  const blockTs = headers[0]!.ts;
+  const blockAgeSec = Math.floor(Date.now() / 1000) - blockTs;
+  if (blockAgeSec > PRO_BLOCK_MAX_AGE_SEC || blockAgeSec < -60)
+    throw new Error("rpc");
   return {
-    balance: BigInt(balances[0]!), block, checkedAtMs: Date.now(),
+    balance: BigInt(balances[0]!), block, blockTs,
+    checkedAtMs: Date.now(),
   };
 }
 
@@ -2889,8 +3015,14 @@ async function fetchProEligibility(
   try {
     const key = `${wallet}|${contract}`;
     const hit = proBalanceCache.get(key);
-    let read: { balance: bigint; block: number; checkedAtMs: number };
-    if (hit && Date.now() - hit.at < Math.min(maxAgeMs, PRO_BALANCE_TTL_MS)) {
+    let read: {
+      balance: bigint; block: number; blockTs: number; checkedAtMs: number;
+    };
+    const hitBlockAgeSec = hit
+      ? Math.floor(Date.now() / 1000) - hit.blockTs : Infinity;
+    if (hit && Date.now() - hit.at < Math.min(maxAgeMs, PRO_BALANCE_TTL_MS)
+        && hitBlockAgeSec <= PRO_BLOCK_MAX_AGE_SEC
+        && hitBlockAgeSec >= -60) {
       read = hit;
     } else {
       let pending = proBalanceInflight.get(key);
@@ -3042,7 +3174,7 @@ async function linkProWallet(ctx: Ctx, args: Args) {
   // wallet, matched exactly after the LIKE prefilter.
   const holders = await ctx.db.selectAll<Row>("preferences",
     `select=user_id,value&${eq("key", PRO_WALLET_KEY)}`
-    + `&value=like.${encodeURIComponent(`*${wallet}*`)}`);
+    + `&value=like.${encodeURIComponent(`*${wallet}*`)}&order=user_id.asc`);
   for (const row of holders) {
     if (String(row.user_id) === user.id) continue;
     try {
@@ -3076,7 +3208,7 @@ async function linkProWallet(ctx: Ctx, args: Args) {
   // disagreed with linkedAtMs).
   const after = await ctx.db.selectAll<Row>("preferences",
     `select=user_id,value&${eq("key", PRO_WALLET_KEY)}`
-    + `&value=like.${encodeURIComponent(`*${wallet}*`)}`);
+    + `&value=like.${encodeURIComponent(`*${wallet}*`)}&order=user_id.asc`);
   for (const row of after) {
     if (String(row.user_id) === user.id) continue;
     let held: Row | null = null;
@@ -3482,8 +3614,86 @@ const actionRateBuckets = new Map<string, { count: number; resetAt: number }>();
 // Aggregate buckets live in their own store (reaudit 13): a flood
 // of distinct per-action buckets evicting the shared map must not
 // reset a victim IP's aggregate count. Each store keeps the same
-// 10k cap and expiry-first eviction within itself.
+// 10k cap within itself.
 const aggregateRateBuckets = new Map<string, { count: number; resetAt: number }>();
+// Shared overflow buckets (reaudit 14), keyed by store+action
+// only, so bounded by the action count: when a store is full
+// of unexpired buckets, new keys share the overflow bucket
+// instead of evicting (resetting) an active bucket. A flood
+// of distinct IPs therefore cannot reset a victim's or its
+// own count; new sources during saturation share one limit
+// until buckets expire.
+const rateOverflowBuckets = new Map<string, { count: number; resetAt: number }>();
+const rateSweepAt = new Map<object, number>();
+
+/** Rate-limit identity for a client IP (reaudit 14): IPv4
+ *  canonicalized; IPv6 aggregated to its /64, since one
+ *  subscriber routinely controls the whole low half and
+ *  rotating it must not mint fresh buckets. IPv4-mapped
+ *  IPv6 folds to the IPv4 form. Anything unparseable shares
+ *  the "unknown" bucket (fail-closed aggregation). */
+export function normalizeRateLimitIp(raw: unknown): string {
+  if (typeof raw !== "string") return "unknown";
+  let ip = raw.trim().toLowerCase();
+  const zone = ip.indexOf("%");
+  if (zone >= 0) ip = ip.slice(0, zone);
+  if (!ip || ip.length > 64) return "unknown";
+  const parseV4 = (text: string): number[] | null => {
+    const parts = text.split(".");
+    if (parts.length !== 4) return null;
+    const octets: number[] = [];
+    for (const part of parts) {
+      if (!/^\d{1,3}$/.test(part)) return null;
+      const n = Number(part);
+      if (n > 255) return null;
+      octets.push(n);
+    }
+    return octets;
+  };
+  if (!ip.includes(":")) {
+    const v4 = parseV4(ip);
+    return v4 ? v4.join(".") : "unknown";
+  }
+  // Embedded IPv4 tail counts as two hextets.
+  if (ip.includes(".")) {
+    const cut = ip.lastIndexOf(":");
+    const v4 = cut >= 0 ? parseV4(ip.slice(cut + 1)) : null;
+    if (!v4) return "unknown";
+    ip = ip.slice(0, cut + 1)
+      + ((v4[0]! << 8) | v4[1]!).toString(16) + ":"
+      + ((v4[2]! << 8) | v4[3]!).toString(16);
+  }
+  const halves = ip.split("::");
+  if (halves.length > 2) return "unknown";
+  const parseGroups = (text: string): number[] | null => {
+    if (text === "") return [];
+    const groups: number[] = [];
+    for (const part of text.split(":")) {
+      if (!/^[0-9a-f]{1,4}$/.test(part)) return null;
+      groups.push(parseInt(part, 16));
+    }
+    return groups;
+  };
+  const head = parseGroups(halves[0]!);
+  const tail = halves.length === 2 ? parseGroups(halves[1]!) : [];
+  if (!head || !tail) return "unknown";
+  let groups: number[];
+  if (halves.length === 2) {
+    if (head.length + tail.length >= 8) return "unknown";
+    groups = [...head,
+      ...Array.from({ length: 8 - head.length - tail.length }, () => 0),
+      ...tail];
+  } else {
+    if (head.length !== 8) return "unknown";
+    groups = head;
+  }
+  if (groups.slice(0, 5).every((g) => g === 0) && groups[5] === 0xffff) {
+    return [groups[6]! >> 8, groups[6]! & 0xff,
+      groups[7]! >> 8, groups[7]! & 0xff].join(".");
+  }
+  return groups.slice(0, 4).map((g) => g.toString(16)).join(":") + "::/64";
+}
+
 function checkRateLimit(action: string, key: string): void {
   const aggregate = AGGREGATE_LIMITS.get(action);
   const rateBuckets = aggregate ? aggregateRateBuckets : actionRateBuckets;
@@ -3492,29 +3702,49 @@ function checkRateLimit(action: string, key: string): void {
       ? { limit: 180, windowMs: 60_000 }
       : { limit: 600, windowMs: 60_000 });
   const now = Date.now();
-  // Hard size cap: expired buckets first, then oldest-inserted, so
-  // a flood of distinct IPs cannot grow the map without bound.
-  // Sweep only when a new bucket would grow the map past the cap:
-  // scanning 10k entries on every request once saturated was a
-  // CPU amplifier under exactly the flood the cap exists for.
-  if (rateBuckets.size >= 10_000 && !rateBuckets.has(`${action}:${key}`)) {
-    for (const [k, v] of rateBuckets) if (v.resetAt <= now) rateBuckets.delete(k);
-    while (rateBuckets.size >= 10_000) {
-      const oldest = rateBuckets.keys().next().value;
-      if (!oldest) break;
-      rateBuckets.delete(oldest);
-    }
-  }
   const bucketKey = `${action}:${key}`;
   const bucket = rateBuckets.get(bucketKey);
-  if (!bucket || bucket.resetAt <= now) {
-    rateBuckets.set(bucketKey, { count: 1, resetAt: now + rule.windowMs });
+  if (bucket && bucket.resetAt > now) {
+    // Touch on hit (reaudit 14): active buckets move to the
+    // newest end, so expiry sweeps and saturation never treat
+    // a bucket in current use as the stale one.
+    rateBuckets.delete(bucketKey);
+    rateBuckets.set(bucketKey, bucket);
+    bucket.count++;
+    if (bucket.count > rule.limit) {
+      throw new Error("Too many requests. Try again shortly.");
+    }
     return;
   }
-  bucket.count++;
-  if (bucket.count > rule.limit) {
-    throw new Error("Too many requests. Try again shortly.");
+  if (bucket) rateBuckets.delete(bucketKey);
+  // Hard size cap: expired buckets first. Sweep at most once
+  // a second per store: scanning 10k entries on every new-key
+  // request once saturated was a CPU amplifier under exactly
+  // the flood the cap exists for. Still full after the sweep
+  // means every bucket is active: share the overflow bucket
+  // rather than evicting/resetting one of them.
+  if (rateBuckets.size >= 10_000) {
+    if (now - (rateSweepAt.get(rateBuckets) ?? 0) >= 1_000) {
+      rateSweepAt.set(rateBuckets, now);
+      for (const [k, v] of rateBuckets)
+        if (v.resetAt <= now) rateBuckets.delete(k);
+    }
+    if (rateBuckets.size >= 10_000) {
+      const overflowKey = `${aggregate ? "agg" : "act"}:${action}`;
+      const overflow = rateOverflowBuckets.get(overflowKey);
+      if (!overflow || overflow.resetAt <= now) {
+        rateOverflowBuckets.set(overflowKey,
+          { count: 1, resetAt: now + rule.windowMs });
+        return;
+      }
+      overflow.count++;
+      if (overflow.count > rule.limit) {
+        throw new Error("Too many requests. Try again shortly.");
+      }
+      return;
+    }
   }
+  rateBuckets.set(bucketKey, { count: 1, resetAt: now + rule.windowMs });
 }
 
 export async function dispatch(
@@ -3524,14 +3754,16 @@ export async function dispatch(
   meta: { clientIp?: string } = {},
 ): Promise<unknown> {
   const handler = HANDLERS.get(action);
-  if (!handler) throw new Error("Unknown action.");
-  const clientIp = typeof meta.clientIp === "string" && meta.clientIp.length <= 64
-    ? meta.clientIp : "unknown";
+  const clientIp = normalizeRateLimitIp(meta.clientIp);
   // Every action is limited by IP before any session verification or
   // upstream call, so garbage JWT-shaped tokens cannot force a
   // Supabase Auth round-trip per request once over limit. The
   // per-user bucket below still applies after verification.
+  // Unknown/prototype actions consume the aggregate budget too
+  // (reaudit 14): probing action names must not be free, and
+  // the answer stays 404 until the aggregate limit trips.
   checkRateLimit("__aggregateAll", `ip:${clientIp}`);
+  if (!handler) throw new Error("Unknown action.");
   if (PRO_ACTIONS.has(action))
     checkRateLimit("__aggregatePro", `ip:${clientIp}`);
   if (HEAVY_READ_ACTIONS.has(action))

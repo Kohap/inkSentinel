@@ -158,6 +158,13 @@ export function InkHeader({ current, go, account }: { current: Route; go: Naviga
   const btn = useRef<HTMLButtonElement>(null);
   const header = useRef<HTMLElement>(null);
   useEffect(() => { setOpen(false); }, [current]);
+  // Same-route hash changes (view filters, Back/Forward) do not
+  // change `current`, so the mobile menu survived them (reaudit 14).
+  useEffect(() => {
+    const onHashChange = () => setOpen(false);
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
   useEffect(() => {
     if (!open) return;
     const outside = (e: Event) => {

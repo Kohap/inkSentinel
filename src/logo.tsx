@@ -16,15 +16,25 @@ const decoded = new Set<string>();
 // Bounded in-memory stores (reaudit 13): a long session paging the
 // board must not accumulate every logo data URL it ever saw.
 // Oldest entries evict first; an evicted logo simply refetches.
+const waiters = new Map<string, Set<() => void>>();
 const CACHE_MAX = 300;
 const DECODED_MAX = 300;
 function setCache(address: string, url: string | null) {
   if (cache.has(address)) cache.delete(address);
   cache.set(address, url);
   while (cache.size > CACHE_MAX) {
-    const oldest = cache.keys().next().value;
-    if (oldest === undefined) break;
-    cache.delete(oldest);
+    // Never evict a logo with a mounted waiter (reaudit 14): the
+    // mounted row would fall back to its monogram and, with no
+    // effect re-run, never refetch. If every entry is mounted the
+    // cache simply runs over the cap until rows unmount.
+    let evicted = false;
+    for (const key of cache.keys()) {
+      if (waiters.get(key)?.size) continue;
+      cache.delete(key);
+      evicted = true;
+      break;
+    }
+    if (!evicted) break;
   }
 }
 function addDecoded(url: string) {
@@ -46,7 +56,9 @@ try {
   const raw = sessionStorage.getItem(SESSION_KEY);
   if (raw && raw.length <= SESSION_MAX_BYTES) {
     const parsed = JSON.parse(raw) as Record<string, unknown>;
-    for (const [address, url] of Object.entries(parsed)) {
+    // Persisted newest-first; hydrate oldest-first so Map order
+    // keeps true recency for eviction.
+    for (const [address, url] of Object.entries(parsed).reverse()) {
       if (/^0x[0-9a-f]{40}$/.test(address) && typeof url === "string" && DATA_URL_RE.test(url)) {
         setCache(address, url);
       }
@@ -58,7 +70,9 @@ function persistCache() {
   try {
     const entries: Record<string, string> = {};
     let bytes = 2;
-    for (const [address, url] of cache) {
+    // Newest first (reaudit 14): when the byte budget cuts the
+    // list, the logos most recently seen are the ones kept.
+    for (const [address, url] of [...cache].reverse()) {
       if (!url) continue;
       bytes += address.length + url.length + 6;
       if (bytes > SESSION_MAX_BYTES) break;
@@ -75,7 +89,6 @@ function preload(url: string) {
   img.src = url;
   void img.decode().then(() => addDecoded(url)).catch(() => {});
 }
-const waiters = new Map<string, Set<() => void>>();
 const attempts = new Map<string, number>();
 let pending = new Set<string>();
 let scheduled = false;
@@ -83,8 +96,11 @@ let scheduled = false;
 function notify(address: string) {
   const set = waiters.get(address);
   if (!set) return;
-  waiters.delete(address);
-  for (const fn of set) fn();
+  // Waiters stay registered for the component lifetime (reaudit
+  // 14) so eviction can protect mounted logos; cleanup removes
+  // them. Deleting here also leaked the set identity cleanup
+  // later tried to prune.
+  for (const fn of [...set]) fn();
 }
 
 async function flush() {
@@ -180,6 +196,7 @@ function useTokenLogo(address: string): string | null {
     requestLogo(key);
     return () => {
       set.delete(fn);
+      if (set.size === 0 && waiters.get(key) === set) waiters.delete(key);
     };
   }, [key]);
   return cache.get(key) ?? null;

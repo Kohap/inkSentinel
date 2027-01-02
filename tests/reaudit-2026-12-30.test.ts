@@ -124,7 +124,7 @@ describe("backend hardening", () => {
   test("rate buckets and markAlertsRead are bounded", () => {
     expect(handlers).toContain("rateBuckets.size >= 10_000");
     expect(handlers).toContain("/^[A-Za-z0-9:._|-]{1,200}$/");
-    expect(handlers).toContain("replace(/[%_*(),\\\\]/g");
+    expect(handlers).toContain("replace(/[%_*(),\\\\\"]/g");
   });
   test("selectAll has a page ceiling", async () => {
     const db = new Db({
@@ -179,7 +179,7 @@ describe("labels and dead code", () => {
   test("board labels name the basis", () => {
     expect(app).toContain("FDV (max supply)");
     expect(app).toContain("Liquidity (Hookit pool)");
-    expect(read("public/sitemap.xml")).toContain("<lastmod>2027-01-01</lastmod>");
+    expect(read("public/sitemap.xml")).toContain("<lastmod>2027-01-02</lastmod>");
   });
   test("header pill aligns with nav collapse, nav scrolls", () => {
     const css = read("src/InkShell.css");

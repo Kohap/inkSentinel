@@ -369,7 +369,7 @@ function ProEligibilityChecker({ unit }: { unit: string }) {
       </p>
       <div className="tp-checker-row">
         <label className="sr-only" htmlFor="pro-wallet">Wallet address</label>
-        <input id="pro-wallet" value={wallet} spellCheck={false}
+        <input id="pro-wallet" value={wallet} spellCheck={false} maxLength={42}
           autoComplete="off" placeholder="0x wallet address"
           onChange={(e) => {
             setWallet(e.target.value);
@@ -417,15 +417,38 @@ function ProWalletLink({ unit, onWalletChange }: { unit: string; onWalletChange?
   }>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [checkedAt, setCheckedAt] = useState<number | null>(null);
+  const stateRef = useRef(state);
+  stateRef.current = state;
 
   const [loadSeq, setLoadSeq] = useState(0);
   useEffect(() => {
-    if (!signedIn) { setState(null); setError(""); return; }
+    if (!signedIn) { setState(null); setError(""); setCheckedAt(null); return; }
     let alive = true;
-    api.getProWallet().then((r) => { if (alive) { setState(r); setError(""); } })
-      .catch(() => { if (alive) setError("Could not load your linked wallet."); });
+    api.getProWallet().then((r) => {
+      if (alive) { setState(r); setError(""); setCheckedAt(Date.now()); }
+    }).catch(() => {
+      // A failed background refresh keeps the last known balance
+      // and its checked-at time instead of blanking the panel.
+      if (alive && !stateRef.current)
+        setError("Could not load your linked wallet.");
+    });
     return () => { alive = false; };
   }, [signedIn, loadSeq]);
+  // Balance and eligibility refresh (reaudit 14): focus and a
+  // 60s tick while visible, never during a link/unlink signature.
+  useEffect(() => {
+    if (!signedIn || busy) return;
+    const refresh = () => {
+      if (!document.hidden) setLoadSeq((n) => n + 1);
+    };
+    const timer = window.setInterval(refresh, 60_000);
+    window.addEventListener("focus", refresh);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [signedIn, busy]);
 
   const link = async () => {
     setBusy(true); setError("");
@@ -448,6 +471,7 @@ function ProWalletLink({ unit, onWalletChange }: { unit: string; onWalletChange?
         method: "personal_sign", params: [challenge.message, wallet],
       }), "Signature request timed out. Nothing was linked.") as string;
       setState(await api.linkProWallet({ wallet, signature }));
+      setCheckedAt(Date.now());
       onWalletChange?.();
     } catch (e) {
       const msg = e instanceof Error ? e.message : "";
@@ -460,7 +484,7 @@ function ProWalletLink({ unit, onWalletChange }: { unit: string; onWalletChange?
   const [confirmUnlink, setConfirmUnlink] = useState(false);
   const unlink = async () => {
     setBusy(true); setError("");
-    try { setState(await api.unlinkProWallet()); setConfirmUnlink(false); onWalletChange?.(); }
+    try { setState(await api.unlinkProWallet()); setConfirmUnlink(false); setCheckedAt(Date.now()); onWalletChange?.(); }
     catch { setError("Unlink failed. Try again."); }
     finally { setBusy(false); }
   };
@@ -488,6 +512,7 @@ function ProWalletLink({ unit, onWalletChange }: { unit: string; onWalletChange?
                     ? "Meets the 25,000 Pro minimum."
                     : `Below Pro by ${state.eligibility.shortfallForPro} ${unit}.`}</>
               : state.eligibilityError ?? "Balance check unavailable."}
+            {checkedAt && <> Checked {new Date(checkedAt).toLocaleTimeString()}.</>}
           </p>
           <div className="tp-checker-row">
             <button type="button" className="tp-btn"
@@ -553,31 +578,54 @@ function ProWorkspacePanel({ unit, reloadKey = 0 }: { unit: string; reloadKey?: 
   const [presetError, setPresetError] = useState("");
   const [alertError, setAlertError] = useState("");
   const signedIn = useSignedIn();
+  const [checkedAt, setCheckedAt] = useState<number | null>(null);
+  const dataRef = useRef(data);
+  dataRef.current = data;
   const parseBounded = (text: string, min: number, max: number) => {
-    const n = Number(text);
+    // Digits only (reaudit 14): reject exponent/hex forms Number()
+    // would otherwise accept as a threshold.
+    const n = /^\d+$/.test(text.trim()) ? Number(text) : NaN;
     return text.trim() !== "" && Number.isInteger(n) && n >= min && n <= max
       ? n : null;
   };
-  const load = async () => {
+  const load = async (silent = false) => {
     const seq = ++loadSeq.current;
-    setLoading(true);
+    if (!silent) setLoading(true);
     try {
       const next = await api.getProWorkspace();
       if (seq !== loadSeq.current) return; // superseded by a mutation or newer load
-      setData(next); setError("");
+      setData(next); setError(""); setCheckedAt(Date.now());
     } catch (e) {
       if (seq !== loadSeq.current) return;
-      setError(e instanceof Error ? e.message : "Pro workspace unavailable.");
+      // Background refresh failure keeps last known state and its
+      // checked-at time; only a load with nothing to show errors.
+      if (!silent || !dataRef.current)
+        setError(e instanceof Error ? e.message : "Pro workspace unavailable.");
     } finally {
-      if (seq === loadSeq.current) setLoading(false);
+      if (!silent && seq === loadSeq.current) setLoading(false);
     }
   };
   // Reload after wallet link/unlink too (reaudit 9): the panel
   // otherwise kept pre-link state until a page reload.
   useEffect(() => {
     if (signedIn) void load();
-    else { loadSeq.current++; setData(null); setError(""); setLoading(false); }
+    else { loadSeq.current++; setData(null); setError(""); setLoading(false); setCheckedAt(null); }
   }, [signedIn, reloadKey]);
+  // Pro status and balance refresh (reaudit 14): focus and a 60s
+  // tick while visible, never while a save or load is in flight,
+  // so a refresh can never overwrite a mutation result.
+  useEffect(() => {
+    if (!signedIn || busy || loading) return;
+    const refresh = () => { if (!document.hidden) void load(true); };
+    const timer = window.setInterval(refresh, 60_000);
+    window.addEventListener("focus", refresh);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+    };
+    // load is re-created each render; busy/loading gate registration.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [signedIn, busy, loading, reloadKey]);
   const mutate = async (op: Record<string, unknown>) => {
     if (busy || loading) return;
     // Invalidate any in-flight load before editing.
@@ -651,6 +699,7 @@ function ProWorkspacePanel({ unit, reloadKey = 0 }: { unit: string; reloadKey?: 
             {status?.state === "paused" && "Pro is paused. Free tools are unaffected; saved records stay readable and deletable."}
             {status?.state === "unavailable" && "Pro check unavailable right now. Nothing was changed."}
             {status?.state === "guest" && "Sign in to use Pro."}
+            {checkedAt && <> Checked {new Date(checkedAt).toLocaleTimeString()}.</>}
           </p>
           <h4>Saved Radar presets</h4>
           <ul>{ws.presets.map((p: any) => (
@@ -664,11 +713,11 @@ function ProWorkspacePanel({ unit, reloadKey = 0 }: { unit: string; reloadKey?: 
               }}>{confirmDelete === "preset:" + p.id ? "Confirm delete" : "Delete"}</button>
             </li>))}</ul>
           {active && <div className="tp-checker-row">
-            <input aria-label="Preset name" placeholder="Preset name" value={presetName} onChange={(e) => setPresetName(e.target.value)} />
+            <input aria-label="Preset name" placeholder="Preset name" value={presetName} maxLength={48} onChange={(e) => setPresetName(e.target.value)} />
             <select aria-label="Signal" value={signal} onChange={(e) => setSignal(e.target.value)}>
               {["all", "launches", "warnings", "critical", "reduced"].map((x) => <option key={x} value={x}>{x}</option>)}
             </select>
-            <input aria-label="Minimum risk" type="number" min={0} max={100} value={minRisk}
+            <input aria-label="Minimum risk" type="number" inputMode="numeric" maxLength={3} min={0} max={100} value={minRisk}
               aria-invalid={presetError !== ""}
               onChange={(e) => { setMinRisk(e.target.value); setPresetError(""); }} />
             <button type="button" className="tp-btn tp-btn-primary" disabled={busy || loading}
@@ -695,12 +744,12 @@ function ProWorkspacePanel({ unit, reloadKey = 0 }: { unit: string; reloadKey?: 
           {ws.events.length > 0 && <ul>{ws.events.map((e: any) => (
             <li key={e.key}>{new Date(e.atMs).toLocaleString()} · {e.evidence}</li>))}</ul>}
           {active && <div className="tp-checker-row">
-            <input aria-label="Alert name" placeholder="Alert name" value={alertName} onChange={(e) => setAlertName(e.target.value)} />
-            <input aria-label="Contract" placeholder="0x contract" value={alertContract} onChange={(e) => setAlertContract(e.target.value)} />
-            <input aria-label="Liquidity drop percent" type="number" min={1} max={100} value={dropPct}
+            <input aria-label="Alert name" placeholder="Alert name" value={alertName} maxLength={48} onChange={(e) => setAlertName(e.target.value)} />
+            <input aria-label="Contract" placeholder="0x contract" value={alertContract} maxLength={42} spellCheck={false} autoComplete="off" onChange={(e) => setAlertContract(e.target.value)} />
+            <input aria-label="Liquidity drop percent" type="number" inputMode="numeric" maxLength={3} min={1} max={100} value={dropPct}
               aria-invalid={alertError !== ""}
               onChange={(e) => { setDropPct(e.target.value); setAlertError(""); }} />
-            <input aria-label="Risk floor" type="number" min={0} max={100} value={scoreAtLeast}
+            <input aria-label="Risk floor" type="number" inputMode="numeric" maxLength={3} min={0} max={100} value={scoreAtLeast}
               aria-invalid={alertError !== ""}
               onChange={(e) => { setScoreAtLeast(e.target.value); setAlertError(""); }} />
             <button type="button" className="tp-btn tp-btn-primary" disabled={busy || loading}
@@ -734,20 +783,20 @@ function ProWorkspacePanel({ unit, reloadKey = 0 }: { unit: string; reloadKey?: 
                   <button type="button" className="tp-btn" disabled={busy || loading} onClick={() => void mutate({ kind: "list.remove", id: l.id, contract: m })}>Remove</button>
                 </li>))}</ul>
               {active && <span className="tp-checker-row">
-                <input aria-label={`Add contract to ${l.name}`} placeholder="0x contract"
+                <input aria-label={`Add contract to ${l.name}`} placeholder="0x contract" maxLength={42} spellCheck={false} autoComplete="off"
                   value={member[l.id] ?? ""} onChange={(e) => setMember({ ...member, [l.id]: e.target.value })} />
                 <button type="button" className="tp-btn" disabled={busy || loading}
                   onClick={() => void mutate({ kind: "list.add", id: l.id, contract: member[l.id] ?? "" })}>Add</button>
               </span>}
             </li>))}</ul>
           {active && <div className="tp-checker-row">
-            <input aria-label="Watchlist name" placeholder="Watchlist name" value={listName} onChange={(e) => setListName(e.target.value)} />
+            <input aria-label="Watchlist name" placeholder="Watchlist name" value={listName} maxLength={48} onChange={(e) => setListName(e.target.value)} />
             <button type="button" className="tp-btn tp-btn-primary" disabled={busy || loading}
               onClick={() => void mutate({ kind: "list.create", name: listName })}>Create list</button>
           </div>}
         </>
       )}
-      {error && <p role="alert">{error}</p>}
+      {error && data && <p role="alert">{error}</p>}
     </div>
   );
 }

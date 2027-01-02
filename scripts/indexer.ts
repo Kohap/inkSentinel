@@ -141,6 +141,14 @@ async function main() {
     address: FACTORIES.map((f) => f.address), topics,
     fromBlock: "0x" + from.toString(16), toBlock: "0x" + to.toString(16),
   }]);
+  // Shape-check the result (reaudit 14): a non-array result
+  // crashed on .map with an opaque TypeError, and an unbounded
+  // array could exhaust memory before decodeLog's per-log
+  // guards run. Fail the run without advancing the checkpoint
+  // (never truncate: skipped logs would be lost forever).
+  // 900 blocks of factory launches stay far below this bound.
+  if (!Array.isArray(logs) || logs.length > 200_000)
+    throw new Error("RPC eth_getLogs returned a malformed result");
   const events = dedupeEvents(logs.map(decodeLog).filter(Boolean) as never[]);
   console.log(JSON.stringify({ chainId, head, confirmed, from, to, rawLogs: logs.length, events: events.length, sample: events.slice(0, 3) }, null, 2));
   if (!write) return;

@@ -1,9 +1,13 @@
 https://www.inksentinel.xyz/* https://inksentinel.xyz/:splat 301
+/overview /#overview 302
+/landing /#overview 302
+/board /#scanner 302
 /scanner /#scanner 302
 /monitor /#monitor 302
 /radar /#radar 302
 /alerts /#alerts 302
 /methodology /#methodology 302
+/weights /#methodology 302
 /token /#token 302
 /privacy /#privacy 302
 /terms /#terms 302

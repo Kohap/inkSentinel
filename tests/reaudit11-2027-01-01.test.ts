@@ -21,7 +21,7 @@ describe("reaudit11 backend", () => {
     const word = "0".repeat(64);
     const base = {
       address: FACTORIES[0]!.address,
-      topics: [TOPIC.v3Launch, "0x" + word],
+      topics: [TOPIC.v3Launch, "0x" + word, "0x" + word, "0x" + word],
       data: "0x" + word.repeat(4),
       transactionHash: "0x" + "a".repeat(64),
       blockHash: "0x" + "b".repeat(64),

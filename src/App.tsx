@@ -9,7 +9,7 @@ import {
   TriangleAlert, X,
 } from "lucide-react";
 import type { Actions } from "./contract";
-import { api, saveAlertIntent, type ApiResponse } from "./api";
+import { api, saveAlertIntent, serverNow, type ApiResponse } from "./api";
 import { Drop, InkFooter, InkHeader, type Route } from "./InkShell";
 import { HeroArt, ScannerArt } from "./artwork";
 import { HeroMotion, MOTION_KIT } from "./motion";
@@ -100,6 +100,7 @@ const btnGhost = `${btnBase} text-[var(--dim)] hover:bg-[var(--surface-2)] hover
 /* ------------------------------------------------ helpers */
 
 function usd(n: number): string {
+  if (!Number.isFinite(n)) return "unknown";
   if (n >= 1_000_000_000) return `$${(n / 1_000_000_000).toFixed(2)}B`;
   if (n >= 1_000_000) return `$${(n / 1_000_000).toFixed(2)}M`;
   if (n >= 10_000) return `$${(n / 1_000).toFixed(1)}k`;
@@ -169,12 +170,12 @@ function BandPill({ band, score, compact = false }: { band: Band; score?: number
    30 minutes, so one missed slot is delayed, not yet stale. */
 const STALE_MINUTES = 45;
 function isStale(fetchedAt: number): boolean {
-  return fetchedAt > 0 && Math.floor(Date.now() / 1000) - fetchedAt > STALE_MINUTES * 60;
+  return fetchedAt > 0 && Math.floor(serverNow() / 1000) - fetchedAt > STALE_MINUTES * 60;
 }
 
 function snapshotAgeLabel(fetchedAt: number): string {
   if (!fetchedAt) return "";
-  const mins = Math.max(0, Math.floor((Date.now() / 1000 - fetchedAt) / 60));
+  const mins = Math.max(0, Math.floor((serverNow() / 1000 - fetchedAt) / 60));
   if (mins < 1) return "just now";
   if (mins < 60) return `${mins} min old`;
   const hours = Math.floor(mins / 60);
@@ -1166,6 +1167,7 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
                   <label className="sr-only" htmlFor="watch-note">Your note</label>
                   <textarea
                     {...FIELDS.setWatchNote.note}
+                    maxLength={2000}
                     id="watch-note"
                     value={noteDraft ?? d.note}
                     onChange={(e) => { setNoteDraft(e.target.value); setConfirmDiscard(false); }}
@@ -1337,6 +1339,7 @@ function ScanForm({ initial, onScan, id }: {
         <label className="sr-only" htmlFor={id}>Search launches or creator wallets</label>
         <input
           {...FIELDS.getBoard.search}
+          maxLength={120}
           id={id}
           type="search"
           autoComplete="off"
@@ -1374,7 +1377,7 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
   const stats = data?.stats;
   const top = data?.launches[0];
   const stale = stats != null && isStale(stats.fetchedAt);
-  const ageWarning = stats && Math.floor(Date.now()/1000) - stats.fetchedAt > 90 * 60 ? "critical" : stats && Math.floor(Date.now()/1000) - stats.fetchedAt > 60 * 60 ? "stale" : "delayed";
+  const ageWarning = stats && Math.floor(serverNow()/1000) - stats.fetchedAt > 90 * 60 ? "critical" : stats && Math.floor(serverNow()/1000) - stats.fetchedAt > 60 * 60 ? "stale" : "delayed";
   const [evidence, setEvidence] = useState<"market" | "risk">("market");
   // Sentinel Eye (Motion Kit, client/src/motion.tsx): glass eye over
   // liquid contours, damped pupil tracking, one ripple per accepted
@@ -2354,7 +2357,7 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, route.page, route.pageIndex, totalPages]);
   const stale = stats != null && isStale(stats.fetchedAt);
-  const ageWarning = stats && Math.floor(Date.now()/1000) - stats.fetchedAt > 90 * 60 ? "critical" : stats && Math.floor(Date.now()/1000) - stats.fetchedAt > 60 * 60 ? "stale" : "delayed";
+  const ageWarning = stats && Math.floor(serverNow()/1000) - stats.fetchedAt > 90 * 60 ? "critical" : stats && Math.floor(serverNow()/1000) - stats.fetchedAt > 60 * 60 ? "stale" : "delayed";
   const boardFetchedAt = stats?.fetchedAt ?? 0;
   const prevBoardFetchedAt = useRef(0);
   useEffect(() => {
@@ -2801,19 +2804,29 @@ export function App() {
                   <div className="px-4 py-12 text-center">
                     <Inbox className="mx-auto h-6 w-6 text-[var(--faint)]" aria-hidden />
                     <p className="mt-3 text-sm font-medium">
-                      {route.view === "watchlist" && !route.search
-                        ? "Your watchlist is empty."
-                        : data.stats.pools === 0
-                          ? "No launch data yet."
-                          : "No launches match these filters."}
+                      {route.view === "watchlist" && !route.search && !hasAccount
+                        ? "Sign in to see your watchlist."
+                        : route.view === "watchlist" && !route.search
+                          ? "Your watchlist is empty."
+                          : data.stats.pools === 0
+                            ? "No launch data yet."
+                            : "No launches match these filters."}
                     </p>
                     <p className="mx-auto mt-1 max-w-sm text-sm text-[var(--dim)]">
-                      {route.view === "watchlist" && !route.search
-                        ? "Tap the star on any launch to track it here, with private notes."
-                        : data.stats.pools === 0
-                          ? "The board refreshes on a schedule, every 30 minutes. See /status for freshness."
-                          : "Clear the search or pick another band to widen the board."}
+                      {route.view === "watchlist" && !route.search && !hasAccount
+                        ? "Watchlists are private to your account. Sign in free with a wallet or email code, then star launches to track them here with private notes."
+                        : route.view === "watchlist" && !route.search
+                          ? "Tap the star on any launch to track it here, with private notes."
+                          : data.stats.pools === 0
+                            ? "The board refreshes on a schedule, every 30 minutes. See /status for freshness."
+                            : "Clear the search or pick another band to widen the board."}
                     </p>
+                    {route.view === "watchlist" && !route.search && !hasAccount && (
+                      <button type="button" onClick={openSignIn}
+                        className={`${btnPrimary} mt-4 px-5`}>
+                        Sign in
+                      </button>
+                    )}
                     {(route.search || route.band !== "all" || route.view !== "all") && (
                       <button type="button"
                         onClick={() => navigate({ search: "", band: "all", view: "all", pageIndex: 0 }, { replace: true })}

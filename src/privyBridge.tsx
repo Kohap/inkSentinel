@@ -7,7 +7,7 @@
 import { useEffect, useRef, useState } from "react";
 import { PrivyProvider, usePrivy } from "@privy-io/react-auth";
 import { DialogShell, usePrivateCacheReset } from "./account";
-import { api, setSessionToken } from "./api";
+import { api, setSessionToken, useSignedIn } from "./api";
 
 // InkSentinel is EVM-only (Ink 57073). Align the client config so
 // Solana is never offered: the dashboard had Solana login enabled
@@ -32,7 +32,9 @@ function SignInInner({ open, onClose, onToast }: {
   const resetPrivate = usePrivateCacheReset();
   const privy = usePrivy();
   const [error, setError] = useState("");
+  const signedIn = useSignedIn();
   const exchanged = useRef(false);
+  const inFlight = useRef(false);
 
   useEffect(() => {
     if (open) setError("");
@@ -40,8 +42,20 @@ function SignInInner({ open, onClose, onToast }: {
 
   useEffect(() => {
     if (!privy.authenticated) { exchanged.current = false; return; }
-    if (exchanged.current) return;
+    // Re-exchange when Privy is authenticated but no InkSentinel
+    // session exists (reaudit 14): a session cleared or expired
+    // after a successful exchange previously made reopening this
+    // dialog a silent no-op. The open gate keeps a closed dialog
+    // from fighting sign-out, which clears the session while Privy
+    // is still authenticated; the first exchange after Privy login
+    // still runs closed because it has not happened yet. A failure
+    // resets the flag but nothing re-triggers this effect until the
+    // dialog reopens, so there is no retry loop.
+    if (signedIn) return;
+    if (exchanged.current && !open) return;
+    if (exchanged.current && open && inFlight.current) return;
     exchanged.current = true;
+    inFlight.current = true;
     Promise.race([
       privy.getAccessToken(),
       new Promise<never>((_, reject) => window.setTimeout(
@@ -49,11 +63,13 @@ function SignInInner({ open, onClose, onToast }: {
     ]).then(async (accessToken) => {
       if (!accessToken) throw new Error("no access token");
       const r = await api.privyLogin({ accessToken });
+      inFlight.current = false;
       setSessionToken(r.sessionToken);
       resetPrivate();
       onToast("Signed in.");
       onClose();
     }).catch(() => {
+      inFlight.current = false;
       exchanged.current = false;
       setError("Privy sign-in failed. Try again.");
       // The chooser dialog closed before Privy opened, so the
@@ -61,7 +77,7 @@ function SignInInner({ open, onClose, onToast }: {
       onToast("Sign-in did not complete. Tap Sign in to retry.");
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, privy.authenticated]);
+  }, [open, privy.authenticated, signedIn]);
 
   if (!open) return null;
 
