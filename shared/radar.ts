@@ -3,7 +3,11 @@
 // No synthetic events: signals come from chain logs or labelled snapshot/API readings.
 export const INK_CHAIN_ID = 57073;
 export const INK_RPC = "https://rpc-gel.inkonchain.com";
-export const INK_RPC_SECONDARY = "https://rpc-qnd.inkonchain.com";
+// QuickNode public endpoint disabled upstream (403 "endpoint
+// is disabled", verified live 2027-01-02 reaudit 14), which
+// failed every dual-RPC Pro check closed. Tenderly public
+// endpoint from the official Ink RPC docs replaces it.
+export const INK_RPC_SECONDARY = "https://rpc-ten.inkonchain.com";
 export const INK_EXPLORER = "https://explorer.inkonchain.com";
 
 export interface Factory { label: string; address: string; block: number; generation: "v3" | "older" | "classic" }
