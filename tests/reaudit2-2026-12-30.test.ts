@@ -67,7 +67,9 @@ describe("stale labeling and token loading copy", () => {
   });
   test("landing fee includes the 1% base", () => {
     expect(app).toContain("Swap fee (incl. 1% base)");
-    expect(app).toContain("100 + launch.effectiveFeeBps");
+    // Reaudit 16: landing examples use the shared fee label,
+    // which refuses a single total for dynamic/temporary fees.
+    expect(app).toContain("const feeText = feeLabel(launch);");
   });
   test("path fallbacks exist for known pages", () => {
     const redirects = read("public/_redirects");

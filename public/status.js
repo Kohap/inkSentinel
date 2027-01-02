@@ -13,8 +13,11 @@
   function age(sec) {
     if (sec == null || !(sec >= 0)) return "Unknown";
     sec = Math.floor(sec);
-    if (sec < 60) return sec + " seconds";
-    if (sec < 3600) return Math.floor(sec / 60) + " minutes";
+    if (sec < 60) return sec + (sec === 1 ? " second" : " seconds");
+    if (sec < 3600) {
+      var m = Math.floor(sec / 60);
+      return m + (m === 1 ? " minute" : " minutes");
+    }
     return Math.floor(sec / 3600) + " h " + Math.floor((sec % 3600) / 60) + " min";
   }
   function fmtTime(iso) {
@@ -23,7 +26,7 @@
     if (isNaN(d.getTime())) return "Unknown";
     try {
       return d.toLocaleString(undefined, {
-        dateStyle: "medium", timeStyle: "medium",
+        dateStyle: "medium", timeStyle: "long",
       });
     } catch (e) {
       return d.toLocaleString();
@@ -98,7 +101,8 @@
     set("last", fmtTime(r.lastSuccessAt));
     tickAge();
     set("next", fmtTime(r.nextExpectedRefreshAt));
-    set("tracked", r.launchesTracked);
+    set("tracked", typeof r.launchesTracked === "number"
+      ? r.launchesTracked.toLocaleString() : r.launchesTracked);
     var svc = function (k) { return (r.services[k] || {}).state; };
     set("scanner", svc("scanner"));
     set("hookit", svc("hookit") && r.services.hookit.basis

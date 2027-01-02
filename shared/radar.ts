@@ -112,8 +112,12 @@ export function decodeLog(log: RawLog): ChainEvent | null {
   return null;
 }
 export function dedupeEvents(events: ChainEvent[]): ChainEvent[] {
+  // Removed wins regardless of order (reaudit 16): a reorg notice
+  // arriving before the original in the same batch previously
+  // kept the reorged-out event.
+  const removed = new Set(events.filter((e) => e.removed).map((e) => e.id));
   const seen = new Map<string, ChainEvent>();
-  for (const e of events) if (!e.removed) seen.set(e.id, e); else seen.delete(e.id);
+  for (const e of events) if (!e.removed && !removed.has(e.id)) seen.set(e.id, e);
   return [...seen.values()].sort((a, b) => b.blockNumber - a.blockNumber || b.logIndex - a.logIndex);
 }
 
@@ -144,6 +148,7 @@ export type Eligibility = "eligible" | "below_threshold" | "pending" | "unavaila
 export function eligibility(token: OfficialToken, balanceRaw: bigint | null): Eligibility {
   if (token.state !== "active" || !token.contract || !token.thresholdRaw) return "token_inactive";
   if (balanceRaw === null) return "unavailable"; // RPC failure is never zero
+  if (!/^\d+$/.test(token.thresholdRaw)) return "unavailable";
   return balanceRaw >= BigInt(token.thresholdRaw) ? "eligible" : "below_threshold";
 }
 export function isOfficialCandidate(token: OfficialToken, e: ChainEvent): boolean {

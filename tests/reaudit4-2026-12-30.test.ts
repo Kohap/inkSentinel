@@ -55,26 +55,26 @@ describe("reaudit4 refresh selectAll truncation guard", () => {
 
   test("short first page against a larger exact total throws", async () => {
     mockPages(5_000, () => 10);
-    await expect(selectAll(env, "launches", "select=address"))
+    await expect(selectAll(env, "launches", "select=address&order=address.asc"))
       .rejects.toThrow(/refusing truncated scan/);
   });
 
   test("short middle page against the exact total throws", async () => {
     mockPages(2_500, (offset) => offset === 1_000 ? 10 : 1_000);
-    await expect(selectAll(env, "launches", "select=address"))
+    await expect(selectAll(env, "launches", "select=address&order=address.asc"))
       .rejects.toThrow(/expected 1000 of 2500 total/);
   });
 
   test("over-bound total fails even when the first page is short", async () => {
     mockPages(MAX_SELECT_ROWS + 1, () => 3);
-    await expect(selectAll(env, "launch_snapshots", "select=address"))
+    await expect(selectAll(env, "launch_snapshots", "select=address&order=address.asc"))
       .rejects.toThrow(/over the .* bound/);
   });
 
   test("exact total with full pages still completes; bound stays 750k", async () => {
     expect(MAX_SELECT_ROWS).toBe(750_000);
     mockPages(2_500, (offset) => Math.min(1_000, 2_500 - offset));
-    const rows = await selectAll(env, "launches", "select=address");
+    const rows = await selectAll(env, "launches", "select=address&order=address.asc");
     expect(rows.length).toBe(2_500);
   });
 });

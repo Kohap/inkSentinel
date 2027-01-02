@@ -51,7 +51,7 @@ describe("reaudit10 backend", () => {
 
   test("indexer key-bearing fetches refuse redirects", () => {
     const indexer = read("scripts/indexer.ts");
-    expect(indexer.match(/redirect: "error"/g)?.length).toBe(4);
+    expect(indexer.match(/redirect: "error"/g)?.length).toBe(5);
   });
 
   test("row caps bound tombstones and repeat delete is a no-op", () => {

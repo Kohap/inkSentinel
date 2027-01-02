@@ -835,7 +835,7 @@ export function buildPublishPayload(
       twitter: scored.twitter,
       website: scored.website,
       telegram: scored.telegram,
-      quote_asset: (p.quoteAsset ?? "").slice(0, 40),
+      quote_asset: (p.quoteAsset ?? "").trim().slice(0, 40),
       rail: (p.rail ?? "").slice(0, 40),
       creator,
       launch_id: Math.trunc(p.launchId ?? 0),

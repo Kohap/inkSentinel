@@ -409,7 +409,10 @@ async function overlaysFor(
   return out;
 }
 
-function toLaunch(row: LaunchRow, watched: Set<string>, overlay?: LaunchOverlay) {
+function toLaunch(
+  row: LaunchRow, watched: Set<string>, overlay?: LaunchOverlay,
+  officialContract?: string | null,
+) {
   return {
     address: row.address, name: row.name, ticker: row.ticker,
     quoteAsset: row.quoteAsset, rail: row.rail, creator: row.creator,
@@ -430,6 +433,11 @@ function toLaunch(row: LaunchRow, watched: Set<string>, overlay?: LaunchOverlay)
     band: overlay?.band ?? row.band,
     flags: overlay?.flags ?? relabelFlags(row, row.flags),
     creatorLaunches: row.creatorLaunches,
+    // Own-token disclosure in the row itself (reaudit 16), not
+    // only below the results. Exact contract match against the
+    // verified launch record; name/ticker never imply it.
+    affiliated: !!officialContract
+      && row.address.toLowerCase() === officialContract.toLowerCase(),
     watched: watched.has(row.address),
     liquidityBasis: overlay?.liquidityBasis ?? storedBasis(row),
     liquidityProvenance: {
@@ -627,7 +635,7 @@ async function getBoardInner(ctx: Ctx, args: Args) {
   // stats/meta/snapshot -> page -> overlays measured ~2s live for a
   // filtered board. Only the watchlist view needs watched first.
   const watchedPromise = watchedAddresses(ctx);
-  const [stats, meta, health, snapshot] = await Promise.all([
+  const [stats, meta, health, snapshot, launchRecord] = await Promise.all([
     // Cycle 35: one stats/meta blip blanked the whole homepage
     // while /status stayed healthy. Degrade to unknown stats
     // (nulls below) instead of failing the board read.
@@ -643,7 +651,10 @@ async function getBoardInner(ctx: Ctx, args: Args) {
         revision: "", capturedAt: 0, fetchedAt: 0, bucket: null, launchesTracked: 0,
       },
     })),
+    loadLaunchRecord(ctx).catch(() => null),
   ]);
+  const officialContract = launchRecord
+    ? publicLaunchConfig(launchRecord).contract : null;
 
   const conditions: string[] = [];
   if (["lower", "caution", "high", "extreme"].includes(band)) {
@@ -731,7 +742,7 @@ async function getBoardInner(ctx: Ctx, args: Args) {
     || snapshot.publication.capturedAt || 0;
 
   return {
-    launches: rows.map((r) => toLaunch(r, watchedSet, overlays.get(r.address))),
+    launches: rows.map((r) => toLaunch(r, watchedSet, overlays.get(r.address), officialContract)),
     total: page.total,
     stats: {
       // Unknown stats stay null, never fabricated zeros: the
@@ -802,7 +813,7 @@ async function getBoard(ctx: Ctx, args: Args) {
   // (reaudit 15): raw args let ~64k-char search/band/view/sort
   // strings bloat keys and mint distinct entries for one board.
   const key = cacheable
-    ? JSON.stringify([
+    ? `${ctx.env.SUPABASE_URL ?? ""}|` + JSON.stringify([
       String(args.search ?? "").slice(0, 120),
       ["lower", "caution", "high", "extreme"].includes(String(args.band ?? "all"))
         ? String(args.band) : "all",
@@ -913,8 +924,10 @@ async function getLaunch(ctx: Ctx, args: Args) {
   const historyRows = siblings.filter((s) => s.address !== address).slice(0, 10);
   const historyOverlays = await overlaysFor(ctx, historyRows);
   const snapshot = await snapshotMeta(ctx);
+  const detailRecord = await loadLaunchRecord(ctx).catch(() => null);
   return {
-    launch: toLaunch(row, watchedSet, overlay),
+    launch: toLaunch(row, watchedSet, overlay,
+      detailRecord ? publicLaunchConfig(detailRecord).contract : null),
     description: row.description,
     twitter: row.twitter,
     website: row.website,
@@ -2791,9 +2804,10 @@ async function deleteReport(ctx: Ctx, args: Args) {
 async function exportMyData(ctx: Ctx) {
   const user = requireUser(ctx);
   requireFreshSession(ctx);
-  const proWallet = await verifiedWalletLink(ctx, user.id)
-    .catch(() => null);
-  const proWorkspace = await readWorkspace(ctx, user.id).catch(() => null);
+  // No catch-to-null (reaudit 16): a partial export read as
+  // complete could precede deleteMyData and lose data forever.
+  const proWallet = await verifiedWalletLink(ctx, user.id);
+  const proWorkspace = await readWorkspace(ctx, user.id);
   const [watches, rules, prefs, reports] = await Promise.all([
     ctx.db.selectAll<Row>("watches", `select=*&${eq("user_id", user.id)}&order=address.asc`),
     loadRules(ctx, user.id),
@@ -2807,6 +2821,7 @@ async function exportMyData(ctx: Ctx) {
   return {
     json: JSON.stringify({
       exportedAt: new Date().toISOString(),
+      complete: true,
       watchlist: watches.map((w) => ({
         address: String(w.address), watched: w.watched === true,
         note: String(w.note ?? ""), addedAtMs: num(w.added_at_ms),
@@ -2965,8 +2980,29 @@ async function tokenLaunchAdmin(ctx: Ctx, args: Args) {
   } catch {
     const rows = await ctx.db.select<Row>(
       "meta", `select=value&${eq("key", auditKey)}`);
-    if (!rows[0] || String(rows[0].value) !== body)
+    const stored = rows[0] ? String(rows[0].value) : null;
+    if (stored !== body) {
+      // Reaudit 16: if a previous attempt inserted the audit row
+      // but its record upsert failed, the record is still at the
+      // expected revision and every retry collided forever,
+      // wedging even emergency pause. Complete that interrupted
+      // publish with the stored (first writer) body, then reject
+      // so the admin re-reads state before acting again.
+      let recovered = false;
+      if (stored) {
+        try {
+          const parsed = parsePersistedLaunchRecord(stored);
+          if (parsed.config.revision === next.config.revision
+              && current.config.revision === next.config.revision - 1) {
+            await ctx.db.upsert("meta",
+              { key: LAUNCH_RECORD_META_KEY, value: stored }, "key");
+            recovered = true;
+          }
+        } catch { /* stored body invalid: plain rejection below */ }
+      }
+      void recovered;
       throw new Error("Launch configuration change rejected");
+    }
   }
   await ctx.db.upsert("meta",
     { key: LAUNCH_RECORD_META_KEY, value: body }, "key");
@@ -3127,7 +3163,12 @@ async function fetchProEligibility(
   ctx: Ctx, wallet: string,
   maxAgeMs: number = ctx.proMaxAgeMs ?? PRO_BALANCE_TTL_MS,
 ) {
-  const record = await loadLaunchRecord(ctx);
+  let record: LaunchAdminRecord;
+  try {
+    record = await loadLaunchRecord(ctx);
+  } catch {
+    throw new Error("Token utility is disabled until the verified launch is live.");
+  }
   const config = publicLaunchConfig(record);
   if (config.state !== "live" || !config.verifiedLive || !config.contract)
     throw new Error("Token utility is disabled until the verified launch is live.");
@@ -3345,8 +3386,12 @@ async function linkProWallet(ctx: Ctx, args: Args) {
     if (!await verifyWalletLink(
       secret, String(row.user_id), held,
     ).catch(() => false)) continue;
+    // Value-scoped (reaudit 16): an unlink + re-link in another
+    // tab between upsert and this check must not lose the newer
+    // valid link to this cleanup.
     await ctx.db.delete("preferences",
-      `${eq("user_id", user.id)}&${eq("key", PRO_WALLET_KEY)}`);
+      `${eq("user_id", user.id)}&${eq("key", PRO_WALLET_KEY)}`
+      + `&${eq("value", JSON.stringify(signed))}`);
     throw new Error("That wallet is already linked to another account. Unlink it there first.");
   }
   return getProWallet(ctx);
@@ -3396,7 +3441,15 @@ async function writeWorkspace(ctx: Ctx, userId: string, ws: ProWorkspace) {
 /** Authenticated Pro state. Guest/link/below/active/paused/
  *  unavailable are distinct; client state never authorizes. */
 async function proStatus(ctx: Ctx) {
-  const record = await loadLaunchRecord(ctx);
+  let record: LaunchAdminRecord;
+  try {
+    record = await loadLaunchRecord(ctx);
+  } catch {
+    // Corrupt/unreadable record reads unavailable, not a 400
+    // with a misleading launch-change message (reaudit 16).
+    return { state: "unavailable", features: [] as string[],
+      wallet: null, eligibility: null };
+  }
   const config = publicLaunchConfig(record);
   const gateOpen = config.state === "live" && config.verifiedLive
     && config.gates.grantPro && !proPaused(ctx);
@@ -3915,7 +3968,13 @@ export async function dispatch(
   // (reaudit 14): probing action names must not be free, and
   // the answer stays 404 until the aggregate limit trips.
   checkRateLimit("__aggregateAll", `ip:${clientIp}`);
-  if (!handler) throw new Error("Unknown action.");
+  if (!handler) {
+    // Unknown actions are charged double against the aggregate
+    // (reaudit 16): probing costs twice a real action, with no
+    // extra bucket-map pressure under a flood.
+    checkRateLimit("__aggregateAll", `ip:${clientIp}`);
+    throw new Error("Unknown action.");
+  }
   if (PRO_ACTIONS.has(action))
     checkRateLimit("__aggregatePro", `ip:${clientIp}`);
   if (HEAVY_READ_ACTIONS.has(action))
@@ -3942,7 +4001,17 @@ export async function dispatch(
     }
     sessionInvalid = user == null;
   }
-  if (user) checkRateLimit(action, `user:${user.id}`);
+  if (user) {
+    checkRateLimit(action, `user:${user.id}`);
+    // Aggregates keyed by account too (reaudit 16): one account
+    // rotating IPs could otherwise run every heavy action at its
+    // per-action ceiling at once, past the aggregate intent.
+    checkRateLimit("__aggregateAll", `user:${user.id}`);
+    if (PRO_ACTIONS.has(action))
+      checkRateLimit("__aggregatePro", `user:${user.id}`);
+    if (HEAVY_READ_ACTIONS.has(action))
+      checkRateLimit("__aggregateHeavy", `user:${user.id}`);
+  }
   const ctx: Ctx = { env, db, user, sessionInvalid, sessionToken };
   return handler(ctx, args);
 }

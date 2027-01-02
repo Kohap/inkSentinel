@@ -83,11 +83,16 @@ export class ReportLedger {
       throw new Error(INVALID);
     const wallet = normWallet(q.wallet);
     const old = this.jobs.get(q.request);
-    if (old) {
+    if (old && old.state !== "failed") {
       if (old.account !== q.account || old.kind !== q.kind || old.wallet !== wallet)
         throw new Error(INVALID);
       return structuredClone(old);
     }
+    // A failed job restored its credit (reaudit 16): re-reserving
+    // the same request id must be able to succeed, not return the
+    // terminal failure forever.
+    if (old && (old.account !== q.account || old.kind !== q.kind
+        || old.wallet !== wallet)) throw new Error(INVALID);
     if (q.capacity !== true || !["hold", "fallback", "burn"].includes(q.mode))
       throw new Error(INVALID);
     if (q.kind === "included") {

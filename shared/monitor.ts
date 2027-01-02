@@ -1579,7 +1579,7 @@ export function buildReport(r: ReportInput): string {
   lines.push(`| FDV | Liquidity | 24h volume | 24h trades | 24h change | Swap fees |`);
   lines.push(`| --- | --- | --- | --- | --- | --- |`);
   const metric = (key: string, text: string) => r.unknowns.includes(key) ? "Unknown" : text;
-  const hktQuoted = String(r.quoteAsset ?? "").toUpperCase() === "HKT";
+  const hktQuoted = String(r.quoteAsset ?? "").trim().toUpperCase() === "HKT";
   const changeCell = hktQuoted
     ? "Not quoted (HKT quote)"
     : (r.change24h >= 0 ? "+" : "") + r.change24h.toFixed(1) + "%";
@@ -1750,8 +1750,12 @@ export interface DeriveServicesResult {
   };
 }
 
-const FRESH_SEC = 75 * 60;
-const STALE_SEC = 3 * 3600;
+// Published freshness bands (reaudit 16): operational to 45m,
+// delayed to 90m, stale past that. The old 75m/3h constants read
+// operational through two missed 30-minute refresh slots while
+// the public status already read delayed/stale.
+const FRESH_SEC = 45 * 60;
+const STALE_SEC = 90 * 60;
 
 function fmtElapsed(sec: number): string {
   if (sec < 3600) return `${Math.round(sec / 60)}m`;

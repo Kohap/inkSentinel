@@ -65,6 +65,7 @@ export function feeBreakdown(input: FeeInput): FeeBreakdown {
     : `${extraLabel} unknown`);
   if (temporaryActive) {
     parts.push(input.antiSnipeBps != null
+        && Number.isFinite(input.antiSnipeBps) && input.antiSnipeBps >= 0
       ? `plus temporary anti-snipe buy tax ${formatFeeBps(input.antiSnipeBps)} decaying to 0%`
       : "plus a temporary anti-snipe buy tax decaying to 0% (amount not reported)");
   } else if (temporaryUnknown) {

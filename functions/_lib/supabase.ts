@@ -262,7 +262,11 @@ export class Db {
     table: string,
     query: string,
   ): Promise<T[]> {
-    return await this.request(`/rest/v1/${table}?${query}`, {}, true) as T[];
+    const data = await this.request(`/rest/v1/${table}?${query}`, {}, true);
+    // A 200 with invalid/empty JSON previously returned null and
+    // crashed callers opaquely (reaudit 16).
+    if (!Array.isArray(data)) throw new Error("Database request failed.");
+    return data as T[];
   }
 
   /** One page plus the exact total (PostgREST count=exact). */
@@ -311,11 +315,13 @@ export class Db {
     table: string,
     rows: Record<string, unknown> | Record<string, unknown>[],
   ): Promise<T[]> {
-    return await this.request(`/rest/v1/${table}`, {
+    const data = await this.request(`/rest/v1/${table}`, {
       method: "POST",
       headers: { prefer: "return=representation" },
       body: JSON.stringify(rows),
-    }) as T[];
+    });
+    if (!Array.isArray(data)) throw new Error("Database request failed.");
+    return data as T[];
   }
 
   async upsert(
@@ -354,10 +360,12 @@ export class Db {
   async deleteReturning<T = Record<string, unknown>>(
     table: string, query: string,
   ): Promise<T[]> {
-    return await this.request(`/rest/v1/${table}?${query}`, {
+    const data = await this.request(`/rest/v1/${table}?${query}`, {
       method: "DELETE",
       headers: { prefer: "return=representation" },
-    }) as T[];
+    });
+    if (!Array.isArray(data)) throw new Error("Database request failed.");
+    return data as T[];
   }
 
   async rpc<T = unknown>(fn: string, args: Record<string, unknown> = {}): Promise<T> {

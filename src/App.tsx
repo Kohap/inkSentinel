@@ -127,11 +127,15 @@ const btnGhost = `${btnBase} text-[var(--dim)] hover:bg-[var(--surface-2)] hover
 
 function usd(n: number): string {
   if (!Number.isFinite(n)) return "unknown";
-  if (n >= 1_000_000_000) return `$${(n / 1_000_000_000).toFixed(2)}B`;
-  if (n >= 1_000_000) return `$${(n / 1_000_000).toFixed(2)}M`;
-  if (n >= 10_000) return `$${(n / 1_000).toFixed(1)}k`;
-  if (n >= 1_000) return `$${(n / 1_000).toFixed(2)}k`;
-  return `$${n.toFixed(0)}`;
+  // Sign before the dollar sign; band on the rounded value so
+  // 999.6 does not print $1000 beside $1.00k (reaudit 16).
+  if (n < 0) return `-${usd(-n)}`;
+  const r = Math.round(n);
+  if (r >= 1_000_000_000) return `$${(n / 1_000_000_000).toFixed(2)}B`;
+  if (r >= 1_000_000) return `$${(n / 1_000_000).toFixed(2)}M`;
+  if (r >= 10_000) return `$${(n / 1_000).toFixed(1)}k`;
+  if (r >= 1_000) return `$${(n / 1_000).toFixed(2)}k`;
+  return `$${r}`;
 }
 
 function safeHttpUrl(raw: string): string | null {
@@ -375,6 +379,11 @@ function LaunchRow({ launch, asOf, showWatch, selected = false, priority = false
             <strong>{launch.name}</strong>
             <small>
               ${launch.ticker}
+              {launch.affiliated && (
+                <span className="pv-affiliated" title="InkSentinel's own token, scored by the same engine and weights">
+                  {" "}· InkSentinel token
+                </span>
+              )}
               <span className="pv-mobileage"> · {ageShort(launch.launchedAt, asOf)} old</span>
               <em>{shortAddr(launch.address)}</em>
             </small>
@@ -522,6 +531,10 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
   }, [awaitingIndexing, indexRechecks, address]);
   const [tab, setTab] = useState<DetailTab>("overview");
   const [noteDraft, setNoteDraft] = useState<string | null>(null);
+  // Drafts stashed per address (reaudit 16): a hash edit or
+  // Back/Forward token switch bypassed the discard confirmation
+  // and silently destroyed an unsaved private note.
+  const noteDrafts = useRef(new Map<string, string>());
   const [copied, setCopied] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
@@ -554,9 +567,10 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
   const prevAddress = useRef(address);
   useEffect(() => {
     if (prevAddress.current === address) return;
+    if (noteDraft !== null) noteDrafts.current.set(prevAddress.current, noteDraft);
     prevAddress.current = address;
     window.clearTimeout(closeTimer.current);
-    setNoteDraft(null);
+    setNoteDraft(noteDrafts.current.get(address) ?? null);
     setCopied(false);
     setCopyFailed(false);
     setConfirmDiscard(false);
@@ -740,7 +754,7 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
                       void Promise.race([
                         navigator.clipboard?.writeText(launch.address) ?? Promise.reject(new Error("no clipboard")),
                         new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error("copy timeout")), 5_000)),
-                      ]).then(() => { setCopied(true); setCopyFailed(false); window.setTimeout(() => setCopied(false), 4_000); }).catch(() => { setCopied(false); setCopyFailed(true); });
+                      ]).then(() => { if (launch.address !== address) return; setCopied(true); setCopyFailed(false); window.setTimeout(() => setCopied(false), 4_000); }).catch(() => { if (launch.address !== address) return; setCopied(false); setCopyFailed(true); });
                     }}>
                     {shortAddr(launch.address)} <Copy className="h-3 w-3" aria-hidden />
                   </button>
@@ -1244,7 +1258,7 @@ function LaunchDetail({ address, full, initial, snapshotAt, hasAccount, showWatc
                           void Promise.race([
                             navigator.clipboard?.writeText(launch.address) ?? Promise.reject(new Error("no clipboard")),
                             new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error("copy timeout")), 5_000)),
-                          ]).then(() => { setCopied(true); setCopyFailed(false); window.setTimeout(() => setCopied(false), 4_000); }).catch(() => { setCopied(false); setCopyFailed(true); });
+                          ]).then(() => { if (launch.address !== address) return; setCopied(true); setCopyFailed(false); window.setTimeout(() => setCopied(false), 4_000); }).catch(() => { if (launch.address !== address) return; setCopied(false); setCopyFailed(true); });
                         }}>
                         {launch.address} <Copy className="h-3 w-3" aria-hidden />
                       </button>
@@ -1509,12 +1523,11 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
         )}
         <div className="pv-board">
           {examples.map((launch) => {
-            // Total swap fee including Hookit's mandatory 1% base,
-            // matching every other surface; the extra alone read
-            // as a 0% fee for zero-hook-tax launches.
-            const feeText = launch.effectiveFeeBps == null
-              ? "Unknown"
-              : `${((100 + launch.effectiveFeeBps) / 100).toFixed((100 + launch.effectiveFeeBps) % 100 === 0 ? 0 : 2)}%`;
+            // Shared fee label (reaudit 16): the landing examples
+            // hard-assumed a 1% base and printed one total even
+            // for anti-snipe/dynamic/unknown-rail launches, where
+            // every other surface refuses a single total.
+            const feeText = feeLabel(launch);
             return (
               <button key={launch.address} type="button" className="pv-row"
                 data-selected={selectedAddress === launch.address || undefined}
@@ -2316,7 +2329,8 @@ export function App() {
       // default board (labelled by snapshot time) instead of
       // blank stats, while the fresh read retries (cycle 35).
       const isDefault = !boardParams.search && boardParams.band === "all"
-        && boardParams.view === "all" && boardParams.offset === 0;
+        && boardParams.view === "all" && boardParams.offset === 0
+        && boardParams.sort === "volume";
       return isDefault ? readLastGoodBoard() : undefined;
     },
   });
@@ -2325,11 +2339,12 @@ export function App() {
   useEffect(() => {
     if (board.isSuccess && data?.stats?.fetchedAt
       && !boardParams.search && boardParams.band === "all"
-      && boardParams.view === "all" && boardParams.offset === 0) {
+      && boardParams.view === "all" && boardParams.offset === 0
+      && boardParams.sort === "volume") {
       saveLastGoodBoard(data);
     }
   }, [board.isSuccess, data, boardParams.search, boardParams.band,
-    boardParams.view, boardParams.offset]);
+    boardParams.view, boardParams.offset, boardParams.sort]);
   // Silent publication sync: when a new snapshot publishes, every
   // data surface invalidates together (board, detail, alerts,
   // monitor, radar, creator) instead of Scanner serving the old
@@ -2479,21 +2494,20 @@ export function App() {
     // Reaudit 8: await the board refetch before claiming the
     // latest snapshot is showing; a failed refetch must say so.
     mutationFn: async () => {
+      // Only the current variant (reaudit 16): refetching every
+      // cached variant let an old variant's failure report the
+      // whole refresh failed.
       await queryClient.refetchQueries(
-        { queryKey: ["board"] }, { throwOnError: true });
+        { queryKey: ["board", boardParams] }, { throwOnError: true });
       invalidate(true);
       // Read the stats back out of the cache (reaudit 15): the
       // render-scope stale/ageWarning/stats still describe the
       // pre-refresh board when onSuccess fires, so the toast could
       // call a just-published snapshot delayed, or a still-stale
       // one fresh.
-      const boards = queryClient.getQueriesData<Board>(
-        { queryKey: ["board"] });
-      let freshest = 0;
-      for (const [, board] of boards) {
-        freshest = Math.max(freshest, board?.stats?.fetchedAt ?? 0);
-      }
-      return freshest;
+      const current = queryClient.getQueryData<Board>(
+        ["board", boardParams]);
+      return current?.stats?.fetchedAt ?? 0;
     },
     onSuccess: (fetchedAt) => {
       const ageSec = fetchedAt
@@ -2803,7 +2817,7 @@ export function App() {
                 {(route.search || route.band !== "all") && (
                   <p role="status" className="mb-3 flex flex-wrap items-center gap-3 text-sm text-[var(--dim)]">
                     <span>
-                      {data && !board.isPlaceholderData ? `${data.total.toLocaleString()} launches match` : "Filtering"}
+                      {data && !board.isPlaceholderData ? `${data.total.toLocaleString()} launch${data.total === 1 ? "" : "es"} match${data.total === 1 ? "es" : ""}` : "Filtering"}
                       {route.search ? <> for “{route.search}”</> : ""}
                       {route.band !== "all" ? <> in {BAND_LABEL[route.band]}</> : ""}.
                     </span>

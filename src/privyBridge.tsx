@@ -156,21 +156,30 @@ export function SignInDialog(props: {
 function LogoutInner({ onDone }: { onDone: () => void }) {
   const privy = usePrivy();
   const done = useRef(false);
-  // Ready timeout: if Privy never becomes ready, still finish so
-  // the logout flag clears instead of firing on a later sign-in.
+  // Ready timeout (reaudit 16): finishing the UI wait must not
+  // abandon the logout itself. The previous code marked done on
+  // timeout, so a Privy that became ready after 10s never logged
+  // out and the next sign-in silently re-authenticated the same
+  // wallet/email. Keep this mounted until logout has run (or a
+  // hard 60s bound), and bound logout() itself so a hung call
+  // cannot block a later sign-in forever.
+  const notified = useRef(false);
+  const notify = () => {
+    if (!notified.current) { notified.current = true; onDone(); }
+  };
   useEffect(() => {
-    const t = window.setTimeout(() => {
-      if (!done.current) { done.current = true; onDone(); }
-    }, 10_000);
-    return () => window.clearTimeout(t);
+    const t = window.setTimeout(notify, 10_000);
+    const hard = window.setTimeout(() => { done.current = true; }, 60_000);
+    return () => { window.clearTimeout(t); window.clearTimeout(hard); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => {
     if (!privy.ready || done.current) return;
     done.current = true;
-    // End the Privy session too, or the next sign-in silently
-    // re-authenticates the same wallet/email (no account switching).
-    void privy.logout().catch(() => {}).finally(onDone);
+    void Promise.race([
+      privy.logout().catch(() => {}),
+      new Promise((r) => window.setTimeout(r, 10_000)),
+    ]).finally(notify);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [privy.ready]);
   return null;

@@ -124,6 +124,12 @@ async function callAction(
       return null;
     }) as { result?: unknown; error?: string } | null;
   } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError"
+      && !(err as { cause?: unknown }).cause) {
+      // Intentional cancellation (unmount/query change) is not a
+      // timeout; surface it as-is so callers stay silent.
+      throw err;
+    }
     if (err instanceof DOMException
       && (err.name === "TimeoutError" || err.name === "AbortError")) {
       throw new Error("Request timed out. Check before retrying.");

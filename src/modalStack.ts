@@ -8,7 +8,10 @@ const stack: string[] = [];
 let savedOverflow: string | null = null;
 
 export function acquireModal(id: string): () => void {
-  if (!stack.includes(id)) stack.push(id);
+  // Every acquisition counts (reaudit 16): same-id modals (two
+  // "sign-in" mounts) previously shared one registration, so the
+  // first release restored scroll under the second.
+  stack.push(id);
   if (savedOverflow === null) {
     savedOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -17,7 +20,7 @@ export function acquireModal(id: string): () => void {
   return () => {
     if (released) return;
     released = true;
-    const i = stack.indexOf(id);
+    const i = stack.lastIndexOf(id);
     if (i >= 0) stack.splice(i, 1);
     if (stack.length === 0 && savedOverflow !== null) {
       document.body.style.overflow = savedOverflow;

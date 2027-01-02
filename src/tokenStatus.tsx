@@ -107,6 +107,7 @@ export function TokenUtilityCopy({ config, display }: {
   config: LaunchConfig; display: LaunchDisplay;
 }) {
   const proTag = display.gates.pro ? "Live"
+    : display.state === "live" ? "Wallet linking live"
     : display.state === "paused" ? "Paused" : "Planned";
   const advTag = display.gates.burns || display.gates.monthlyFallback
     ? "Active" : display.state === "live" ? "Burns not open yet"

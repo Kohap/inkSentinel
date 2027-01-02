@@ -30,16 +30,30 @@ export type Theme = "light" | "dark";
 export function goTokenSection(go: Navigate, section: TokenSection) {
   go("token");
   let tries = 0;
+  let cancelled = false;
+  // A later navigation cancels pending retries so they cannot
+  // hijack scroll/focus seconds after the user moved on.
+  const cancel = () => { cancelled = true; };
+  window.addEventListener("hashchange", cancel, { once: true });
   const attempt = () => {
+    if (cancelled) return;
     const el = document.getElementById(section);
     if (el) {
+      window.removeEventListener("hashchange", cancel);
       el.scrollIntoView({
         behavior: matchMedia("(prefers-reduced-motion: reduce)").matches
           ? "auto" : "smooth",
         block: "start",
       });
+      // Move keyboard/screen-reader focus with the viewport.
+      if (el instanceof HTMLElement) {
+        if (!el.hasAttribute("tabindex")) el.tabIndex = -1;
+        el.focus({ preventScroll: true });
+      }
     } else if (++tries < 20) {
       window.setTimeout(attempt, 100);
+    } else {
+      window.removeEventListener("hashchange", cancel);
     }
   };
   window.setTimeout(attempt, 50);

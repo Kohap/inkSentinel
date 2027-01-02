@@ -69,7 +69,9 @@ describe("reaudit9 backend", () => {
 
   test("retention iterates upward from the oldest bucket", () => {
     const refresh = read("scripts/refresh.ts");
-    expect(refresh).toContain("for (let lo = oldestBucket; lo < cutoff");
+    // Reaudit 16: windows start at the clamped oldest bucket so
+    // a poison ancient bucket cannot wedge retention.
+    expect(refresh).toContain("for (let lo = startBucket; lo < cutoff");
     expect(refresh).not.toContain("for (let hi = cutoff");
   });
 

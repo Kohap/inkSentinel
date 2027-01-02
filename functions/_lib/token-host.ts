@@ -148,7 +148,11 @@ export class InMemoryTokenGrantStore implements TokenGrantStore {
     return null;
   }
   async putIfWalletFree(grant: TokenGrant) {
-    const owner = await this.getByWallet(grant.wallet);
+    // Synchronous check-and-set (reaudit 16): awaiting getByWallet
+    // let two concurrent puts for one wallet both pass.
+    let owner: TokenGrant | null = null;
+    for (const g of this.byUser.values())
+      if (g.wallet === grant.wallet) { owner = structuredClone(g); break; }
     if (owner && owner.userId !== grant.userId) return { ok: false, grant: owner, reason: "wallet-in-use" };
     const mine = this.byUser.get(grant.userId);
     if (mine && mine.wallet !== grant.wallet) return { ok: false, grant: structuredClone(mine), reason: "account-has-wallet" };
@@ -308,7 +312,10 @@ export function createTokenHost(a: TokenHostAdapters) {
    * conflict, never a silent overwrite or retry. */
   async function adminTransition(action: "review" | "approve" | "suspend", ctx: GuardedTransitionCtx) {
     const current = normalizeUtility(a.utility ? await a.utility() : null);
-    const official = ctx.official !== undefined ? ctx.official : a.official ? await a.official().catch(() => null) : undefined;
+    // Adapter failure must fail closed (reaudit 16), not degrade
+    // to no official registry and skip the conflict guard.
+    const official = ctx.official !== undefined ? ctx.official
+      : a.official ? await a.official() : undefined;
     const { registry, audit } = guardedTransition(current, action, { ...ctx, official, now: ctx.now ?? now() });
     if (a.persistTransition && !await a.persistTransition(registry, current.revision, audit))
       throw new Error("Token registry revision conflict");

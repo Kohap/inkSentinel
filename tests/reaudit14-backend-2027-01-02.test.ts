@@ -128,8 +128,9 @@ describe("reaudit14 rate limits", () => {
 
   test("unknown/prototype actions consume the aggregate budget", async () => {
     // Rotating the low 64 bits of one /64 must not mint fresh
-    // budgets: 900 unknown actions answer Unknown, the 901st
-    // trips the aggregate limit.
+    // budgets: unknown actions are charged double against the
+    // 900/min aggregate (reaudit 16), so 450 answer Unknown and
+    // the rest trip the aggregate limit.
     let unknown = 0;
     let limited = 0;
     for (let i = 0; i < 901; i++) {
@@ -143,8 +144,8 @@ describe("reaudit14 rate limits", () => {
         else throw e;
       }
     }
-    expect(unknown).toBe(900);
-    expect(limited).toBe(1);
+    expect(unknown).toBe(450);
+    expect(limited).toBe(451);
   });
 
   test("bucket saturation never resets an active bucket", async () => {
@@ -157,12 +158,13 @@ describe("reaudit14 rate limits", () => {
         return e instanceof Error ? e.message : "";
       }
     };
-    for (let i = 0; i < 899; i++) await attempt(victim);
+    for (let i = 0; i < 449; i++) await attempt(victim);
     // Flood distinct sources past the 10k bucket cap.
-    for (let i = 0; i < 10_500; i++) {
+    for (let i = 0; i < 10_200; i++) {
       await attempt(`10.${(i >> 16) & 255}.${(i >> 8) & 255}.${i & 255}`);
     }
-    // Victim count survived: 900th is Unknown, 901st limited.
+    // Victim count survived: 450th is Unknown, 451st limited
+    // (unknown actions charge double, reaudit 16).
     expect(await attempt(victim)).toStartWith("Unknown action");
     expect(await attempt(victim)).toStartWith("Too many requests");
     const h = read("functions/_lib/handlers.ts");

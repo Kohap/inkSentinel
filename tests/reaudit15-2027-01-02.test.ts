@@ -29,7 +29,7 @@ describe("reaudit15 sign-in fallback modal", () => {
 describe("reaudit15 refresh toast", () => {
   test("band computed from post-refresh cache stats", () => {
     const app = read("src/App.tsx");
-    expect(app).toContain('queryClient.getQueriesData<Board>(');
+    expect(app).toContain('queryClient.getQueryData<Board>(');
     expect(app).toContain("onSuccess: (fetchedAt) => {");
     expect(app).toContain("ageSec > STALE_MINUTES * 60");
     expect(app).not.toContain("showToast(stale\n");

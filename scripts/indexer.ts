@@ -52,7 +52,20 @@ async function rpc<T>(method: string, params: unknown[]): Promise<T> {
   }
   throw new Error("unreachable");
 }
-const arg = (n: string) => { const i = process.argv.indexOf(n); return i >= 0 ? process.argv[i + 1] : undefined; };
+const arg = (n: string) => {
+  const i = process.argv.indexOf(n);
+  if (i < 0) return undefined;
+  const v = process.argv[i + 1];
+  // Missing value is a usage error (reaudit 16): --from with no
+  // value silently resumed from checkpoint in write mode.
+  if (!v || v.startsWith("--")) throw new Error(`${n} requires a value`);
+  return v;
+};
+for (const a of process.argv.slice(2)) {
+  if (a.startsWith("--")
+      && !["--from", "--to", "--write", "--allow-gap"].includes(a))
+    throw new Error(`unknown flag ${a}`);
+}
 
 interface Checkpoint { block_number: number; block_hash: string }
 
@@ -158,7 +171,19 @@ async function main() {
   // 900 blocks of factory launches stay far below this bound.
   if (!Array.isArray(logs) || logs.length > 200_000)
     throw new Error("RPC eth_getLogs returned a malformed result");
-  const events = dedupeEvents(logs.map(decodeLog).filter(Boolean) as never[]);
+  const decoded = logs.map(decodeLog);
+  const droppedLogs = decoded.filter((e) => !e).length;
+  // The getLogs filter already restricts to known factories and
+  // topics, so undecodable logs are anomalous (reaudit 16): a
+  // batch of malformed logs previously produced zero events, a
+  // green run, and a checkpoint advanced past real launches.
+  // Tolerate a stray poison log; fail past a small bound.
+  if (droppedLogs > Math.max(2, Math.floor(logs.length * 0.01)))
+    throw new Error(
+      `RPC eth_getLogs returned ${droppedLogs} undecodable logs of ${logs.length}; refusing to advance checkpoint`);
+  const removedIds = [...new Set(decoded
+    .filter((e) => e?.removed).map((e) => e!.id))];
+  const events = dedupeEvents(decoded.filter(Boolean) as never[]);
   // Range bound (reaudit 15): a broken/compromised RPC must not
   // inject events outside the requested window (future-dated
   // radar rows, or a replayed txHash:logIndex rewriting a stored
@@ -168,8 +193,11 @@ async function main() {
       throw new Error(
         `RPC eth_getLogs returned event at block ${e.blockNumber} outside ${from}-${to}`);
   }
-  console.log(JSON.stringify({ chainId, head, confirmed, from, to, rawLogs: logs.length, events: events.length, sample: events.slice(0, 3) }, null, 2));
-  if (!write) return;
+  console.log(JSON.stringify({ chainId, head, confirmed, from, to, rawLogs: logs.length, droppedLogs, removed: removedIds.length, events: events.length, sample: events.slice(0, 3) }, null, 2));
+  // Dry-run scans the whole requested range (reaudit 16): it
+  // previously exited after the first 900-block batch, reporting
+  // a partial scan as complete.
+  if (!write) continue;
   const { url, key } = db!;
   const headers = { apikey: key, authorization: `Bearer ${key}`, "content-type": "application/json", prefer: "resolution=merge-duplicates,return=minimal" };
   // Block timestamps, so radar signal times are event times, not
@@ -177,16 +205,19 @@ async function main() {
   // Bounded: one read per distinct event block in this <=900 range.
   const blockTimes = new Map<number, string>();
   const blockHashes = new Map<number, string>();
-  for (const n of [...new Set(events.map((e) => e.blockNumber))]) {
-    const b = await rpc<{ timestamp: string; hash?: string } | null>("eth_getBlockByNumber", ["0x" + n.toString(16), false]);
-    if (b?.hash) blockHashes.set(n, b.hash.toLowerCase());
-    // Null/NaN block must not stall the checkpoint (reaudit 5):
-    // the event row keeps a null timestamp instead of throwing.
-    const ts = b ? parseInt(b.timestamp, 16) : NaN;
-    // Absurd timestamps threw RangeError and stalled the checkpoint;
-    // keep only sane epoch seconds, else null timestamp.
-    if (Number.isSafeInteger(ts) && ts > 0 && ts < 4102444800)
-      blockTimes.set(n, new Date(ts * 1000).toISOString());
+  // Bounded concurrency (reaudit 16): sequential header reads
+  // (up to 900 per batch, each retrying) could exceed the
+  // workflow timeout before the checkpoint write, repeating the
+  // same batch every run.
+  const headerBlocks = [...new Set(events.map((e) => e.blockNumber))];
+  for (let i = 0; i < headerBlocks.length; i += 8) {
+    await Promise.all(headerBlocks.slice(i, i + 8).map(async (n) => {
+      const b = await rpc<{ timestamp: string; hash?: string } | null>("eth_getBlockByNumber", ["0x" + n.toString(16), false]);
+      if (b?.hash) blockHashes.set(n, b.hash.toLowerCase());
+      const ts = b ? parseInt(b.timestamp, 16) : NaN;
+      if (Number.isSafeInteger(ts) && ts > 0 && ts < 4102444800)
+        blockTimes.set(n, new Date(ts * 1000).toISOString());
+    }));
   }
   // Block-hash bound (reaudit 15): an event whose blockHash
   // disagrees with the canonical header for its block is forged
@@ -207,6 +238,19 @@ async function main() {
     const r = await fetch(`${url}/rest/v1/chain_events?on_conflict=id`, { method: "POST", headers, redirect: "error", body: JSON.stringify(rows.slice(i, i + 200)), signal: AbortSignal.timeout(30_000) });
     await r.body?.cancel().catch(() => undefined);
     if (!r.ok) throw new Error(`chain_events write ${r.status}`);
+  }
+  // Reorg removals delete stored rows (reaudit 16): a removed
+  // log for an event stored in an earlier batch previously left
+  // the reorged-out launch in Radar indefinitely.
+  for (let i = 0; i < removedIds.length; i += 100) {
+    const list = removedIds.slice(i, i + 100)
+      .map((id) => `"${id.replace(/"/g, "")}"`).join(",");
+    const r = await fetch(
+      `${url}/rest/v1/chain_events?id=in.(${list})`,
+      { method: "DELETE", headers, redirect: "error",
+        signal: AbortSignal.timeout(30_000) });
+    await r.body?.cancel().catch(() => undefined);
+    if (!r.ok) throw new Error(`chain_events reorg delete ${r.status}`);
   }
   const block = await rpc<{ hash: string } | null>("eth_getBlockByNumber", ["0x" + to.toString(16), false]);
   if (!block?.hash) throw new Error(`checkpoint block ${to} unavailable`);

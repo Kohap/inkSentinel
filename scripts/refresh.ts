@@ -26,7 +26,17 @@ const LAUNCHES_URL = "https://www.hookit.fun/api/launches";
 
 function argValue(flag: string): string | null {
   const idx = process.argv.indexOf(flag);
-  return idx >= 0 ? (process.argv[idx + 1] ?? null) : null;
+  if (idx < 0) return null;
+  const value = process.argv[idx + 1];
+  // Missing value must be a usage error (reaudit 16): --fixture
+  // with no path silently became a live publish.
+  if (!value || value.startsWith("--"))
+    throw new Error(`${flag} requires a value`);
+  return value;
+}
+for (const a of process.argv.slice(2)) {
+  if (a.startsWith("--") && !["--dry-run", "--fixture"].includes(a))
+    throw new Error(`unknown flag ${a}`);
 }
 
 const FEED_CAP = 48 * 1024 * 1024;
@@ -166,6 +176,10 @@ export async function selectAll(
   env: SupabaseEnv, table: string, query: string,
   maxRows: number = MAX_SELECT_ROWS,
 ): Promise<Record<string, unknown>[]> {
+  // Same ORDER BY refusal as the handlers copy (reaudit 16):
+  // offset pagination without a stable order duplicates/drops.
+  if (!/(^|&)order=/.test(query))
+    throw new Error("selectAll requires an explicit order");
   const pageUrl = (offset: number) =>
     `${env.url}/rest/v1/${table}?${query}&limit=${PAGE}&offset=${offset}`;
   // First page carries an exact count so an over-bound table fails
@@ -448,7 +462,7 @@ async function recordFailure(
       if (typeof health.lastSuccessAt === "number")
         lastSuccessAt = Math.max(lastSuccessAt, health.lastSuccessAt);
     } catch { /* fetchedAt alone still guards */ }
-    if (lastSuccessAt > startedSec) {
+    if (lastSuccessAt >= startedSec && lastSuccessAt > 0) {
       console.error(
         "failure record skipped: newer publish landed during this run");
       return;
@@ -654,7 +668,7 @@ async function main(): Promise<void> {
   const assertNoNewerPublish = async () => {
     const currentMeta = await selectAll(env!, "meta", "select=key,value&key=eq.fetchedAt&order=key.asc");
     const publishedAt = Number(currentMeta[0]?.value ?? 0);
-    if (publishedAt > nowSec) {
+    if (publishedAt >= nowSec && publishedAt > 0) {
       throw new Error(
         `A newer snapshot (${publishedAt}) is already published; refusing to overwrite it with this older fetch (${nowSec}).`,
       );
@@ -694,7 +708,7 @@ async function main(): Promise<void> {
   // remove, even when absent from this older feed.
   const stale = (await selectAll(
     env, "launches", "select=address,fetched_at&order=address.asc"))
-    .filter((r) => Number(r.fetched_at) <= nowSec)
+    .filter((r) => Number(r.fetched_at) < nowSec)
     .map((r) => String(r.address))
     // Never interpolate an unvalidated stored address into a
     // PostgREST delete filter (reaudit 11 poison-row defense).
@@ -702,7 +716,7 @@ async function main(): Promise<void> {
   for (let i = 0; i < stale.length; i += 100) {
     const list = stale.slice(i, i + 100).map((a) => `"${a}"`).join(",");
     await fetchJson(
-      `${env.url}/rest/v1/launches?address=in.(${list})&fetched_at=lte.${nowSec}`, {
+      `${env.url}/rest/v1/launches?address=in.(${list})&fetched_at=lt.${nowSec}`, {
         method: "DELETE", headers: { ...restHeaders(env), prefer: "return=minimal" },
       });
   }
@@ -721,12 +735,12 @@ async function main(): Promise<void> {
   ))
     // Overlap guard (reaudit 13): a newer concurrent publish in
     // the same bucket stamps captured_at > nowSec; its rows stay.
-    .filter((r) => Number(r.captured_at) <= nowSec)
+    .filter((r) => Number(r.captured_at) < nowSec)
     .map((r) => String(r.address)).filter((a) => !keep.has(a) && isEvmAddress(a));
   for (let i = 0; i < ghost.length; i += 100) {
     const list = ghost.slice(i, i + 100).map((a) => `"${a}"`).join(",");
     await fetchJson(
-      `${env.url}/rest/v1/launch_snapshots?hour_bucket=eq.${payload.bucket}&captured_at=lte.${nowSec}&address=in.(${list})`,
+      `${env.url}/rest/v1/launch_snapshots?hour_bucket=eq.${payload.bucket}&captured_at=lt.${nowSec}&address=in.(${list})`,
       { method: "DELETE", headers: { ...restHeaders(env), prefer: "return=minimal" } },
     );
   }
@@ -770,8 +784,26 @@ async function main(): Promise<void> {
     // Reaudit 9: iterate upward from the oldest bucket. Downward
     // from the cutoff re-scanned the same newest 31 windows every
     // run, so a backlog older than 31 windows never cleared.
+    // A poison ancient bucket must not wedge retention forever
+    // (reaudit 16): sweep everything older than the 31-window
+    // span in one statement (own try: a timeout there must not
+    // block the normal windows), then window from the clamp.
+    const windowStart = cutoff - 31 * 24;
+    if (Number.isFinite(oldestBucket) && oldestBucket < windowStart) {
+      try {
+        await fetchJson(
+          `${env.url}/rest/v1/launch_snapshots?hour_bucket=lt.${windowStart}`,
+          { method: "DELETE", headers: { ...restHeaders(env), prefer: "return=minimal" } },
+        );
+      } catch (error) {
+        console.error("ancient retention sweep deferred:",
+          error instanceof Error ? error.message : String(error));
+      }
+    }
     let windows = 0;
-    for (let lo = oldestBucket; lo < cutoff && windows < 31; lo += 24, windows++) {
+    const startBucket = Number.isFinite(oldestBucket)
+      ? Math.max(oldestBucket, windowStart) : windowStart;
+    for (let lo = startBucket; lo < cutoff && windows < 31; lo += 24, windows++) {
       await fetchJson(
         `${env.url}/rest/v1/launch_snapshots?hour_bucket=gte.${lo}&hour_bucket=lt.${Math.min(lo + 24, cutoff)}`,
         { method: "DELETE", headers: { ...restHeaders(env), prefer: "return=minimal" } },

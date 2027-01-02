@@ -805,7 +805,7 @@ function ProWorkspacePanel({ unit, burnsOpen = false, reloadKey = 0 }: {
           </div>}
           <h4>Extra watchlists</h4>
           <ul>{ws.lists.map((l: any) => (
-            <li key={l.id}>{l.name} · {l.members.length} tokens{" "}
+            <li key={l.id}>{l.name} · {l.members.length} token{l.members.length === 1 ? "" : "s"}{" "}
               {active && <button type="button" className="tp-btn" disabled={busy || loading} onClick={() => rename("list", l.id, l.name)}>Rename</button>}{" "}
               <button type="button" className="tp-btn" disabled={busy || loading} onClick={() => {
                 const key = "list:" + l.id;

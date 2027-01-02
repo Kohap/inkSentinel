@@ -1509,7 +1509,7 @@ export function AlertsPage({ onOpen, onScan, onToast }: {
                 {label}
                 {value === "activity" && d.unreadCount > 0 && (
                   <span className="ml-1.5 rounded-full bg-[var(--purple-soft)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--purple-text)]">
-                    {d.alerts.filter(e => !e.read).length} unread loaded
+                    {d.alerts.filter(e => !e.read).length || d.unreadCount} unread{d.alerts.filter(e => !e.read).length ? " loaded" : ""}
                   </span>
                 )}
               </button>

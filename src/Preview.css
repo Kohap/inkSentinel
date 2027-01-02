@@ -125,6 +125,7 @@
 .pv-pagenav button:disabled{opacity:.44;cursor:default}
 .pv-disclaimer{font-size:13px;color:var(--ink-3)}
 .pv-coverage{font-size:11px;color:var(--ink-4);white-space:nowrap;text-align:right}
+.pv-affiliated{color:var(--purple-text,var(--ink-2));font-weight:600}
 .pv-badge.pv-badge-sm{font-size:11px;padding:3px 8px;gap:5px}
 .pv-badge.pv-badge-sm b{padding-left:5px}
 

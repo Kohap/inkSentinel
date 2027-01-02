@@ -48,7 +48,7 @@ describe("refresh selectAll bound", () => {
 
   test("a 400k-row history select completes in order", async () => {
     mockTable(400_123);
-    const rows = await selectAll(env, "launch_snapshots", "select=address");
+    const rows = await selectAll(env, "launch_snapshots", "select=address&order=address.asc");
     expect(rows.length).toBe(400_123);
     expect(rows[0]!.address).toContain("0000000000");
     expect(rows[400_122]!.address).toContain("0000400122");
@@ -57,13 +57,13 @@ describe("refresh selectAll bound", () => {
   test("over-bound table fails from the exact count, fast", async () => {
     mockTable(MAX_SELECT_ROWS + 1);
     await expect(
-      selectAll(env, "launch_snapshots", "select=address"),
+      selectAll(env, "launch_snapshots", "select=address&order=address.asc"),
     ).rejects.toThrow(/over the .* bound/);
   });
 
   test("small table returns one page", async () => {
     mockTable(3);
-    const rows = await selectAll(env, "meta", "select=key,value");
+    const rows = await selectAll(env, "meta", "select=key,value&order=key.asc");
     expect(rows.length).toBe(3);
   });
 });

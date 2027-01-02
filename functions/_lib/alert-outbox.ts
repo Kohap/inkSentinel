@@ -92,7 +92,10 @@ export function decodeCursor(s: string): DueCursor {
   try {
     if (!s.startsWith("v1.")) throw new Error("bad");
     const c = JSON.parse(decodeURIComponent(s.slice(3))) as unknown;
-    if (!Array.isArray(c) || c.length !== 3 || !Number.isFinite(c[0]) || !Number.isFinite(c[1]) || !boundedText(c[2])) throw new Error("bad");
+    // Key bound is the real idempotency-key maximum (two 512-char
+    // components plus JSON overhead), not 512 (reaudit 16).
+    if (!Array.isArray(c) || c.length !== 3 || !Number.isFinite(c[0]) || !Number.isFinite(c[1])
+        || typeof c[2] !== "string" || c[2].length === 0 || c[2].length > 1600) throw new Error("bad");
     return c as DueCursor;
   } catch { throw new Error("Invalid alert outbox cursor"); }
 }
@@ -171,8 +174,7 @@ export function createAlertOutboxHost(adapters: AlertOutboxAdapters) {
     // passed only as the documented field was lost and stale
     // alerts delivered after worker downtime.
     const payload = structuredClone(i.payload ?? {});
-    if (i.eventAt !== undefined && typeof payload.eventAtMs !== "number")
-      payload.eventAtMs = i.eventAt;
+    if (i.eventAt !== undefined) payload.eventAtMs = i.eventAt;
     const entry: AlertEntry = {
       key, userId: i.userId, ruleVersion: i.ruleVersion, eventId: i.eventId, channel: i.channel,
       payload, status: "pending", attempts: 0,
@@ -288,7 +290,10 @@ export function createAlertOutboxHost(adapters: AlertOutboxAdapters) {
       if (q.replacementEventId) {
         const r = await enqueue({
           userId: entry.userId, ruleVersion: entry.ruleVersion, channel: entry.channel,
-          eventId: q.replacementEventId, payload: { ...entry.payload, replacesEventId: entry.eventId },
+          eventId: q.replacementEventId,
+          // Strip the original eventAtMs (reaudit 16): inheriting
+          // it made drain suppress the replacement as stale.
+          payload: { ...entry.payload, eventAtMs: undefined, replacesEventId: entry.eventId },
         }, at);
         if (r.outcome === "enqueued") out.replacementsEnqueued++; else out.duplicates++;
       }

@@ -164,6 +164,37 @@ export function applyLaunchChange(
 ): LaunchAdminRecord {
   requireAdmin(record, ctx);
   const cur = record.config;
+  // Runtime type validation (reaudit 16): patch is unvalidated
+  // JSON; non-string messages/digest threw raw TypeErrors and
+  // junk gate/planned keys persisted into the record.
+  if (!patch || typeof patch !== "object" || Array.isArray(patch))
+    throw new Error(INVALID);
+  for (const k of ["delayMessage", "pauseMessage", "contract",
+      "listingUrl", "verificationEvidenceDigest", "note"] as const) {
+    const v = patch[k];
+    if (v !== undefined && v !== null && typeof v !== "string")
+      throw new Error(INVALID);
+  }
+  if (patch.gates !== undefined) {
+    if (!patch.gates || typeof patch.gates !== "object"
+        || Array.isArray(patch.gates)) throw new Error(INVALID);
+    for (const [k, v] of Object.entries(patch.gates)) {
+      if (!(k in cur.gates) || typeof v !== "boolean")
+        throw new Error(INVALID);
+    }
+  }
+  if (patch.planned !== undefined) {
+    if (!patch.planned || typeof patch.planned !== "object"
+        || Array.isArray(patch.planned)) throw new Error(INVALID);
+    for (const k of Object.keys(patch.planned)) {
+      if (!(k in cur.planned)) throw new Error(INVALID);
+    }
+  }
+  if (patch.indexed !== undefined && typeof patch.indexed !== "boolean")
+    throw new Error(INVALID);
+  if (patch.countdownVisible !== undefined
+      && typeof patch.countdownVisible !== "boolean")
+    throw new Error(INVALID);
   const next: LaunchConfig = {
     ...structuredClone(cur),
     revision: cur.revision + 1,

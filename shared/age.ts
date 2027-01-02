@@ -7,7 +7,8 @@
 
 /** Whole elapsed seconds between launch and the snapshot clock. */
 export function elapsedSec(launchedAt: number, asOfSec: number): number | null {
-  if (!launchedAt || launchedAt <= 0 || !asOfSec || asOfSec <= 0) return null;
+  if (!Number.isFinite(launchedAt) || launchedAt <= 0
+      || !Number.isFinite(asOfSec) || asOfSec <= 0) return null;
   return Math.max(0, Math.floor(asOfSec) - Math.floor(launchedAt));
 }
 

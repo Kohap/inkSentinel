@@ -286,6 +286,16 @@ export function validateRecord(r: TokenLaunchRecord): ValidationError[] {
   if (r.reportEpoch !== null && !(Number.isSafeInteger(r.reportEpoch) && r.reportEpoch >= 1))
     errors.push("bad-report-contract");
   if (r.switches?.acceptBurns && r.switches?.monthlyFallback) errors.push("offer-mode-conflict");
+  // State enum + boolean switches (reaudit 16): a crafted record
+  // with switches.grantPro "false" (truthy string) validated and
+  // projected as ON.
+  if (!["pending", "checking", "paused"].includes(r.state as string))
+    errors.push("bad-revision");
+  if (r.product !== "InkSentinel") errors.push("bad-revision");
+  if (r.switches && typeof r.switches === "object") {
+    for (const v of Object.values(r.switches))
+      if (typeof v !== "boolean") errors.push("bad-revision");
+  } else errors.push("bad-revision");
   if (r.reportMode !== deriveReportMode(r)) errors.push("bad-report-mode");
   for (const control of Object.keys(SWITCH_FOR_CONTROL) as TokenControl[]) {
     const sw = SWITCH_FOR_CONTROL[control];
@@ -413,6 +423,9 @@ export function disableSwitch(
 ): TokenLaunchRecord {
   if (!ctx.isAuthorizedAdmin || !ctx.actorId || ctx.expectedRevision !== current.revision)
     throw new Error(INVALID);
+  // Runtime-invalid control must reject, not write
+  // switches["undefined"] and report success (reaudit 16).
+  if (!Object.hasOwn(SWITCH_FOR_CONTROL, control)) throw new Error(INVALID);
   const next = clone(current);
   next.version += 1;
   const off = (c: TokenControl) => { next.switches[SWITCH_FOR_CONTROL[c]] = false; };
@@ -494,10 +507,12 @@ export function publicTokenView(r: TokenLaunchRecord): PublicTokenView {
   const proOn = r.switches.grantPro && approvalCurrent(r, "pro") &&
     baseUnits(r.minimumBaseUnits) !== null &&
     !feeDisclosureBlocksActivation(r.feeDisclosure);
+  // Full evidence check, same as approval requires (reaudit 16):
+  // the projection is the last line of defense.
   const burnsOn = proOn && r.switches.acceptBurns && approvalCurrent(r, "burns") &&
-    baseUnits(r.burnBaseUnitsPerReport) !== null && r.verifiedBurnMethod !== null &&
-    isChecksummedAddress(r.reportContract);
-  const fallbackOn = proOn && !burnsOn && r.switches.monthlyFallback && approvalCurrent(r, "fallback");
+    controlEvidenceReady(r, "burns");
+  const fallbackOn = proOn && !burnsOn && r.switches.monthlyFallback
+    && approvalCurrent(r, "fallback") && controlEvidenceReady(r, "fallback");
   return {
     state: "identity", chainId: TOKEN_CHAIN_ID,
     copy: `${TOKEN_IDENTITY.label} · Ink ${TOKEN_CHAIN_ID}`,
@@ -507,7 +522,8 @@ export function publicTokenView(r: TokenLaunchRecord): PublicTokenView {
     minimumBaseUnits: proOn ? r.minimumBaseUnits : null,
     burnBaseUnitsPerReport: burnsOn ? r.burnBaseUnitsPerReport : null,
     switches: { publishIdentity: true, openListing: listingOn, grantPro: proOn, acceptBurns: burnsOn,
-      scheduleReviews: proOn && r.switches.scheduleReviews && approvalCurrent(r, "policyReviews"),
+      scheduleReviews: proOn && r.switches.scheduleReviews && approvalCurrent(r, "policyReviews")
+        && controlEvidenceReady(r, "policyReviews"),
       monthlyFallback: fallbackOn },
     reportMode: burnsOn ? "burn" : fallbackOn ? "fallback" : proOn ? "hold" : "off",
     feeDisclosure: structuredClone(r.feeDisclosure),
@@ -633,7 +649,8 @@ export class SimulatedBurnCreditLedger {
   confirmSimulated(intentId: string, receipt: SimulatedBurnReceipt, record: TokenLaunchRecord, now: number): number {
     const intent = this.intents.get(intentId);
     if (!intent || intent.state === "confirmed" || intent.state === "failed") throw new Error(INVALID);
-    if (intent.state === "open" && now > intent.expiresAt) {
+    if ((intent.state === "open" || intent.state === "needs-review")
+        && now > intent.expiresAt) {
       intent.state = "expired"; throw new Error(INVALID);
     }
     const key = `${receipt?.chainId}/${receipt?.txHash}/${receipt?.logIndex}`;

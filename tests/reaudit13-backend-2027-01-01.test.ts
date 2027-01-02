@@ -195,18 +195,20 @@ describe("reaudit13 indexer and refresh overlap", () => {
     // Insert only after a no-row patch and a no-row re-read.
     expect(s.indexOf("readCheckpoint(url, key)"))
       .toBeLessThan(s.indexOf('fetch(`${url}/rest/v1/indexer_checkpoints`'));
-    expect(s.match(/redirect: "error"/g)?.length).toBe(4);
+    expect(s.match(/redirect: "error"/g)?.length).toBe(5);
   });
 
   test("refresh overlap guards", () => {
     const s = read("scripts/refresh.ts");
-    expect(s).toContain("fetched_at=lte.${nowSec}");
-    expect(s).toContain("captured_at=lte.${nowSec}");
-    expect(s).toContain("Number(r.fetched_at) <= nowSec");
-    expect(s).toContain("Number(r.captured_at) <= nowSec");
+    // Reaudit 16: equal-second concurrent publish is protected
+    // too (lt, not lte).
+    expect(s).toContain("fetched_at=lt.${nowSec}");
+    expect(s).toContain("captured_at=lt.${nowSec}");
+    expect(s).toContain("Number(r.fetched_at) < nowSec");
+    expect(s).toContain("Number(r.captured_at) < nowSec");
     expect(s).toContain("skipping meta/health write");
     expect(s).toContain("newer publish landed during this run");
-    expect(s).toContain("lastSuccessAt > startedSec");
+    expect(s).toContain("lastSuccessAt >= startedSec");
     // Meta re-read happens before the meta upsert.
     expect(s.indexOf("const latestMeta"))
       .toBeLessThan(s.indexOf('await upsert("meta"'));
