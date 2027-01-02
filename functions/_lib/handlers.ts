@@ -614,7 +614,7 @@ async function resolveAddress(ctx: Ctx, args: Args) {
   return { contract: contractRows.length > 0, creator: creatorRows.length > 0 };
 }
 
-async function getBoard(ctx: Ctx, args: Args) {
+async function getBoardInner(ctx: Ctx, args: Args) {
   const search = String(args.search ?? "").slice(0, 120);
   const band = String(args.band ?? "all");
   const view = String(args.view ?? "all");
@@ -628,8 +628,11 @@ async function getBoard(ctx: Ctx, args: Args) {
   // filtered board. Only the watchlist view needs watched first.
   const watchedPromise = watchedAddresses(ctx);
   const [stats, meta, health, snapshot] = await Promise.all([
-    boardStats(ctx),
-    metaMap(ctx),
+    // Cycle 35: one stats/meta blip blanked the whole homepage
+    // while /status stayed healthy. Degrade to unknown stats
+    // (nulls below) instead of failing the board read.
+    boardStats(ctx).catch(() => null),
+    metaMap(ctx).catch(() => new Map<string, string>()),
     refreshHealthRecord(ctx),
     // Publication identity must never take the board down with it:
     // on failure the board still serves with its fetch identity.
@@ -688,12 +691,21 @@ async function getBoard(ctx: Ctx, args: Args) {
     `limit=${limit}`,
     `offset=${offset}`,
   ].join("&");
+  const pagePromise = ctx.db.selectPage<Row>("launches", query)
+    .catch(async () => {
+      // One bounded retry: transient DB timeouts were the cycle-35
+      // failure mode, and a single retry is cheaper than a blank
+      // homepage. A second failure falls to last-known-good.
+      await new Promise((r) => setTimeout(r, 250));
+      return ctx.db.selectPage<Row>("launches", query);
+    });
   const [page, watchedSet] = await Promise.all([
-    ctx.db.selectPage<Row>("launches", query),
-    watched ?? watchedPromise,
+    pagePromise,
+    watched ?? watchedPromise.catch(() => new Set<string>()),
   ]);
   const rows = page.rows.map(mapLaunch);
-  const overlays = await overlaysFor(ctx, rows);
+  const overlays = await overlaysFor(ctx, rows)
+    .catch(() => new Map<string, LaunchOverlay>());
 
   let auditCounts: unknown = null;
   try {
@@ -703,7 +715,7 @@ async function getBoard(ctx: Ctx, args: Args) {
   }
   // board_stats() counts new24h against now(); recount anchored to
   // the snapshot so the KPI and the new view describe the same cohort.
-  let anchoredNew24h = num(stats.new24h);
+  let anchoredNew24h: number | null = stats ? num(stats.new24h) : null;
   if (snapshotFetchedAt > 0) {
     try {
       const cohort = await ctx.db.selectPage<Row>(
@@ -715,25 +727,28 @@ async function getBoard(ctx: Ctx, args: Args) {
   }
   const ethUsdRaw = meta.get("ethUsd");
   const ethUsd = ethUsdRaw ? Number(ethUsdRaw) : null;
-  const fetchedAt = num(meta.get("fetchedAt"));
+  const fetchedAt = num(meta.get("fetchedAt"))
+    || snapshot.publication.capturedAt || 0;
 
   return {
     launches: rows.map((r) => toLaunch(r, watchedSet, overlays.get(r.address))),
     total: page.total,
     stats: {
-      pools: num(stats.pools),
+      // Unknown stats stay null, never fabricated zeros: the
+      // homepage renders Unknown for a null KPI (cycle 35).
+      pools: stats ? num(stats.pools)
+        : snapshot.launchesTracked || null,
       auditCounts,
-      volume24h: num(stats.volume24h),
-      trades24h: num(stats.trades24h),
+      volume24h: stats ? num(stats.volume24h) : null,
+      trades24h: stats ? num(stats.trades24h) : null,
       new24h: anchoredNew24h,
       ethUsd: ethUsd && Number.isFinite(ethUsd) ? ethUsd : null,
       fetchedAt,
       scoringVersion: meta.get("scoringVersion") ?? SCORING_VERSION,
-      bandCounts: stats.bandCounts ?? { lower: 0, caution: 0, high: 0, extreme: 0 },
-      coverageCounts: stats.coverageCounts
-        ?? { complete: 0, partial: 0, insufficient: 0 },
+      bandCounts: stats?.bandCounts ?? null,
+      coverageCounts: stats?.coverageCounts ?? null,
     },
-    creators: (stats.creators ?? []) as Row[],
+    creators: (stats?.creators ?? []) as Row[],
     // Same revision/capturedAt the alerts/monitor/radar payloads
     // carry (latest accepted capture), plus the board fetch time:
     // one publication identity across surfaces, not one per query.
@@ -772,6 +787,44 @@ async function getBoard(ctx: Ctx, args: Args) {
           ? "Refresh failed." : "",
     },
   };
+}
+
+// Last-known-good public board (cycle 35): a transient board
+// read failure served blank stats while /status stayed healthy.
+// Successful unauthenticated boards are kept per isolate (bounded,
+// keyed by query) and served only when a fresh read fails, with
+// the snapshot time and an error label intact. Signed-in boards
+// are never cached or served from cache: watch state is private.
+const lastGoodBoards = new Map<string, { at: number; value: unknown }>();
+async function getBoard(ctx: Ctx, args: Args) {
+  const cacheable = !ctx.user && String(args.view ?? "all") !== "watchlist";
+  const key = cacheable
+    ? JSON.stringify([args.search ?? "", args.band ?? "all",
+      args.view ?? "all", args.sort ?? "volume",
+      args.limit ?? 60, args.offset ?? 0])
+    : "";
+  try {
+    const value = await getBoardInner(ctx, args);
+    if (cacheable) {
+      if (lastGoodBoards.size >= 20) {
+        const oldest = lastGoodBoards.keys().next().value;
+        if (oldest) lastGoodBoards.delete(oldest);
+      }
+      lastGoodBoards.set(key, { at: Date.now(), value });
+    }
+    return value;
+  } catch (err) {
+    const hit = cacheable ? lastGoodBoards.get(key) : undefined;
+    if (hit && Date.now() - hit.at < 6 * 3600_000) {
+      const value = structuredClone(hit.value) as Row;
+      value.status = {
+        ...(value.status ?? {}),
+        error: "Showing the last loaded data; refresh failed.",
+      };
+      return value;
+    }
+    throw err;
+  }
 }
 
 async function getLaunch(ctx: Ctx, args: Args) {

@@ -58,6 +58,32 @@ type View = "all" | "new" | "watchlist";
 type Page = Route | "notfound";
 
 const PAGE_SIZE = 25;
+
+// Last-known-good homepage board (cycle 35): a reload during a
+// transient board-read failure showed blank stats. The last
+// successful default board is kept in local storage, stripped of
+// account state, and shown labelled with its snapshot time while
+// the fresh read retries. Public launch data only.
+const LAST_GOOD_BOARD_KEY = "inksentinel-last-good-board";
+function readLastGoodBoard(): Board | undefined {
+  try {
+    const raw = window.localStorage.getItem(LAST_GOOD_BOARD_KEY);
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw) as Board;
+    return parsed && Array.isArray(parsed.launches)
+      && parsed.stats?.fetchedAt ? parsed : undefined;
+  } catch { return undefined; }
+}
+function saveLastGoodBoard(data: Board): void {
+  try {
+    const clean = {
+      ...data,
+      launches: data.launches.map((l: Launch) => ({ ...l, watched: false })),
+      watchlist: [], hasAccount: false, canWrite: false,
+    };
+    window.localStorage.setItem(LAST_GOOD_BOARD_KEY, JSON.stringify(clean));
+  } catch { /* storage full/private mode: cache is best-effort */ }
+}
 const EVM_RE = /^0x[0-9a-fA-F]{40}$/;
 
 const BAND_LABEL: Record<Band, string> = {
@@ -1394,10 +1420,10 @@ function Landing({ data, loading, error, selectedAddress, onRetry, onScanCoin, o
   const examples = (data?.launches ?? []).slice(0, 3);
   const tryLaunch = data?.launches.find((l) => l.ticker.toUpperCase() === "HKT") ?? top;
   const statStrip: [string, string, string][] = [
-    ["Launches tracked", stats?.fetchedAt ? stats.pools.toLocaleString() : "-", "Unique Hookit launches on Ink in the latest snapshot."],
-    ["24h volume", stats?.fetchedAt ? usd(stats.volume24h) : "-", "Quote-converted dollars traded across tracked launches in 24h; HKT-quoted volume is denominated in HKT."],
-    ["New in 24h", stats?.fetchedAt ? stats.new24h.toLocaleString() : "-", "Launched in the last day, the least proven cohort."],
-    ["Extreme band", stats?.fetchedAt ? stats.bandCounts.extreme.toLocaleString() : "-", "Scoring 80+ in this snapshot. Review risk factors."],
+    ["Launches tracked", stats?.pools != null ? stats.pools.toLocaleString() : "Unknown", "Unique Hookit launches on Ink in the latest snapshot."],
+    ["24h volume", stats?.volume24h != null ? usd(stats.volume24h) : "Unknown", "Quote-converted dollars traded across tracked launches in 24h; HKT-quoted volume is denominated in HKT."],
+    ["New in 24h", stats?.new24h != null ? stats.new24h.toLocaleString() : "Unknown", "Launched in the last day, the least proven cohort."],
+    ["Extreme band", stats?.bandCounts?.extreme != null ? stats.bandCounts.extreme.toLocaleString() : "Unknown", "Scoring 80+ in this snapshot. Review risk factors."],
   ];
   return (
     <div>
@@ -1979,7 +2005,7 @@ function LegalPage({ kind, onScan }: { kind: "privacy" | "terms"; onScan: () => 
   const sections: [string, string][] = kind === "privacy" ? [
     ["What we store", "Your watchlist (contract addresses you star), the private notes you write on them, your alert thresholds and per-token alert rules (including their edit history, so past alerts keep their meaning), which alerts you have read, and any reports you save. Removing a star keeps the note until you clear it. If you use InkSentinel Pro, we also store the wallet address you link to your account (and when you linked it), your saved Radar presets, compound alert rules and the in-app events they produce, and your extra watchlists. A short-lived signature challenge (wallet, nonce and expiry) is stored only while you are linking a wallet and is consumed on use. Hourly snapshots of public Hookit launch data are kept for 14 days to power timelines, alerts and the hook monitor. Sign-in uses Privy (external wallet or email code); we store only an opaque account identifier to scope your private data. No payment details are stored, and signing in or linking a wallet never requests a transaction, approval or transfer."],
     ["Where launch data comes from", "Hookit's public launches API (hookit.fun) for Ink chain 57073, plus Ink chain data for launch events and Pro balance checks. Creator wallets, pool figures and hook settings shown here are public launchpad data. Token logos are creator-supplied IPFS images that InkSentinel caches on its own server and serves from there, so your browser never contacts Hookit, IPFS gateways or creator websites to display them. Search filters appear in your browser history as part of the page link; note content never does."],
-    ["Cookies and browser storage", "No advertising cookies, no analytics, no third-party trackers. Browser storage holds your light/dark mode choice and a flag remembering you dismissed the cookie notice. Session storage (cleared when the tab closes) holds, only while relevant: your sign-in session token, which signing out revokes on the server; a pending alert selection (public launch identity only) so it survives sign-in; a saved Radar preset you asked to restore; and cached token logo images so pages paint without refetching them. Fonts are served with the app itself."],
+    ["Cookies and browser storage", "No advertising cookies, no analytics, no third-party trackers. Browser storage holds your light/dark mode choice, a flag remembering you dismissed the cookie notice, and the last loaded public launch board (no account data) so a reload during a data blip shows the last snapshot instead of blank stats. Session storage (cleared when the tab closes) holds, only while relevant: your sign-in session token, which signing out revokes on the server; a pending alert selection (public launch identity only) so it survives sign-in; a saved Radar preset you asked to restore; and cached token logo images so pages paint without refetching them. Fonts are served with the app itself."],
     ["Accounts and sharing", "Anyone can sign in free with a wallet or email code through Privy; the scanner itself needs no account and stays read-only for guests. Every account's watchlist, notes, alert settings, read state, saved reports, linked wallet and Pro workspace are scoped to that account on the server; no other visitor can read them. Your private records are never sold or sent anywhere; reports leave only when you copy or download and share them yourself. Outbound links (Hookit, Ink explorer, X, project websites) take you to those sites under their own policies."],
     ["Your control", "Remove a launch from your watchlist or clear its note at any time in the scanner, delete saved reports on the Alerts page, and unlink your Pro wallet or delete Pro presets, compound alerts and extra watchlists on the token page; deletion is immediate. From the account menu you can export everything stored for your account as JSON (including your linked wallet and Pro workspace), sign out, or delete your account and all its data at once, which also removes the linked wallet and Pro workspace."],
   ] : [
@@ -2117,17 +2143,35 @@ function setMeta(selector: string, content: string) {
  *  the chunk is taking too long instead of spinning forever. */
 function SignInFallback({ onClose }: { onClose: () => void }) {
   const [slow, setSlow] = useState(false);
+  const closeBtn = useRef<HTMLButtonElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   useEffect(() => {
+    // Real modal behaviour (reaudit 15): this fallback declares
+    // aria-modal but never joined the modal stack, so Escape also
+    // closed a launch detail underneath it and Tab walked the page
+    // behind. Join the stack, take focus, trap Tab on the one
+    // button, and return focus to the opener, like DialogShell.
+    const opener = document.activeElement;
+    closeBtn.current?.focus();
+    const releaseModal = acquireModal("sign-in");
     const t = window.setTimeout(() => setSlow(true), 12_000);
-    const esc = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && isTopModal("sign-in")) onClose();
+    const key = (e: KeyboardEvent) => {
+      if (!isTopModal("sign-in")) return;
+      if (e.key === "Escape") { onCloseRef.current(); return; }
+      if (e.key === "Tab") {
+        e.preventDefault();
+        closeBtn.current?.focus();
+      }
     };
-    document.addEventListener("keydown", esc);
+    document.addEventListener("keydown", key);
     return () => {
       window.clearTimeout(t);
-      document.removeEventListener("keydown", esc);
+      document.removeEventListener("keydown", key);
+      releaseModal();
+      if (opener instanceof HTMLElement) opener.focus();
     };
-  }, [onClose]);
+  }, []);
   return (
     <div role="dialog" aria-modal="true" aria-label="Sign in"
       className="fixed inset-0 z-[70] flex items-center justify-center bg-black/30 p-4"
@@ -2139,7 +2183,7 @@ function SignInFallback({ onClose }: { onClose: () => void }) {
             ? "Sign-in is taking longer than usual. Check your connection, or close this and try again."
             : "Loading sign-in…"}
         </p>
-        <button type="button" onClick={onClose}
+        <button ref={closeBtn} type="button" onClick={onClose}
           className="mt-4 inline-flex min-h-11 items-center rounded-full border border-[var(--border-strong)] px-5 text-sm font-medium">
           Close
         </button>
@@ -2267,11 +2311,25 @@ export function App() {
     // 4,432 launches) as matches for the new query.
     placeholderData: (prev, prevQuery) => {
       const prevParams = prevQuery?.queryKey?.[1] as { search?: string } | undefined;
-      return prevParams?.search === boardParams.search ? prev : undefined;
+      if (prevParams?.search === boardParams.search && prev) return prev;
+      // Reload during a board-read blip: paint the last good
+      // default board (labelled by snapshot time) instead of
+      // blank stats, while the fresh read retries (cycle 35).
+      const isDefault = !boardParams.search && boardParams.band === "all"
+        && boardParams.view === "all" && boardParams.offset === 0;
+      return isDefault ? readLastGoodBoard() : undefined;
     },
   });
   const data = board.data;
   const stats = data?.stats;
+  useEffect(() => {
+    if (board.isSuccess && data?.stats?.fetchedAt
+      && !boardParams.search && boardParams.band === "all"
+      && boardParams.view === "all" && boardParams.offset === 0) {
+      saveLastGoodBoard(data);
+    }
+  }, [board.isSuccess, data, boardParams.search, boardParams.band,
+    boardParams.view, boardParams.offset]);
   // Silent publication sync: when a new snapshot publishes, every
   // data surface invalidates together (board, detail, alerts,
   // monitor, radar, creator) instead of Scanner serving the old
@@ -2424,10 +2482,28 @@ export function App() {
       await queryClient.refetchQueries(
         { queryKey: ["board"] }, { throwOnError: true });
       invalidate(true);
+      // Read the stats back out of the cache (reaudit 15): the
+      // render-scope stale/ageWarning/stats still describe the
+      // pre-refresh board when onSuccess fires, so the toast could
+      // call a just-published snapshot delayed, or a still-stale
+      // one fresh.
+      const boards = queryClient.getQueriesData<Board>(
+        { queryKey: ["board"] });
+      let freshest = 0;
+      for (const [, board] of boards) {
+        freshest = Math.max(freshest, board?.stats?.fetchedAt ?? 0);
+      }
+      return freshest;
     },
-    onSuccess: () => showToast(stale
-      ? `Showing the latest published snapshot, which is ${ageWarning} (${snapshotAgeLabel(stats?.fetchedAt ?? 0)}). Refresh runs every 30 minutes; see /status.`
-      : "Showing the latest published snapshot. Refresh runs every 30 minutes; see /status."),
+    onSuccess: (fetchedAt) => {
+      const ageSec = fetchedAt
+        ? Math.floor(serverNow() / 1000) - fetchedAt : 0;
+      const band = ageSec > 90 * 60 ? "critical"
+        : ageSec > 60 * 60 ? "stale" : "delayed";
+      showToast(fetchedAt && ageSec > STALE_MINUTES * 60
+        ? `Showing the latest published snapshot, which is ${band} (${snapshotAgeLabel(fetchedAt)}). Refresh runs every 30 minutes; see /status.`
+        : "Showing the latest published snapshot. Refresh runs every 30 minutes; see /status.");
+    },
     onError: () => showToast("Refresh failed. Showing the last loaded snapshot."),
   });
   // Per-address in-flight guard: a double-tap on a star must not fire
@@ -2571,10 +2647,10 @@ export function App() {
   // Same fetchedAt gate as the landing strip: stats with no
   // successful publish behind them are placeholders, not zeros.
   const kpis = [
-    { label: "Launches tracked", value: stats?.fetchedAt ? stats.pools.toLocaleString() : "-", def: "Unique Hookit launches on Ink in the latest snapshot." },
-    { label: "24h volume", value: stats?.fetchedAt ? usd(stats.volume24h) : "-", def: "Quote-converted dollars traded across tracked launches in 24 hours; HKT-quoted volume is denominated in HKT." },
-    { label: "24h trades", value: stats?.fetchedAt ? stats.trades24h.toLocaleString() : "-", def: stats && stats.pools > 0 ? `${Math.round(stats.trades24h / stats.pools).toLocaleString()} per launch on average.` : "Trades across tracked launches in 24 hours." },
-    { label: "New in 24h", value: stats?.fetchedAt ? stats.new24h.toLocaleString() : "-", def: stats && stats.pools > 0 ? `${((stats.new24h / stats.pools) * 100).toFixed(0)}% of launches are under a day old.` : "Launched in the last day." },
+    { label: "Launches tracked", value: stats?.pools != null ? stats.pools.toLocaleString() : "Unknown", def: "Unique Hookit launches on Ink in the latest snapshot." },
+    { label: "24h volume", value: stats?.volume24h != null ? usd(stats.volume24h) : "Unknown", def: "Quote-converted dollars traded across tracked launches in 24 hours; HKT-quoted volume is denominated in HKT." },
+    { label: "24h trades", value: stats?.trades24h != null ? stats.trades24h.toLocaleString() : "Unknown", def: stats?.pools && stats.trades24h != null ? `${Math.round(stats.trades24h / stats.pools).toLocaleString()} per launch on average.` : "Trades across tracked launches in 24 hours." },
+    { label: "New in 24h", value: stats?.new24h != null ? stats.new24h.toLocaleString() : "Unknown", def: stats?.pools && stats.new24h != null ? `${((stats.new24h / stats.pools) * 100).toFixed(0)}% of launches are under a day old.` : "Launched in the last day." },
   ];
 
   return (
@@ -2679,11 +2755,11 @@ export function App() {
                   <div className="pv-views" role="group" aria-label="Show launches">
                     <button type="button" className="pv-viewbtn" aria-pressed={route.view === "all"}
                       onClick={() => pickView("all")}>
-                      All launches {stats?.fetchedAt ? <small>{stats.pools.toLocaleString()}</small> : null}
+                      All launches {stats?.pools != null ? <small>{stats.pools.toLocaleString()}</small> : null}
                     </button>
                     <button type="button" className="pv-viewbtn" aria-pressed={route.view === "new"}
                       onClick={() => pickView("new")}>
-                      New in 24h {stats?.fetchedAt ? <small>{stats.new24h.toLocaleString()}</small> : null}
+                      New in 24h {stats?.new24h != null ? <small>{stats.new24h.toLocaleString()}</small> : null}
                     </button>
                     {hasAccount && (
                       <button type="button" className="pv-viewbtn" aria-pressed={route.view === "watchlist"}
@@ -2885,7 +2961,7 @@ export function App() {
                         </div>
                       ))}
                     </section>
-                    {stats?.fetchedAt ? (
+                    {stats?.coverageCounts ? (
                       <p className="font-mono text-xs text-[var(--dim)]">
                         Coverage {stats.coverageCounts.complete.toLocaleString()} complete /{" "}
                         {stats.coverageCounts.partial.toLocaleString()} partial /{" "}
@@ -2919,7 +2995,7 @@ export function App() {
                                 {BAND_LABEL[b]}
                                 <span className="font-mono text-[11px] text-[var(--faint)]">{BAND_RANGE[b]}</span>
                                 <span className="ml-auto font-mono text-xs text-[var(--faint)]">
-                                  {stats?.fetchedAt ? stats.bandCounts[b].toLocaleString() : "-"}
+                                  {stats?.bandCounts?.[b] != null ? stats.bandCounts[b].toLocaleString() : "Unknown"}
                                 </span>
                               </button>
                             ))}
@@ -3027,7 +3103,7 @@ export function App() {
 
       {toast && (
         <div role="status" className="toast-in fixed bottom-safe-offset-6 left-1/2 z-[60] flex max-w-[92vw] -translate-x-1/2 items-center gap-2 rounded-full bg-[var(--solid-bg)] px-4 py-2.5 text-sm font-medium text-[var(--solid-fg)] shadow-[0_12px_32px_rgba(0,0,0,0.18)]">
-          {/failed|no matching/i.test(toast)
+          {/failed|no matching|could not|did not complete|unavailable/i.test(toast)
             ? <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden />
             : <CircleCheck className="h-4 w-4 shrink-0" aria-hidden />}
           <span className="min-w-0">{toast}</span>
