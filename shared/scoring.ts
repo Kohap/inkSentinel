@@ -391,8 +391,12 @@ export function scorePool(
     // points stay on the published current-fee tiers.
     const dynMin = num(pool.modules?.dynamicFeeMinBps as number);
     const dynMax = num(pool.modules?.dynamicFeeMaxBps as number);
+    // Module values are feed-controlled: only print a sane
+    // integer bps range (reaudit 15), never -5% to 10000000%.
     const dynNote = hooksKnown && hooks.dynamicFees
         && dynMin != null && dynMax != null && dynMax > effectiveFeeBps
+        && Number.isInteger(dynMin) && Number.isInteger(dynMax)
+        && dynMin >= 0 && dynMax <= 10_000 && dynMin <= dynMax
       ? ` Dynamic fee range ${(dynMin / 100).toFixed(2)}% to ${(dynMax / 100).toFixed(2)}%; the headline is the current setting, not the cap.`
       : "";
     add("Effective fee", taxPts,

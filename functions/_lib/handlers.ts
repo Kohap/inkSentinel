@@ -798,14 +798,28 @@ async function getBoardInner(ctx: Ctx, args: Args) {
 const lastGoodBoards = new Map<string, { at: number; value: unknown }>();
 async function getBoard(ctx: Ctx, args: Args) {
   const cacheable = !ctx.user && String(args.view ?? "all") !== "watchlist";
+  // Key from the same normalized values getBoardInner uses
+  // (reaudit 15): raw args let ~64k-char search/band/view/sort
+  // strings bloat keys and mint distinct entries for one board.
   const key = cacheable
-    ? JSON.stringify([args.search ?? "", args.band ?? "all",
-      args.view ?? "all", args.sort ?? "volume",
-      args.limit ?? 60, args.offset ?? 0])
+    ? JSON.stringify([
+      String(args.search ?? "").slice(0, 120),
+      ["lower", "caution", "high", "extreme"].includes(String(args.band ?? "all"))
+        ? String(args.band) : "all",
+      String(args.view ?? "all") === "new" ? "new" : "all",
+      ["volume", "newest", "mcap", "liquidity", "riskLow", "riskHigh",
+        "change", "trades"].includes(String(args.sort ?? "volume"))
+        ? String(args.sort) : "volume",
+      Math.min(200, Math.max(1, Math.trunc(num(args.limit, 60)))),
+      Math.min(100_000, Math.max(0, Math.trunc(num(args.offset)))),
+    ])
     : "";
   try {
     const value = await getBoardInner(ctx, args);
     if (cacheable) {
+      // Refresh recency on re-prime so the actively served
+      // homepage board is the last entry evicted, not the first.
+      lastGoodBoards.delete(key);
       if (lastGoodBoards.size >= 20) {
         const oldest = lastGoodBoards.keys().next().value;
         if (oldest) lastGoodBoards.delete(oldest);
@@ -1183,7 +1197,29 @@ async function getRadar(ctx: Ctx) {
     } };
 }
 
+// Creator history is public and the heaviest unauthenticated
+// read (full launch blobs + overlays); cache per isolate like
+// getMonitor (reaudit 15). Keyed by DB origin + creator, errors
+// evict, bounded to 50 creators.
+const creatorCaches = new Map<string, { at: number; value: Promise<unknown> }>();
 async function getCreator(ctx: Ctx, args: Args) {
+  const key = `${ctx.env.SUPABASE_URL ?? ""}|${cleanAddress(args.address)}`;
+  const hit = creatorCaches.get(key);
+  if (hit && Date.now() - hit.at < 90_000)
+    return hit.value as ReturnType<typeof getCreatorUncached>;
+  const value = getCreatorUncached(ctx, args).catch((e) => {
+    if (creatorCaches.get(key)?.value === value) creatorCaches.delete(key);
+    throw e;
+  });
+  creatorCaches.delete(key);
+  if (creatorCaches.size >= 50) {
+    const oldest = creatorCaches.keys().next().value;
+    if (oldest) creatorCaches.delete(oldest);
+  }
+  creatorCaches.set(key, { at: Date.now(), value });
+  return value;
+}
+async function getCreatorUncached(ctx: Ctx, args: Args) {
   const creator = cleanAddress(args.address);
   const rows = (await ctx.db.selectAll<Row>(
     "launches",
@@ -1693,17 +1729,24 @@ async function getTokenLogos(ctx: Ctx, args: Args) {
       logoCache.delete(cid);
     }
     // Budget pre-check (reaudit 12): never spend an upstream
-    // fetch on a logo the response budget cannot carry.
-    if (budget <= 0) return { address, url: null };
+    // fetch on a logo the response budget cannot carry. A data
+    // URL under ~1KB carries no real thumbnail, so stop there
+    // instead of fetching a batch that is then discarded.
+    if (budget < 1024) return { address, url: null };
     try {
       const res = await fetch(thumbUrl(cid), {
         signal: AbortSignal.timeout(6_000),
         headers: { accept: "image/webp,image/png,image/jpeg,image/gif" },
         redirect: "error",
       });
-      if (!res.ok) { logoCacheSet(cid, null); return { address, url: null }; }
+      if (!res.ok) {
+        await res.body?.cancel().catch(() => undefined);
+        logoCacheSet(cid, null);
+        return { address, url: null };
+      }
       const declared = Number(res.headers.get("content-length") ?? 0);
       if (declared > MAX_LOGO_BYTES) {
+        await res.body?.cancel().catch(() => undefined);
         logoCacheSet(cid, null);
         return { address, url: null };
       }
@@ -1880,7 +1923,8 @@ async function privyLogin(ctx: Ctx, args: Args) {
   const inFlight = privyLoginInFlight.get(did);
   if (inFlight) return inFlight;
   const run = (async () => {
-    const password = crypto.randomUUID() + crypto.randomUUID();
+    let password = crypto.randomUUID() + crypto.randomUUID();
+    let userId: string | null = null;
     const lookup = () => ctx.db.select<Row>(
       "privy_identities", `select=*&${eq("did", did)}`,
     );
@@ -1888,7 +1932,8 @@ async function privyLogin(ctx: Ctx, args: Args) {
     let email: string;
     if (rows[0]) {
       email = String(rows[0].email);
-      await ctx.db.adminSetPassword(String(rows[0].user_id), password);
+      userId = String(rows[0].user_id);
+      await ctx.db.adminSetPassword(userId, password);
     } else {
       const hash = [...new Uint8Array(await crypto.subtle.digest(
         "SHA-256", new TextEncoder().encode(did),
@@ -1915,10 +1960,24 @@ async function privyLogin(ctx: Ctx, args: Args) {
         rows = await lookup();
         if (!rows[0]) throw new Error("Account setup failed.");
         email = String(rows[0].email);
-        await ctx.db.adminSetPassword(String(rows[0].user_id), password);
+        userId = String(rows[0].user_id);
+        await ctx.db.adminSetPassword(userId, password);
       }
+      if (!userId) userId = createdUserId;
     }
-    const result = await ctx.db.signIn(email, password);
+    let result;
+    try {
+      result = await ctx.db.signIn(email, password);
+    } catch (err) {
+      // Cross-isolate race (reaudit 15): a concurrent login for
+      // the same DID in another isolate rotated the password
+      // after ours, so this sign-in fails despite a valid Privy
+      // token. Rotate once more and retry before giving up.
+      if (!userId) throw err;
+      password = crypto.randomUUID() + crypto.randomUUID();
+      await ctx.db.adminSetPassword(userId, password);
+      result = await ctx.db.signIn(email, password);
+    }
     return { sessionToken: result.accessToken, email: "Privy account" };
   })();
   privyLoginInFlight.set(did, run);
@@ -2639,10 +2698,14 @@ async function markAlertsRead(ctx: Ctx, args: Args) {
     `select=event_key&${eq("user_id", user.id)}`
       + `&order=read_at.desc,event_key.desc&limit=1000&offset=${MAX_ALERT_READS}`,
   );
-  if (excessRows.length) {
+  // Chunked (reaudit 15): 1,000 excess keys of up to 200 chars in
+  // one inList made a >200k-char DELETE URL that gateways reject,
+  // so the prune always failed and alert_reads grew unbounded.
+  const excessKeys = excessRows.map((r) => String(r.event_key));
+  for (let i = 0; i < excessKeys.length; i += 50) {
     await ctx.db.delete(
       "alert_reads",
-      `${eq("user_id", user.id)}&${inList("event_key", excessRows.map((r) => String(r.event_key)))}`,
+      `${eq("user_id", user.id)}&${inList("event_key", excessKeys.slice(i, i + 50))}`,
     );
   }
   return { marked: keys.length };
@@ -2668,10 +2731,12 @@ async function saveReport(ctx: Ctx, args: Args) {
     `select=id&${eq("user_id", user.id)}&order=created_at.desc,id.desc&limit=1000&offset=200`,
   );
   const excess = excessRows.map((r) => String(r.id));
-  if (excess.length) {
+  // Chunked like markAlertsRead (reaudit 15): one inList URL for
+  // 1,000 ids risks gateway URI limits and a prune that never runs.
+  for (let i = 0; i < excess.length; i += 100) {
     await ctx.db.delete(
       "saved_reports",
-      `${eq("user_id", user.id)}&${inList("id", excess)}`,
+      `${eq("user_id", user.id)}&${inList("id", excess.slice(i, i + 100))}`,
     );
   }
   return { id: num(inserted[0]?.id), markdown, createdAt };
@@ -2885,14 +2950,16 @@ async function tokenLaunchAdmin(ctx: Ctx, args: Args) {
   } else {
     throw new Error("Unknown launch action.");
   }
-  // Audit snapshot first under a revision+content key: a concurrent
-  // or repeated write for the same revision collides instead of
-  // silently overwriting, and an identical retry can proceed.
+  // Audit snapshot first under a revision-only key (reaudit 15):
+  // the insert is the compare-and-swap. Two concurrent changes
+  // from the same revision both target revision+1; with a content
+  // hash in the key they never collided and the later upsert
+  // silently overwrote the first (an emergency pause could be
+  // undone by a stale change). Now the second, different body
+  // collides, fails the value comparison below, and is rejected
+  // before the record upsert. An identical retry still proceeds.
   const body = JSON.stringify(next);
-  let hash = 5381;
-  for (let i = 0; i < body.length; i++)
-    hash = ((hash << 5) + hash + body.charCodeAt(i)) >>> 0;
-  const auditKey = `${LAUNCH_RECORD_META_KEY}:audit:${next.config.revision}:${hash.toString(16)}`;
+  const auditKey = `${LAUNCH_RECORD_META_KEY}:audit:${next.config.revision}`;
   try {
     await ctx.db.insert("meta", { key: auditKey, value: body });
   } catch {
@@ -3102,11 +3169,19 @@ async function fetchProEligibility(
       }
       read = await pending;
     }
+    // Re-read the launch record after the balance read (reaudit
+    // 15): a gate close/pause or contract swap landing during
+    // the dual-RPC read must not be answered with the stale
+    // pre-read gates. A changed contract invalidates the read.
+    const fresh = publicLaunchConfig(await loadLaunchRecord(ctx));
+    if (fresh.state !== "live" || !fresh.verifiedLive
+        || fresh.contract !== contract)
+      throw new Error("Token utility is disabled until the verified launch is live.");
     return {
       wallet, contract, chainId: 57073, block: read.block,
       checkedAtMs: read.checkedAtMs,
-      proGateOpen: config.gates.grantPro && !proPaused(ctx),
-      burnsGateOpen: config.gates.acceptBurns,
+      proGateOpen: fresh.gates.grantPro && !proPaused(ctx),
+      burnsGateOpen: fresh.gates.acceptBurns,
       ...evaluateProBalance(read.balance),
     };
   } catch {
@@ -3335,7 +3410,7 @@ async function proStatus(ctx: Ctx) {
     wallet: null, eligibility: null };
   try {
     const eligibility = await fetchProEligibility(ctx, wallet);
-    const active = eligibility.proEligible;
+    const active = eligibility.proEligible && eligibility.proGateOpen;
     return { state: active ? "active" : "below",
       features: active ? [...PRO_FEATURES] : [], wallet, eligibility };
   } catch {
@@ -3489,7 +3564,24 @@ async function tokenAdminTransition(ctx: Ctx, args: Args) {
     chain: num(rows[0].chain, 57073), mode: rows[0].mode, revision: num(rows[0].revision),
     candidate: rows[0].candidate ?? null, policy: rows[0].policy ?? null, approval: rows[0].approval ?? null,
   };
+  // Registry-conflict guard needs the official side (reaudit
+  // 15): without it a candidate naming a different contract
+  // than the live launch record passed review/approve. Suspend
+  // is never blocked by a record read failure.
+  let official: Record<string, unknown> | undefined;
+  if (action !== "suspend") {
+    const launch = publicLaunchConfig(await loadLaunchRecord(ctx));
+    official = {
+      state: launch.state === "live" ? "active"
+        : launch.state === "paused" ? "suspended" : "candidate",
+      chainId: 57073, contract: launch.contract,
+      creator: null, factory: null, decimals: 18,
+      symbol: launch.identity?.symbol ?? null,
+      launchTx: null, thresholdRaw: null, version: launch.revision,
+    };
+  }
   const { registry, audit } = guardedTransition(current as never, action as never, {
+    official,
     isAuthorizedAdmin: true, actorId: user.id,
     expectedRevision: num(args.expectedRevision, -1),
     indexedEvidence: args.indexedEvidence ?? undefined,
@@ -3634,6 +3726,12 @@ const RATE_LIMITS = new Map<string, { limit: number; windowMs: number }>([
   ["getAlerts", { limit: 60, windowMs: 60_000 }],
   ["getDataHealth", { limit: 240, windowMs: 60_000 }],
   ["getPublicStatus", { limit: 240, windowMs: 60_000 }],
+  // Multi-probe public reads that previously defaulted to
+  // 600/min outside the heavy aggregate (reaudit 15).
+  ["getPublicationRevision", { limit: 240, windowMs: 60_000 }],
+  ["resolveAddress", { limit: 240, windowMs: 60_000 }],
+  ["getTokenLaunch", { limit: 240, windowMs: 60_000 }],
+  ["getSentinelPro", { limit: 240, windowMs: 60_000 }],
   ["getAdminDiagnostics", { limit: 60, windowMs: 60_000 }],
   ["reportMarkdown", { limit: 240, windowMs: 60_000 }],
 ]);
@@ -3654,7 +3752,8 @@ const PRO_ACTIONS = new Set([
 const HEAVY_READ_ACTIONS = new Set([
   "getBoard", "getLaunch", "getMonitor", "getRadar", "getCreator",
   "getAlerts", "getDataHealth", "getPublicStatus", "reportMarkdown",
-  "getTokenLogos",
+  "getTokenLogos", "getPublicationRevision", "resolveAddress",
+  "getTokenLaunch", "getSentinelPro",
 ]);
 const WRITE_ACTIONS = new Set([
   "toggleWatch", "setWatchNote", "setAlertPrefs", "saveAlertRule",

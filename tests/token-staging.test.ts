@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { PLANNED_FEE_DISCLOSURE } from "../shared/tokenLaunch";
 import {
   PENDING_TOKEN_RECORD, SimulatedBurnCreditLedger, approveControl, baseUnits,
   checksumAddress, disableSwitch, enableSwitch, evaluateProGrant, hookitListingUrl,
@@ -21,9 +22,22 @@ const admin = (r: TokenLaunchRecord, digest = "evidence-1"): AdminCtx => ({
   reauthenticated: true, confirmedEvidenceDigest: digest,
   confirmedAt: NOW, now: NOW,
 });
-/** Fully staged simulated record: every control approved + enabled in order. */
+/** Fully staged simulated record: every control approved + enabled in order.
+ *  Reaudit 15: carries a verified fee disclosure, since pending
+ *  verification now blocks Pro/burns activation in the public view. */
 function staged(): TokenLaunchRecord {
+  const feeDisclosure = structuredClone(PLANNED_FEE_DISCLOSURE);
+  feeDisclosure.status = "verified";
+  feeDisclosure.baseFee.creatorDestinationStatus = "verified";
+  feeDisclosure.baseFee.creatorDestination = "FeeEscrow (fixture)";
+  feeDisclosure.temporaryFees = { status: "none-verified", charges: [] };
+  feeDisclosure.verification = {
+    evidenceDigest: "fixture-evidence", verifiedAtUtcMs: NOW,
+    contract: CA, factory: FACTORY, poolId: "sim-pool-1",
+    launchTransaction: HASH, mismatchReason: null,
+  };
   let r = proposeRevision(PENDING_TOKEN_RECORD, {
+    feeDisclosure,
     state: "checking", allocationVerified: true,
     distribution: { teamBps: 0, accountedBps: 10_000, evidenceDigest: "dist-1" },
     contract: CA, factory: FACTORY, creator: CREATOR, launchTransaction: HASH,

@@ -11,6 +11,12 @@ const RPC = process.env.INK_RPC_URL || INK_RPC;
 const CONFIRMATIONS = Number(process.env.INDEXER_CONFIRMATIONS || 12);
 if (!Number.isInteger(CONFIRMATIONS) || CONFIRMATIONS < 0)
   throw new Error("INDEXER_CONFIRMATIONS must be a non-negative integer");
+// Deterministic failures (size cap, invalid JSON, JSON-RPC
+// error, missing result) must not be retried (reaudit 15):
+// re-downloading a >64MB getLogs body 3x per batch, every cron
+// run, only amplifies a poison response. Network/timeout/HTTP
+// failures stay retryable.
+class FatalRpcError extends Error {}
 async function rpc<T>(method: string, params: unknown[]): Promise<T> {
   // Bounded bodies (reaudit 13): getLogs ranges can be large
   // (64MB), every other call here is a short hex/block header
@@ -27,19 +33,22 @@ async function rpc<T>(method: string, params: unknown[]): Promise<T> {
         throw new Error(`RPC HTTP ${res.status}`);
       }
       const buf = await readCappedBody(res, cap);
-      if (!buf) throw new Error("RPC response exceeded size cap");
+      if (!buf) throw new FatalRpcError("RPC response exceeded size cap");
       let data: { result?: T; error?: { code?: unknown } };
       try {
         data = JSON.parse(new TextDecoder().decode(buf)) as typeof data;
-      } catch { throw new Error("RPC returned invalid JSON"); }
+      } catch { throw new FatalRpcError("RPC returned invalid JSON"); }
       if (data.error) {
         const code = typeof data.error.code === "number"
           ? ` ${data.error.code}` : "";
-        throw new Error(`RPC error${code}`);
+        throw new FatalRpcError(`RPC error${code}`);
       }
-      if (data.result === undefined) throw new Error("RPC returned no result");
+      if (data.result === undefined) throw new FatalRpcError("RPC returned no result");
       return data.result as T;
-    } catch (e) { if (attempt === 2) throw e; await Bun.sleep(500 * 2 ** attempt + Math.random() * 250); }
+    } catch (e) {
+      if (e instanceof FatalRpcError || attempt === 2) throw e;
+      await Bun.sleep(500 * 2 ** attempt + Math.random() * 250);
+    }
   }
   throw new Error("unreachable");
 }
@@ -150,6 +159,15 @@ async function main() {
   if (!Array.isArray(logs) || logs.length > 200_000)
     throw new Error("RPC eth_getLogs returned a malformed result");
   const events = dedupeEvents(logs.map(decodeLog).filter(Boolean) as never[]);
+  // Range bound (reaudit 15): a broken/compromised RPC must not
+  // inject events outside the requested window (future-dated
+  // radar rows, or a replayed txHash:logIndex rewriting a stored
+  // event). Fail the batch; the checkpoint does not advance.
+  for (const e of events) {
+    if (e.blockNumber < from || e.blockNumber > to)
+      throw new Error(
+        `RPC eth_getLogs returned event at block ${e.blockNumber} outside ${from}-${to}`);
+  }
   console.log(JSON.stringify({ chainId, head, confirmed, from, to, rawLogs: logs.length, events: events.length, sample: events.slice(0, 3) }, null, 2));
   if (!write) return;
   const { url, key } = db!;
@@ -158,8 +176,10 @@ async function main() {
   // batch-observed times (live sample: +5 min, worse on catch-up).
   // Bounded: one read per distinct event block in this <=900 range.
   const blockTimes = new Map<number, string>();
+  const blockHashes = new Map<number, string>();
   for (const n of [...new Set(events.map((e) => e.blockNumber))]) {
-    const b = await rpc<{ timestamp: string } | null>("eth_getBlockByNumber", ["0x" + n.toString(16), false]);
+    const b = await rpc<{ timestamp: string; hash?: string } | null>("eth_getBlockByNumber", ["0x" + n.toString(16), false]);
+    if (b?.hash) blockHashes.set(n, b.hash.toLowerCase());
     // Null/NaN block must not stall the checkpoint (reaudit 5):
     // the event row keeps a null timestamp instead of throwing.
     const ts = b ? parseInt(b.timestamp, 16) : NaN;
@@ -167,6 +187,16 @@ async function main() {
     // keep only sane epoch seconds, else null timestamp.
     if (Number.isSafeInteger(ts) && ts > 0 && ts < 4102444800)
       blockTimes.set(n, new Date(ts * 1000).toISOString());
+  }
+  // Block-hash bound (reaudit 15): an event whose blockHash
+  // disagrees with the canonical header for its block is forged
+  // or reorged away; fail the batch instead of storing it and
+  // advancing the checkpoint past it.
+  for (const e of events) {
+    const canonical = blockHashes.get(e.blockNumber);
+    if (canonical && e.blockHash && e.blockHash.toLowerCase() !== canonical)
+      throw new Error(
+        `event ${e.id} blockHash does not match canonical block ${e.blockNumber}`);
   }
   const rows = events.map((e) => ({ id: e.id, chain_id: e.chainId, factory: e.factory, factory_label: e.factoryLabel,
     generation: e.generation, event_type: e.eventType, launch_id: e.launchId, token: e.token, creator: e.creator,

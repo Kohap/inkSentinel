@@ -186,14 +186,22 @@ function useTokenLogo(address: string): string | null {
   const key = address.toLowerCase();
   const [, setTick] = useState(0);
   useEffect(() => {
-    // The batch may have resolved between render and effect; without a
-    // tick the monogram would stick despite the logo being cached.
-    if (cache.has(key)) { setTick((t) => t + 1); return; }
     const fn = () => setTick((t) => t + 1);
     const set = waiters.get(key) ?? new Set();
     set.add(fn);
     waiters.set(key, set);
-    requestLogo(key);
+    // Register before the cache check (reaudit 15): a logo mounted
+    // from cache (hydrated or fetched earlier) previously had no
+    // waiter, so eviction could drop it under a mounted row, which
+    // then fell back to the monogram and never refetched.
+    if (cache.has(key)) {
+      // The batch may have resolved between render and effect;
+      // without a tick the monogram would stick despite the logo
+      // being cached.
+      setTick((t) => t + 1);
+    } else {
+      requestLogo(key);
+    }
     return () => {
       set.delete(fn);
       if (set.size === 0 && waiters.get(key) === set) waiters.delete(key);

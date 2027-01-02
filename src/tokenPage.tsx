@@ -142,7 +142,9 @@ export function TokenHero({ config, serverNow, loading, onExplore }: {
             the hero showed the same pill twice on one screen. */}
         <p className="tp-eyebrow">{tokenDisplayLabel(config)} · Ink</p>
         <h1>{display.state === "live"
-          ? <>Hold for Pro.<br />Burns not open yet.</>
+          ? <>Hold for Pro.<br />{gates.burns ? "Burns open."
+              : gates.monthlyFallback ? "Monthly report included."
+              : "Burns not open yet."}</>
           : <>Utility, verified first.</>}</h1>
         <p className="tp-sub">
           {display.state === "live"
@@ -279,7 +281,7 @@ export function TokenUtilitySections({ config, serverNow, loading }: {
     },
     {
       name: "InkSentinel Advanced Mode", tag: advTag,
-      body: `${display.gates.burns ? "" : "Proposed, not open yet: voluntarily burn "}${display.gates.burns ? `Burn ${config.planned.burnPerReport} ${tokenUnit(config)}` : `${config.planned.burnPerReport} ${tokenUnit(config)}`} for one Advanced report credit (not 30 days of Pro). You must retain at least ` +
+      body: `${display.gates.burns ? `Burn ${config.planned.burnPerReport} ${tokenUnit(config)}` : display.gates.monthlyFallback ? `Burns are not open. The monthly fallback below is the active offer; a voluntary burn of ${config.planned.burnPerReport} ${tokenUnit(config)}` : `Proposed, not open yet: voluntarily burn ${config.planned.burnPerReport} ${tokenUnit(config)}`} for one Advanced report credit (not 30 days of Pro). You must retain at least ` +
         `${config.planned.proHold} tokens after burning, so the first ` +
         `report needs ${config.planned.firstReportMinimum} ${tokenUnit(config)} before burning ${config.planned.burnPerReport} to keep ${config.planned.proHold} for Pro, at the proposed ` +
         "pricing. Reopening a saved report is free. When the monthly " +
@@ -295,7 +297,7 @@ export function TokenUtilitySections({ config, serverNow, loading }: {
       <h2>Utility</h2>
       <p className="tp-section-sub">
         {display.gates.pro
-          ? "InkSentinel Pro is live for holders of 25,000 tokens in one linked wallet: saved Radar presets, compound alerts and extra watchlists below. Burns are not open. Holding never requires a spending approval."
+          ? `InkSentinel Pro is live for holders of 25,000 tokens in one linked wallet: saved Radar presets, compound alerts and extra watchlists below. ${display.gates.burns ? "Burns are open." : display.gates.monthlyFallback ? "The monthly fallback is active; burns are not open." : "Burns are not open."} Holding never requires a spending approval.`
           : display.gates.burns || display.gates.monthlyFallback
             ? "Only the utility gates marked active are open; the rest stays planned until implemented and verified."
             : live
@@ -321,10 +323,13 @@ export function TokenUtilitySections({ config, serverNow, loading }: {
           </article>
         ))}
       </div>
-      {live && config.contract && <ProEligibilityChecker unit={tokenUnit(config)} />}
+      {live && config.contract && <ProEligibilityChecker unit={tokenUnit(config)}
+        burnsOpen={display.gates.burns} />}
       {live && config.contract && <ProWalletLink key={`wallet-${sessionFingerprint()}`} unit={tokenUnit(config)}
+        burnsOpen={display.gates.burns}
         onWalletChange={() => setWalletVersion((v) => v + 1)} />}
       {live && config.contract && <ProWorkspacePanel key={`ws-${sessionFingerprint()}`} unit={tokenUnit(config)}
+        burnsOpen={display.gates.burns}
         reloadKey={walletVersion} />}
     </section>
   );
@@ -333,7 +338,9 @@ export function TokenUtilitySections({ config, serverNow, loading }: {
 /** Read-only balance checker: paste any wallet, no signature, no
  *  transaction, nothing granted by the check itself. Burns stay
  *  closed; Pro access needs the linked wallet below. */
-function ProEligibilityChecker({ unit }: { unit: string }) {
+function ProEligibilityChecker({ unit, burnsOpen = false }: {
+  unit: string; burnsOpen?: boolean;
+}) {
   const [wallet, setWallet] = useState("");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<null | {
@@ -393,7 +400,9 @@ function ProEligibilityChecker({ unit }: { unit: string }) {
             ? "Meets the 25,000 Pro minimum."
             : `Below Pro by ${result.shortfallForPro} ${unit}.`}{" "}
           {result.burnReady
-            ? "Also covers a first 250 burn while retaining Pro, once burns open."
+            ? burnsOpen
+              ? "Also covers a first 250 burn while retaining Pro."
+              : "Also covers a first 250 burn while retaining Pro, once burns open."
             : `Needs ${result.shortfallForBurn} more ${unit} to burn 250 and retain Pro.`}
         </p>
       )}
@@ -405,7 +414,9 @@ function ProEligibilityChecker({ unit }: { unit: string }) {
  *  Pro eligibility belongs to the account, not a pasted address.
  *  Signing is free, is not a transaction, and grants no spending
  *  approval. Burns stay closed; the linked balance is shown live. */
-function ProWalletLink({ unit, onWalletChange }: { unit: string; onWalletChange?: () => void }) {
+function ProWalletLink({ unit, burnsOpen = false, onWalletChange }: {
+  unit: string; burnsOpen?: boolean; onWalletChange?: () => void;
+}) {
   const signedIn = useSignedIn();
   const [state, setState] = useState<null | {
     linked: boolean; wallet: string | null;
@@ -482,6 +493,12 @@ function ProWalletLink({ unit, onWalletChange }: { unit: string; onWalletChange?
   };
 
   const [confirmUnlink, setConfirmUnlink] = useState(false);
+  // Armed confirms expire (reaudit 15), as in SavedReports.
+  useEffect(() => {
+    if (!confirmUnlink) return;
+    const t = window.setTimeout(() => setConfirmUnlink(false), 10_000);
+    return () => window.clearTimeout(t);
+  }, [confirmUnlink]);
   const unlink = async () => {
     setBusy(true); setError("");
     try { setState(await api.unlinkProWallet()); setConfirmUnlink(false); setCheckedAt(Date.now()); onWalletChange?.(); }
@@ -497,7 +514,7 @@ function ProWalletLink({ unit, onWalletChange }: { unit: string; onWalletChange?
         it to your account, so Pro eligibility is yours and cannot be
         claimed with a pasted address. Signing is free, is not a
         transaction, and grants no spending approval. One wallet per
-        account. Burns are not open.
+        account. {burnsOpen ? "Burns are open." : "Burns are not open."}
       </p>
       {!signedIn ? (
         <p role="status">Sign in first, then link your wallet here.</p>
@@ -550,7 +567,9 @@ function ProWalletLink({ unit, onWalletChange }: { unit: string; onWalletChange?
 /** Pro workspace: three holder tools. Server decides state and
  *  reauthorizes every edit; this panel only renders returned state.
  *  Stored records stay readable/deletable after downgrade. */
-function ProWorkspacePanel({ unit, reloadKey = 0 }: { unit: string; reloadKey?: number }) {
+function ProWorkspacePanel({ unit, burnsOpen = false, reloadKey = 0 }: {
+  unit: string; burnsOpen?: boolean; reloadKey?: number;
+}) {
   const [data, setData] = useState<any>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -575,6 +594,11 @@ function ProWorkspacePanel({ unit, reloadKey = 0 }: { unit: string; reloadKey?: 
   const memberRef = useRef(member);
   memberRef.current = member;
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  useEffect(() => {
+    if (confirmDelete === null) return;
+    const t = window.setTimeout(() => setConfirmDelete(null), 10_000);
+    return () => window.clearTimeout(t);
+  }, [confirmDelete]);
   const [presetError, setPresetError] = useState("");
   const [alertError, setAlertError] = useState("");
   const signedIn = useSignedIn();
@@ -661,7 +685,15 @@ function ProWorkspacePanel({ unit, reloadKey = 0 }: { unit: string; reloadKey?: 
   };
   const rename = (kind: string, id: string, current: string) => {
     const name = window.prompt("New name", current)?.trim();
-    if (name) void mutate({ kind: `${kind}.rename`, id, name });
+    if (!name) return;
+    // Prompt has no maxLength (reaudit 15): enforce the same
+    // 48-character cap as the create inputs instead of sending a
+    // name the server must reject.
+    if (name.length > 48) {
+      setError("Names are limited to 48 characters.");
+      return;
+    }
+    void mutate({ kind: `${kind}.rename`, id, name });
   };
   const restore = (preset: any) => {
     if (busy || loading) return;
@@ -678,7 +710,9 @@ function ProWorkspacePanel({ unit, reloadKey = 0 }: { unit: string; reloadKey?: 
       <p>
         Hold 25,000 {unit} in one linked wallet. Your tokens stay in
         your wallet. Saved Radar presets, compound alerts (in-app,
-        hourly) and extra watchlists. Advanced Mode burns are not open.
+        hourly) and extra watchlists. {burnsOpen
+          ? "Advanced Mode burns are open."
+          : "Advanced Mode burns are not open."}
       </p>
       {!signedIn ? <p role="status">Sign in and link your wallet to use Pro.</p>
       : !data && !error ? <p role="status">Checking Pro access…</p>

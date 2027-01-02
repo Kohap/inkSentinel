@@ -453,6 +453,26 @@ async function recordFailure(
         "failure record skipped: newer publish landed during this run");
       return;
     }
+    // Early failures (feed/board reads) reach here before the
+    // main flow loaded prior health into runState (reaudit 15):
+    // merge it from this guard read, or the failure write below
+    // erases lastSuccessAt and resets consecutiveFailures to 1
+    // on every upstream outage.
+    if (runState.lastSuccessAt == null && runState.consecutiveFailures === 0) {
+      try {
+        const health = JSON.parse(meta.get("refreshHealth") ?? "{}") as
+          Record<string, unknown>;
+        runState.lastSuccessAt = typeof health.lastSuccessAt === "number"
+          ? health.lastSuccessAt
+          : (lastSuccessAt > 0 ? lastSuccessAt : null);
+        runState.consecutiveFailures =
+          typeof health.consecutiveFailures === "number"
+            && Number.isFinite(health.consecutiveFailures)
+            ? Math.max(0, Math.trunc(health.consecutiveFailures)) : 0;
+      } catch {
+        runState.lastSuccessAt = lastSuccessAt > 0 ? lastSuccessAt : null;
+      }
+    }
   } catch {
     // Guard read failed (database may be the failure): fall
     // through to the best-effort write below, as before.
@@ -631,16 +651,27 @@ async function main(): Promise<void> {
   // Monotonic guard: workflow concurrency serialises GitHub runs,
   // but a manual/local run can race one. Never let an older fetch
   // overwrite (or stale-delete) a newer published snapshot.
-  const currentMeta = await selectAll(env, "meta", "select=key,value&key=eq.fetchedAt&order=key.asc");
-  const publishedAt = Number(currentMeta[0]?.value ?? 0);
-  if (publishedAt > nowSec) {
-    throw new Error(
-      `A newer snapshot (${publishedAt}) is already published; refusing to overwrite it with this older fetch (${nowSec}).`,
-    );
-  }
+  const assertNoNewerPublish = async () => {
+    const currentMeta = await selectAll(env!, "meta", "select=key,value&key=eq.fetchedAt&order=key.asc");
+    const publishedAt = Number(currentMeta[0]?.value ?? 0);
+    if (publishedAt > nowSec) {
+      throw new Error(
+        `A newer snapshot (${publishedAt}) is already published; refusing to overwrite it with this older fetch (${nowSec}).`,
+      );
+    }
+  };
+  await assertNoNewerPublish();
   // Publish in small batches: one 8MB+ RPC body is rejected by PostgREST.
-  const upsert = async (table: string, rows: Record<string, unknown>[], conflict: string) => {
+  // Board/snapshot batches re-check the monotonic guard as they
+  // go (reaudit 15): previously only deletes/meta were guarded,
+  // so an older concurrent run could upsert its stale board rows
+  // over a newer publish that landed after the first check.
+  const upsert = async (
+    table: string, rows: Record<string, unknown>[], conflict: string,
+    guard = false,
+  ) => {
     for (let i = 0; i < rows.length; i += 200) {
+      if (guard && (i / 200) % 5 === 0) await assertNoNewerPublish();
       await fetchJson(`${env!.url}/rest/v1/${table}?on_conflict=${conflict}`, {
         method: "POST",
         headers: { ...restHeaders(env!), prefer: "resolution=merge-duplicates,return=minimal" },
@@ -655,7 +686,7 @@ async function main(): Promise<void> {
   // only once everything it describes is actually published. A
   // crash mid-publish then leaves an honestly stale label, never
   // a fresh label on a half-written board.
-  await upsert("launches", payload.launches, "address");
+  await upsert("launches", payload.launches, "address", true);
   const keep = new Set(payload.launches.map((r) => String(r.address)));
   // Overlap guard (reaudit 13): only rows fetched at or before
   // this run's fetch may be stale-deleted. A concurrent newer
@@ -675,7 +706,7 @@ async function main(): Promise<void> {
         method: "DELETE", headers: { ...restHeaders(env), prefer: "return=minimal" },
       });
   }
-  await upsert("launch_snapshots", payload.snapshots, "address,hour_bucket");
+  await upsert("launch_snapshots", payload.snapshots, "address,hour_bucket", true);
   // Same-bucket ghost rows: refresh runs twice an hour into one
   // hour bucket, and upsert alone never removes a launch that left
   // the feed between the :07 and :37 runs. Its snapshot row then

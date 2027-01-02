@@ -69,6 +69,10 @@ export function unifyRegistries(
   const official = normalizeOfficial(officialInput), utility = normalizeUtility(utilityInput);
   const enabled = opts.enabled ?? (opts.env ? tokenUtilityEnabled(opts.env) : false);
   const conflicts: string[] = [], om = officialMode(official.state), um = utility.mode;
+  // Pin the chain itself (reaudit 15): two registries agreeing
+  // on a wrong chain (e.g. 999) previously unified as active.
+  if (official.chainId !== 57073 || utility.chain !== 57073)
+    conflicts.push("wrong-chain");
   if (official.chainId !== utility.chain) conflicts.push("chain-mismatch");
   if ((om === "active") !== (um === "active")) conflicts.push("active-mismatch");
   if (om === "suspended" || um === "suspended") { if (om === "active" || um === "active") conflicts.push("suspended-mismatch"); }
@@ -98,6 +102,13 @@ export function unifyRegistries(
     om === "suspended" || um === "suspended" ? "suspended"
     : om === "active" && um === "active" ? "active"
     : om === "review" || um === "review" || om === "active" || um === "active" ? "review" : "pending";
+  // Active agreement requires the official registry to actually
+  // name the policy contract (reaudit 15): an active official
+  // record with contract null previously agreed on the utility
+  // policy alone.
+  if (mode === "active" && (!official.contract || !pol?.token ||
+      official.contract !== lower(pol.token)))
+    conflicts.push("contract-missing");
   const consistent = conflicts.length === 0;
   const agreed = consistent && mode === "active";
   return {
@@ -238,6 +249,10 @@ export function createTokenHost(a: TokenHostAdapters) {
     let verdict = "unknown";
     try { verdict = a.checkEligibility ? await a.checkEligibility({ userId: q.userId, wallet, feature: q.feature, view }) : "unknown"; } catch { verdict = "unknown"; }
     if (verdict !== "eligible") return deny("ineligible", view);
+    // Suspension landing during the eligibility await must not
+    // still issue (reaudit 15); checkGrant revalidates on use,
+    // but the issued grant itself should not exist.
+    if (await isPaused()) return deny("paused", view);
     const at = now();
     const grant: TokenGrant = { userId: q.userId, wallet, revision: view.revision, checkedAt: at, expiresAt: at + PRO_BENEFITS.grantLifetimeMs };
     const put = await grants.putIfWalletFree(grant);

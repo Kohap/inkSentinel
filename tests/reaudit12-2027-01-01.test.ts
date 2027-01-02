@@ -149,7 +149,7 @@ describe("reaudit12 backend", () => {
     expect(h.split('SUPABASE_SERVICE_ROLE_KEY ?? ""').length - 1).toBe(1);
     // B7 budget checked before upstream fetch and between batches.
     expect(h).toContain("Budget pre-check");
-    expect(h).toContain("if (budget <= 0) return { address, url: null };");
+    expect(h).toContain("if (budget < 1024) return { address, url: null };");
     expect(h).toContain("Budget exhausted: remaining launches");
     // B4 checkpoint failure marks the database not ok.
     const health = read("functions/_lib/health.ts");

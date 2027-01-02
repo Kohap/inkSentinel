@@ -166,9 +166,16 @@ export function createAlertOutboxHost(adapters: AlertOutboxAdapters) {
     if (i.eventAt !== undefined && !isFreshAlertEvent(i.eventAt, at))
       return { outcome: "stale", entry: null, suppressed: true };
     const key = idempotencyKey(i.userId, i.ruleVersion, i.eventId, i.channel);
+    // Persist eventAt into the payload (reaudit 15): drain's
+    // stale suppression reads payload.eventAtMs, so an eventAt
+    // passed only as the documented field was lost and stale
+    // alerts delivered after worker downtime.
+    const payload = structuredClone(i.payload ?? {});
+    if (i.eventAt !== undefined && typeof payload.eventAtMs !== "number")
+      payload.eventAtMs = i.eventAt;
     const entry: AlertEntry = {
       key, userId: i.userId, ruleVersion: i.ruleVersion, eventId: i.eventId, channel: i.channel,
-      payload: structuredClone(i.payload ?? {}), status: "pending", attempts: 0,
+      payload, status: "pending", attempts: 0,
       nextAttemptAt: at, createdAt: at, updatedAt: at, deliveredAt: null, reason: null,
       blockHash: i.blockHash ?? null, blockNumber: i.blockNumber ?? null,
       correctsEventId: typeof i.payload?.correctsEventId === "string" ? i.payload.correctsEventId : null,
@@ -255,12 +262,25 @@ export function createAlertOutboxHost(adapters: AlertOutboxAdapters) {
       if (q.removedBlockHash && entry.blockHash && entry.blockHash !== q.removedBlockHash) { out.skipped++; continue; }
       if (entry.status === "suppressed" || entry.status === "corrected") { out.duplicates++; continue; }
       const wasDelivered = entry.status === "delivered";
-      if (!await settle(entry, { status: "corrected", nextAttemptAt: null, reason: "reorg-removed" }, at)) { out.skipped++; continue; }
-      out.corrected++;
+      // Enqueue correction/replacement BEFORE settling corrected
+      // (reaudit 15): settling first meant an enqueue failure
+      // (e.g. correction id over the 512-char cap for a long
+      // eventId) permanently lost the correction, since a rerun
+      // sees "corrected" and skips. The correction id is a hash
+      // of the original eventId, so it is always within cap and
+      // still unique per original event.
       if (wasDelivered) {
+        const suffix = q.removedBlockHash ?? entry.blockHash ?? "reorg";
+        let correctionId = `${entry.eventId}:correction:${suffix}`;
+        if (correctionId.length > 512) {
+          let h = 5381;
+          for (let i = 0; i < entry.eventId.length; i++)
+            h = ((h << 5) + h + entry.eventId.charCodeAt(i)) >>> 0;
+          correctionId = `correction:${h.toString(16)}:${suffix}`;
+        }
         const r = await enqueue({
           userId: entry.userId, ruleVersion: entry.ruleVersion, channel: entry.channel,
-          eventId: `${entry.eventId}:correction:${q.removedBlockHash ?? entry.blockHash ?? "reorg"}`,
+          eventId: correctionId,
           payload: { kind: "correction", correctsEventId: entry.eventId, reason: "reorg-removed" },
         }, at);
         if (r.outcome === "enqueued") out.correctionsEnqueued++; else out.duplicates++;
@@ -272,6 +292,8 @@ export function createAlertOutboxHost(adapters: AlertOutboxAdapters) {
         }, at);
         if (r.outcome === "enqueued") out.replacementsEnqueued++; else out.duplicates++;
       }
+      if (!await settle(entry, { status: "corrected", nextAttemptAt: null, reason: "reorg-removed" }, at)) { out.skipped++; continue; }
+      out.corrected++;
     }
     return out;
   }

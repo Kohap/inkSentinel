@@ -60,6 +60,10 @@ export function jsonDepthWithin(value: unknown, maxDepth = 16): boolean {
     if (!v || typeof v !== "object") continue;
     if (depth >= maxDepth) return false;
     const children = Array.isArray(v) ? v : Object.values(v);
+    // Width counts against the node budget before pushing
+    // (reaudit 15): checking only on pop let a 1.5M-key object
+    // allocate the full stack before the cap tripped.
+    if (children.length > 100_000 - nodes - stack.length) return false;
     for (const child of children) stack.push({ v: child, depth: depth + 1 });
   }
   return true;
@@ -135,7 +139,10 @@ function validatePool(raw: unknown): PoolInput | null {
   if (typeof src.bondingPhase === "string"
       || typeof src.bondingPhase === "number"
       || typeof src.bondingPhase === "boolean") {
-    pool.bondingPhase = src.bondingPhase;
+    // Cap like every other feed string (reaudit 15): a
+    // multi-MB bondingPhase was retained verbatim.
+    pool.bondingPhase = typeof src.bondingPhase === "string"
+      ? src.bondingPhase.slice(0, 40) : src.bondingPhase;
   }
 
   const p = pool as PoolInput;
@@ -506,10 +513,15 @@ export function assertPublishGuards(
   // Abnormal growth: new launches accrue with elapsed time (about
   // 128/day observed), so the allowance scales with the gap; a
   // step far beyond it is scope change or pagination replay.
+  // The elapsed contribution is capped at 48h (reaudit 15):
+  // uncapped, a long stall disabled this guard entirely (30
+  // days of age authorized a jump to 40,000 launches), and
+  // elapsed time alone must never authorize publish. A genuine
+  // long-stall catch-up goes through quarantine corroboration.
   const elapsedHours = existing.fetchedAt > 0
     ? Math.max(0, (nowSec - existing.fetchedAt) / 3600) : 0;
   const growthAllowance = Math.max(200, existing.count * 0.1)
-    + elapsedHours * 100;
+    + Math.min(elapsedHours, 48) * 100;
   if (next.uniqueCount - existing.count > growthAllowance) {
     reasons.push("abnormal-growth");
     notes.push(

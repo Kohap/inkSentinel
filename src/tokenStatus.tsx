@@ -178,10 +178,13 @@ function TokenSheet({ onClose, onSeeUtility }: {
   const display = deriveLaunchDisplay(config, serverNow);
   const noteId = useId();
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
+  const copyTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(copyTimer.current), []);
   const copyCa = async () => {
     if (!display.gates.copy || !config.contract) return;
     setCopyState(await copyText(config.contract) ? "copied" : "failed");
-    window.setTimeout(() => setCopyState("idle"), 4000);
+    window.clearTimeout(copyTimer.current);
+    copyTimer.current = window.setTimeout(() => setCopyState("idle"), 4000);
   };
   const titleId = useId();
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -344,10 +347,13 @@ export function TokenFooterGroup({ onSeeUtility }: {
   const loading = status === "loading";
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const noteId = useId();
+  const copyTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(copyTimer.current), []);
   const copyCa = async () => {
     if (!display.gates.copy || !config.contract) return;
     setCopyState(await copyText(config.contract) ? "copied" : "failed");
-    window.setTimeout(() => setCopyState("idle"), 4000);
+    window.clearTimeout(copyTimer.current);
+    copyTimer.current = window.setTimeout(() => setCopyState("idle"), 4000);
   };
   return (
     <section className="tk-footer" aria-label={`${tokenDisplayLabel(config)} on Ink`}>

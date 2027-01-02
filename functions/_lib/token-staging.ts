@@ -218,6 +218,21 @@ export type ValidationError =
   | "bad-listing-url" | "bad-minimum" | "bad-burn-amount" | "bad-burn-method"
   | "switch-without-approval" | "dependency-off" | "paused-with-switch-on" | "bad-proposal"
   | "bad-report-contract" | "bad-report-mode" | "offer-mode-conflict" | "bad-fee-disclosure";
+/** Key-order-insensitive deep equality for JSON-shaped values
+ * (jsonb round-trips reorder object keys). Bounded by the small
+ * fixed proposal shape; arrays stay order-sensitive. */
+function canonicalEqual(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  if (Array.isArray(a) || Array.isArray(b))
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length &&
+      a.every((v, i) => canonicalEqual(v, b[i]));
+  const ka = Object.keys(a as Record<string, unknown>).sort();
+  const kb = Object.keys(b as Record<string, unknown>).sort();
+  return ka.length === kb.length && ka.every((k, i) => k === kb[i] &&
+    canonicalEqual((a as Record<string, unknown>)[k],
+      (b as Record<string, unknown>)[k]));
+}
 /** Structural validation of a candidate record. An empty result means the
  * record is well-formed; it does not mean any control is approved. */
 export function validateRecord(r: TokenLaunchRecord): ValidationError[] {
@@ -229,7 +244,10 @@ export function validateRecord(r: TokenLaunchRecord): ValidationError[] {
   if (r.teamAllocationBps !== 0) errors.push("team-allocation-nonzero");
   // Proposal must match revision 3 exactly; any drift is a material change
   // requiring a new reviewed revision, never silent activation.
-  if (JSON.stringify(r.proposal) !== JSON.stringify(TOKEN_PROPOSAL)) errors.push("bad-proposal");
+  // Canonical (key-order-insensitive) compare (reaudit 15): the
+  // record round-trips through jsonb, which reorders keys, so a
+  // raw JSON.stringify compare failed every stored record.
+  if (!canonicalEqual(r.proposal, TOKEN_PROPOSAL)) errors.push("bad-proposal");
   // Fee disclosure must be internally exact: legacy zero tax, missing
   // direction or invented hook-tax recipients reject the record.
   if (feeDisclosureErrors(r.feeDisclosure).length > 0) errors.push("bad-fee-disclosure");
@@ -304,7 +322,7 @@ function controlEvidenceReady(r: TokenLaunchRecord, control: TokenControl): bool
     case "fallback":
       return baseUnits(r.minimumBaseUnits) !== null;
     case "policyReviews":
-      return JSON.stringify(r.proposal) === JSON.stringify(TOKEN_PROPOSAL) &&
+      return canonicalEqual(r.proposal, TOKEN_PROPOSAL) &&
         baseUnits(r.minimumBaseUnits) !== null;
   }
 }
@@ -446,8 +464,23 @@ export function publicTokenView(r: TokenLaunchRecord): PublicTokenView {
     revision: Number.isSafeInteger(r?.revision) ? r.revision : 1,
   };
   if (!r || validateRecord(r).length > 0) return base;
+  // Until identity is published the fee disclosure must not leak
+  // candidate contract/factory/pool/creator destination (reaudit
+  // 15), same redaction publicLaunchConfig applies.
+  const redactedFee = structuredClone(r.feeDisclosure);
+  redactedFee.verification.contract = null;
+  redactedFee.verification.factory = null;
+  redactedFee.verification.poolId = null;
+  redactedFee.verification.launchTransaction = null;
+  redactedFee.baseFee.creatorDestination = null;
+  if (redactedFee.baseFee.creatorDestinationStatus === "verified")
+    redactedFee.baseFee.creatorDestinationStatus = "pending";
+  if (redactedFee.status === "verified")
+    redactedFee.status = "pending-verification";
+  redactedFee.verification.evidenceDigest = null;
+  redactedFee.verification.verifiedAtUtcMs = null;
   const fee = {
-    feeDisclosure: structuredClone(r.feeDisclosure),
+    feeDisclosure: redactedFee,
     feeVerificationPending: feeDisclosureBlocksActivation(r.feeDisclosure),
   };
   if (r.state === "paused") return { ...base, ...fee, state: "paused", reportMode: "paused",
@@ -458,7 +491,9 @@ export function publicTokenView(r: TokenLaunchRecord): PublicTokenView {
       copy: "Contract verification pending. Check back here for the official address." } : { ...base, ...fee };
   const listingOn = r.switches.openListing && approvalCurrent(r, "listing") &&
     isAllowedHookitListing(r.listingUrl, r.contract);
-  const proOn = r.switches.grantPro && approvalCurrent(r, "pro") && baseUnits(r.minimumBaseUnits) !== null;
+  const proOn = r.switches.grantPro && approvalCurrent(r, "pro") &&
+    baseUnits(r.minimumBaseUnits) !== null &&
+    !feeDisclosureBlocksActivation(r.feeDisclosure);
   const burnsOn = proOn && r.switches.acceptBurns && approvalCurrent(r, "burns") &&
     baseUnits(r.burnBaseUnitsPerReport) !== null && r.verifiedBurnMethod !== null &&
     isChecksummedAddress(r.reportContract);
@@ -475,7 +510,8 @@ export function publicTokenView(r: TokenLaunchRecord): PublicTokenView {
       scheduleReviews: proOn && r.switches.scheduleReviews && approvalCurrent(r, "policyReviews"),
       monthlyFallback: fallbackOn },
     reportMode: burnsOn ? "burn" : fallbackOn ? "fallback" : proOn ? "hold" : "off",
-    ...fee,
+    feeDisclosure: structuredClone(r.feeDisclosure),
+    feeVerificationPending: fee.feeVerificationPending,
     revision: r.revision,
   };
 }

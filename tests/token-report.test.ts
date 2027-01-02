@@ -4,6 +4,7 @@ import {
   ReportLedger, matchBurnReceipt, validateBurnOrder,
   type BurnOrder, type DecodedBurnEvent,
 } from "../functions/_lib/token-report";
+import { PLANNED_FEE_DISCLOSURE } from "../shared/tokenLaunch";
 import {
   PENDING_TOKEN_RECORD, approveControl, deriveReportMode, disableSwitch,
   enableSwitch, hookitListingUrl, proposeRevision, publicTokenView,
@@ -22,7 +23,20 @@ const admin = (r: TokenLaunchRecord, digest = "ev"): AdminCtx => ({
   reauthenticated: true, confirmedEvidenceDigest: digest, confirmedAt: NOW, now: NOW,
 });
 function stagedPro(): TokenLaunchRecord {
+  // Reaudit 15: verified fee disclosure, pending verification blocks
+  // Pro/fallback activation in the public view.
+  const feeDisclosure = structuredClone(PLANNED_FEE_DISCLOSURE);
+  feeDisclosure.status = "verified";
+  feeDisclosure.baseFee.creatorDestinationStatus = "verified";
+  feeDisclosure.baseFee.creatorDestination = "FeeEscrow (fixture)";
+  feeDisclosure.temporaryFees = { status: "none-verified", charges: [] };
+  feeDisclosure.verification = {
+    evidenceDigest: "fixture-evidence", verifiedAtUtcMs: NOW,
+    contract: CA, factory: FACTORY, poolId: "p",
+    launchTransaction: HASH, mismatchReason: null,
+  };
   let r = proposeRevision(PENDING_TOKEN_RECORD, {
+    feeDisclosure,
     state: "checking", allocationVerified: true,
     distribution: { teamBps: 0, accountedBps: 10_000, evidenceDigest: "d" },
     contract: CA, factory: FACTORY, creator: CREATOR, launchTransaction: HASH,

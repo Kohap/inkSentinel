@@ -573,7 +573,10 @@ export function reconcileSummary(input: ReconcileInput): ReconciliationSummary {
   }
 
   const eventIds = new Set<string>();
-  const byKind: Record<string, number> = {};
+  // Null-prototype (reaudit 15): kind is input-controlled, and
+  // "__proto__"/"constructor" kinds corrupted counts on a plain
+  // object (vanished count / stringified function).
+  const byKind: Record<string, number> = Object.create(null);
   let eventDuplicates = 0;
   let eventInvalid = 0;
   let linked = 0;

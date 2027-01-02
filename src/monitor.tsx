@@ -794,6 +794,14 @@ function SavedReports({ onOpen, onToast }: {
     onError: () => setError("Report could not be loaded. Try again."),
   });
   const [confirmReportDelete, setConfirmReportDelete] = useState<number | null>(null);
+  // Armed confirms expire (reaudit 15): an armed delete left
+  // sitting indefinitely turned a later stray click into a
+  // deletion the user no longer remembered arming.
+  useEffect(() => {
+    if (confirmReportDelete === null) return;
+    const t = window.setTimeout(() => setConfirmReportDelete(null), 10_000);
+    return () => window.clearTimeout(t);
+  }, [confirmReportDelete]);
   const remove = useMutation({
     mutationFn: (id: number) => api.deleteReport({ id }),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["reports"] }),
@@ -862,6 +870,11 @@ function SavedReports({ onOpen, onToast }: {
             </div>
           ))}
         </div>
+      )}
+      {list.length >= 50 && (
+        <p className="mt-2 text-xs text-[var(--faint)]">
+          Only the newest 50 saved reports are listed here.
+        </p>
       )}
       {error && <p role="alert" className="mt-2 text-sm text-[var(--red)]">{error}</p>}
     </section>
@@ -1268,6 +1281,10 @@ export function AlertsPage({ onOpen, onScan, onToast }: {
   const markRead = useMutation({
     mutationFn: (keys: string[]) => api.markAlertsRead({ keys }),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["alerts"] }),
+    // No silent failure (reaudit 15): a failed mark-read left the
+    // alerts unread with no signal, so the next poll looked like
+    // new alerts arriving.
+    onError: () => onToast("Could not mark alerts read. They stay unread."),
   });
   const pauseRule = useMutation({
     mutationFn: (args: { address: string; paused: boolean }) =>
@@ -1714,6 +1731,11 @@ export function AlertsPage({ onOpen, onScan, onToast }: {
                   <p className="mt-2 text-[13px] leading-relaxed text-[var(--dim)]">
                     Events keep the values and rule revision that produced them.
                     Earlier data is never inferred.
+                    {d.totalAlerts > d.alerts.length && (
+                      <> History filters the newest {d.alerts.length} of{" "}
+                      {d.totalAlerts.toLocaleString()} grouped alerts in
+                      retention, so older matches may not appear here.</>
+                    )}
                   </p>
                   <div className="mt-3">
                     <GroupedEventList events={history} onEvidence={openEvidence}
@@ -1744,8 +1766,12 @@ export function AlertsPage({ onOpen, onScan, onToast }: {
                     None yet. Star a launch in the scanner to watch it.
                   </p>
                 ) : (
-                  <ul className="mt-2 divide-y divide-[var(--border)]">
-                    {d.watched.slice(0, 12).map((w) => (
+                  // Every watched launch stays reachable (reaudit
+                  // 15): the old 12-row cap left launches past it
+                  // with no set-alert entry point. The list scrolls
+                  // instead of truncating.
+                  <ul className="mt-2 max-h-[560px] divide-y divide-[var(--border)] overflow-y-auto">
+                    {d.watched.map((w) => (
                       <li key={w.address} className="flex items-center gap-2.5 py-2">
                         <TokenLogo address={w.address} ticker={w.ticker} size={26} />
                         <span className="min-w-0 flex-1 truncate text-sm font-medium">
@@ -1772,7 +1798,7 @@ export function AlertsPage({ onOpen, onScan, onToast }: {
                 )}
                 {d.watched.length > 12 && (
                   <p className="mt-1 text-xs text-[var(--faint)]">
-                    Showing 12 of {d.watched.length} watched launches.
+                    All {d.watched.length} watched launches; scroll the list.
                   </p>
                 )}
               </section>
@@ -1987,8 +2013,17 @@ export function RadarPage({ onOpen }: { onOpen: (address: string) => void }) {
     } catch { /* manual filtering stays free */ }
   }, []);
   const [search, setSearch] = useState("");
-  const [reducedMotion] = useState(() =>
+  const [reducedMotion, setReducedMotion] = useState(() =>
     typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  // Follow OS changes mid-session (reaudit 15): the sweep kept
+  // rotating after reduced motion was switched on until reload.
+  useEffect(() => {
+    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const onChange = () => setReducedMotion(mq.matches);
+    onChange();
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
   const [selected, setSelected] = useState<string | null>(null);
   const all = radar.data?.signals ?? [];
   const signals = all.filter((s: any) =>

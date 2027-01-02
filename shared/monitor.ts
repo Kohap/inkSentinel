@@ -438,7 +438,9 @@ export function hookChanges(prev: SnapshotPoint, curr: SnapshotPoint): string[] 
     const b = curr.hooks[key];
     if (a === b) continue;
     const label = HOOK_LABELS[key] ?? key;
-    if (b === true) out.push(`${label} switched on`);
+    // Unknown -> on is reporting appearing, not a switch-on
+    // (reaudit 15); only false -> true is a switch.
+    if (b === true && a === false) out.push(`${label} switched on`);
     else if (b === false && a === true) out.push(`${label} switched off`);
     else out.push(`${label} reporting changed`);
   }

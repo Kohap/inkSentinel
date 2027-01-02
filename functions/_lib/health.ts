@@ -385,7 +385,13 @@ function cachedInputs(
     });
   }
   const pending = statusInflight.get(key);
-  if (pending) return pending;
+  // Joiners re-stamp clock/proState like cache hits (reaudit
+  // 15): the in-flight value carries the first caller's
+  // nowSec/proState from load start, understating snapshot age
+  // and leaking one caller's proState into another's response.
+  if (pending) return pending.then((value) => ({
+    ...value, nowSec: Math.floor(Date.now() / 1000), proState,
+  }));
   const promise = loadHealthInputs(env, proState)
     .then((value) => {
       statusCache.set(key, { at: Date.now(), value });
